@@ -23,6 +23,7 @@ class CMakeConfigurationIdentityTest {
                 resolvedRunMode = LinuxRunModePolicy.RunMode.NATIVE,
             ),
             androidAbi = " arm64-v8a ",
+            cmakeToolFingerprint = " installed-tools-1 ",
         )
 
         assertThat(identity.asCMakeCacheEntries()).containsAtLeast(
@@ -52,6 +53,8 @@ class CMakeConfigurationIdentityTest {
             "-lSDL3",
             CMakeConfigurationIdentity.CMAKE_NATIVE_CMAKE_ARGS_KEY,
             "-DUSE_A=ON -DUSE_B=OFF",
+            CMakeConfigurationIdentity.CMAKE_TOOL_FINGERPRINT_KEY,
+            "installed-tools-1",
         )
     }
 
@@ -63,11 +66,13 @@ class CMakeConfigurationIdentityTest {
                 resolvedRunMode = LinuxRunModePolicy.RunMode.PROOT,
             ),
             androidAbi = "arm64-v8a",
+            cmakeToolFingerprint = "native-tools-must-not-leak",
         )
 
         assertThat(identity.asCMakeCacheEntries()[CMakeConfigurationIdentity.CMAKE_TOOLCHAIN_ID_KEY])
             .isEqualTo("<proot>")
         assertThat(identity.asCMakeCacheEntries()[CMakeConfigurationIdentity.CMAKE_ANDROID_ABI_KEY])
             .isEmpty()
+        assertThat(identity.cmakeToolFingerprint).isEmpty()
     }
 }

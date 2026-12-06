@@ -767,6 +767,9 @@ class NativeCMakeBuildExecutor(
         }
     }
 
+    internal fun getCMakeToolFingerprint(toolchainId: String?): String =
+        com.wuxianggujun.tinaide.core.compile.CMakeToolIdentity.compute(toolchainManager.getInstallDir(toolchainId))
+
     /**
      * 获取 CMake 版本
      */
@@ -911,6 +914,7 @@ class NativeCMakeBuildExecutor(
             ldFlags = options.ldFlags,
             ldLibs = options.ldLibs,
             cmakeArgs = combinedExtraCMakeArgs,
+            cmakeToolFingerprint = getCMakeToolFingerprint(options.toolchainId),
         )
         val apiLibDir = File(sysrootDir, "usr/lib/${arch.triple}/$sysrootApiLevel")
         if (!apiLibDir.isDirectory) {

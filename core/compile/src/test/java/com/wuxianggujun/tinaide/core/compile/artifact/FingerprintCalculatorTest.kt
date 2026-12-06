@@ -157,6 +157,33 @@ class FingerprintCalculatorTest {
         assertThat(fp1).isNotEqualTo(fp2)
     }
 
+    @Test
+    fun `native CMake tool update invalidates cached artifact under the same toolchain id`() {
+        var installedTools = "old-tools"
+        val calculator = FingerprintCalculator { installedTools }
+        val ctx = newContext(defaultOptions()).copy(buildSystem = BuildSystem.CMAKE)
+        val spec = sampleSpec()
+        val before = calculator.compute(ctx, spec)
+        installedTools = "new-tools"
+        val after = calculator.compute(ctx, spec)
+        assertThat(before.cmakeToolFingerprint).isEqualTo("old-tools")
+        assertThat(after.cmakeToolFingerprint).isEqualTo("new-tools")
+        assertThat(after).isNotEqualTo(before)
+        assertThat(after).isEqualTo(calculator.compute(ctx, spec))
+    }
+
+    @Test
+    fun `non CMake and proot builds do not read native CMake tools`() {
+        val calculator = FingerprintCalculator { error("Native installation must not be accessed") }
+        val single = newContext(defaultOptions())
+        assertThat(calculator.compute(single, sampleSpec()).cmakeToolFingerprint).isNull()
+        val proot = single.copy(
+            buildSystem = BuildSystem.CMAKE,
+            options = single.options.copy(resolvedRunMode = LinuxRunModePolicy.RunMode.PROOT),
+        )
+        assertThat(calculator.compute(proot, sampleSpec()).cmakeToolFingerprint).isNull()
+    }
+
     // ---------- helpers ----------
 
     private fun defaultOptions() = BuildOptions(

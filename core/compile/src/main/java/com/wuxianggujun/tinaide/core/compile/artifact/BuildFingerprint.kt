@@ -31,6 +31,7 @@ data class BuildFingerprint(
     val trackedInputsHash: String,
     val reconfigureInputsHash: String? = null,
     val extraEnvHash: String? = null,
+    val cmakeToolFingerprint: String? = null,
     val schemaVersion: Int = SCHEMA_VERSION,
 ) {
     companion object {

@@ -22,6 +22,7 @@ data class CMakeConfigurationIdentity(
     val ldFlags: String,
     val ldLibs: String,
     val cmakeArgs: String,
+    val cmakeToolFingerprint: String = "",
 ) {
     fun asCMakeCacheEntries(): Map<String, String> = linkedMapOf(
         CMAKE_LINK_POLICY_VERSION_KEY to LINK_POLICY_VERSION,
@@ -37,6 +38,7 @@ data class CMakeConfigurationIdentity(
         CMAKE_NATIVE_LD_FLAGS_KEY to ldFlags,
         CMAKE_NATIVE_LD_LIBS_KEY to ldLibs,
         CMAKE_NATIVE_CMAKE_ARGS_KEY to cmakeArgs,
+        CMAKE_TOOL_FINGERPRINT_KEY to cmakeToolFingerprint,
     )
 
     companion object {
@@ -56,11 +58,16 @@ data class CMakeConfigurationIdentity(
         const val CMAKE_NATIVE_LD_FLAGS_KEY = "TINA_NATIVE_LD_FLAGS"
         const val CMAKE_NATIVE_LD_LIBS_KEY = "TINA_NATIVE_LD_LIBS"
         const val CMAKE_NATIVE_CMAKE_ARGS_KEY = "TINA_NATIVE_CMAKE_ARGS"
+        const val CMAKE_TOOL_FINGERPRINT_KEY = "TINA_CMAKE_TOOL_FINGERPRINT"
 
         private const val ACTIVE_TOOLCHAIN_ID = "<active>"
         private const val PROOT_TOOLCHAIN_ID = "<proot>"
 
-        fun from(options: BuildOptions, androidAbi: String = ""): CMakeConfigurationIdentity {
+        fun from(
+            options: BuildOptions,
+            androidAbi: String = "",
+            cmakeToolFingerprint: String = "",
+        ): CMakeConfigurationIdentity {
             val isNative = options.resolvedRunMode == LinuxRunModePolicy.RunMode.NATIVE
             return create(
                 runMode = options.resolvedRunMode.name,
@@ -75,6 +82,7 @@ data class CMakeConfigurationIdentity(
                 ldFlags = options.nativeLdFlags,
                 ldLibs = options.nativeLdLibs,
                 cmakeArgs = options.nativeCMakeArgs,
+                cmakeToolFingerprint = if (isNative) cmakeToolFingerprint else "",
             )
         }
 
@@ -91,6 +99,7 @@ data class CMakeConfigurationIdentity(
             ldFlags: String,
             ldLibs: String,
             cmakeArgs: List<String>,
+            cmakeToolFingerprint: String = "",
         ): CMakeConfigurationIdentity = create(
             runMode = runMode,
             compilerType = compilerType,
@@ -104,6 +113,7 @@ data class CMakeConfigurationIdentity(
             ldFlags = ldFlags,
             ldLibs = ldLibs,
             cmakeArgs = cmakeArgs,
+            cmakeToolFingerprint = cmakeToolFingerprint,
         )
 
         fun cacheToolchainId(toolchainId: String?, isNative: Boolean): String {
@@ -124,6 +134,7 @@ data class CMakeConfigurationIdentity(
             ldFlags: String,
             ldLibs: String,
             cmakeArgs: List<String>,
+            cmakeToolFingerprint: String,
         ): CMakeConfigurationIdentity = CMakeConfigurationIdentity(
             runMode = normalizeScalar(runMode),
             compilerType = normalizeScalar(compilerType),
@@ -137,6 +148,7 @@ data class CMakeConfigurationIdentity(
             ldFlags = normalizeScalar(ldFlags),
             ldLibs = normalizeScalar(ldLibs),
             cmakeArgs = normalizeArgs(cmakeArgs),
+            cmakeToolFingerprint = normalizeScalar(cmakeToolFingerprint),
         )
 
         private fun normalizeScalar(value: String?): String = value?.trim().orEmpty()

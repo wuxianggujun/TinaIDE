@@ -39,7 +39,8 @@ class CMakeCompileCommandsIncrementalSmokeTest {
     @get:Rule
     val tempFolder = TemporaryFolder()
 
-    private val calculator = FingerprintCalculator()
+    private var installedTools = "installed-test-tools"
+    private val calculator = FingerprintCalculator { installedTools }
 
     @Test
     fun `cmake compile commands source content change triggers rebuild instead of cached artifact reuse`() = runTest {
@@ -95,6 +96,25 @@ class CMakeCompileCommandsIncrementalSmokeTest {
 
         assertThat(plan).isInstanceOf(BuildPlan.Build::class.java)
         assertThat((plan as BuildPlan.Build).reason).contains("trackedInputsHash")
+    }
+
+    @Test
+    fun `cmake tools upgrade rebuilds unchanged sources instead of reusing an old artifact`() = runTest {
+        val projectRoot = tempFolder.newFolder("tools-upgrade")
+        val buildDir = File(projectRoot, "build").apply { mkdirs() }
+        val source = File(projectRoot, "main.c").apply { writeText("int main() { return 0; }") }
+        val cmakeLists = File(projectRoot, "CMakeLists.txt").apply { writeText("add_executable(demo main.c)") }
+        val ctx = newContext(projectRoot, buildDir)
+        val spec = cmakeSpec(ctx, source, cmakeLists)
+        val store = FakeArtifactStore()
+        store.put(newArtifact(ctx, spec, spec.sources.map { SourceRef.capture(it, projectRoot) }))
+        val planner = BuildPlanner(BuildStrategyRegistry(listOf(FakeCMakeStrategy { spec })), store, calculator)
+        val request = CompileRequest(BuildIntent.IfNeeded, LaunchIntent.None)
+        assertThat(planner.plan(request, ctx)).isInstanceOf(BuildPlan.Skip::class.java)
+        installedTools = "upgraded-tools-with-the-same-base"
+        val plan = planner.plan(request, ctx)
+        assertThat(plan).isInstanceOf(BuildPlan.Build::class.java)
+        assertThat((plan as BuildPlan.Build).reason).contains("cmakeToolFingerprint")
     }
 
     private fun cmakeSpec(
