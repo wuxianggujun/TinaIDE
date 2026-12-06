@@ -71,6 +71,14 @@ Files remain in a staging directory until all checks pass, so an existing projec
 4. Review **Settings → Language Server**.
 5. Open the terminal at the project root for custom commands.
 
+## Keep and restore an experiment
+
+Before a risky edit, save all files and use the project menu on the Projects page to choose **Export project** and create a ZIP backup. To restore it, use **Import local directory** and select the archive. The archive is validated in a staging directory before it is written, so an existing project is not overwritten.
+
+- **Create / resume chapter project** resumes an existing project; it is not a reset action. It preserves your source, manifest, and run configuration instead of replacing them with the baseline.
+- Editor recovery drafts are not included in project exports, and uninstalling or clearing app data removes them. Save important edits manually before exporting.
+- Private-directory projects are removed when TinaIDE is uninstalled. Use a public directory or export a ZIP for long-term retention. Keep the original until the imported copy builds and runs successfully.
+
 ## Next steps
 
 - [Project settings](project-settings.md)
