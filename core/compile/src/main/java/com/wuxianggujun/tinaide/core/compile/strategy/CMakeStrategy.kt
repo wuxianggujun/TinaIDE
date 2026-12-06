@@ -76,7 +76,8 @@ class CMakeStrategy(
         }
 
         internal fun shouldForceReconfigureForReason(reason: String?): Boolean =
-            "reconfigureInputsHash" in reason.normalizedBuildReason()
+            "reconfigureInputsHash" in reason.normalizedBuildReason() ||
+                "cmakeToolFingerprint" in reason.normalizedBuildReason()
 
         internal fun compilerCacheMatches(
             cacheContent: String,
@@ -458,7 +459,12 @@ class CMakeStrategy(
             } else {
                 ""
             }
-            CMakeConfigurationIdentity.from(options, androidAbi)
+            val toolFingerprint = if (isNativeMode(options.resolvedRunMode)) {
+                nativeExecutor.getCMakeToolFingerprint(options.toolchainId)
+            } else {
+                ""
+            }
+            CMakeConfigurationIdentity.from(options, androidAbi, toolFingerprint)
                 .asCMakeCacheEntries()
                 .forEach { (key, expectedValue) ->
                     val cachedValue = readCMakeCacheValue(cacheContent, key) ?: return true

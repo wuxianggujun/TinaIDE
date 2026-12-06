@@ -176,6 +176,7 @@ class BuildPlanner(
     private fun fingerprintDiffReason(old: BuildFingerprint, expected: BuildFingerprint): String {
         val checks: List<Pair<String, () -> Boolean>> = listOf(
             "schemaVersion" to { old.schemaVersion != expected.schemaVersion },
+            "cmakeToolFingerprint" to { old.cmakeToolFingerprint != expected.cmakeToolFingerprint },
             "compilerType" to { old.compilerType != expected.compilerType },
             "compilerPath" to { old.compilerPath != expected.compilerPath },
             "toolchainId" to { old.toolchainId != expected.toolchainId },

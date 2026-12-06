@@ -9,6 +9,10 @@ on:
     branches: [main, dev]
   workflow_dispatch:
   workflow_call:
+    inputs:
+      force_full_regression:
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -34,7 +38,16 @@ jobs:
         with:
           lfs: false
           submodules: recursive
-          fetch-depth: 1
+          fetch-depth: 2
+
+      - name: Select regression scope
+        id: scope
+        env:
+          FORCE_FULL_REGRESSION: ${{ inputs.force_full_regression == true }}
+        run: python3 tools/ci/classify_changes.py
+
+      - name: Test CI change classifier
+        run: python3 -m unittest discover -s tools/ci -p 'test_*.py'
 
       - name: Run maintenance checks
         run: python3 tools/checks/check_all.py
@@ -56,9 +69,11 @@ jobs:
         run: ./tools/testing/plugin-device-gate-result.tests.ps1
 
       - name: Restore tina-toolchain assets
+        if: steps.scope.outputs.run_regression != 'false'
         run: bash tools/ci/restore-tina-toolchain-assets.sh arm64
 
       - name: Set up JDK 17
+        if: steps.scope.outputs.run_regression != 'false'
         uses: actions/setup-java@v5
         with:
           java-version: '17'
@@ -66,17 +81,21 @@ jobs:
           cache: gradle
 
       - name: Setup Android SDK
+        if: steps.scope.outputs.run_regression != 'false'
         uses: android-actions/setup-android@v4
 
       - name: Install CMake
+        if: steps.scope.outputs.run_regression != 'false'
         run: |
           sdkmanager --install "cmake;3.22.1"
           python3 tools/cmake/install_host.py --github-actions
 
       - name: Install tree-sitter CLI
+        if: steps.scope.outputs.run_regression != 'false'
         run: npm install -g tree-sitter-cli@0.22.1
 
       - name: Setup tree-sitter grammar dependencies
+        if: steps.scope.outputs.run_regression != 'false'
         run: |
           cd external/tina-android-tree-sitter/grammars/cpp
           mkdir -p node_modules
@@ -86,9 +105,11 @@ jobs:
           npm install --ignore-scripts regexp-util
 
       - name: Grant execute permission for gradlew
+        if: steps.scope.outputs.run_regression != 'false'
         run: chmod +x gradlew
 
       - name: Run editor, search, compiler, debug, and security regression tests
+        if: steps.scope.outputs.run_regression != 'false'
         run: |
           ./gradlew -Ptina.devAbi=arm64 -Ptina.buildProotFromSource=false \
             :core:text-engine:testDebugUnitTest :core:editor-view:testDebugUnitTest \
@@ -103,6 +124,7 @@ jobs:
             -Dorg.gradle.internal.repository.max.retries=4
 
       - name: Run host lifecycle, split editor, storage, and graphics overlay regression tests
+        if: steps.scope.outputs.run_regression != 'false'
         run: |
           ./gradlew -Ptina.devAbi=arm64 -Ptina.buildProotFromSource=false \
             :app:testArm64DebugUnitTest \

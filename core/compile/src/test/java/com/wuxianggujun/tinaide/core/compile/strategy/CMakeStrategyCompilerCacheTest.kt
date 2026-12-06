@@ -7,6 +7,13 @@ import org.junit.Test
 
 class CMakeStrategyCompilerCacheTest {
     @Test
+    fun toolsFingerprintChangeForcesReconfigure() {
+        assertThat(CMakeStrategy.shouldForceReconfigureForReason("fingerprint changed: cmakeToolFingerprint")).isTrue()
+        assertThat(CMakeStrategy.shouldForceReconfigureForReason("fingerprint changed: reconfigureInputsHash")).isTrue()
+        assertThat(CMakeStrategy.shouldForceReconfigureForReason("tracked input changed: main.c")).isFalse()
+    }
+
+    @Test
     fun nativeShellLauncherAndItsClangArgumentMatchTheExistingCache() {
         for (language in listOf("C", "CXX")) {
             val compiler = if (language == "C") "clang" else "clang++"

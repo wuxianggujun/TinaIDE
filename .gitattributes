@@ -15,5 +15,12 @@ tools/template-*/**/*.java text eol=lf
 tools/template-*/**/*.xml text eol=lf
 app/src/main/java/org/libsdl/app/*.java text eol=lf
 
+# Byte-verified APK resources must be identical in Windows and Linux checkouts.
+feature/settings/src/main/res/raw/aboutlibraries.json text eol=lf
+app/src/*/assets/vcpkg/*.json text eol=lf
+app/src/*/assets/vcpkg/*.txt text eol=lf
+core/packages/src/main/assets/vcpkg/*.json text eol=lf
+core/packages/src/main/assets/vcpkg/*.txt text eol=lf
+
 # Preserve bundled third-party license text, including upstream trailing spaces.
 core/packages/src/main/assets/vcpkg/helpers-NOTICE.txt text eol=lf whitespace=-blank-at-eol,-blank-at-eof
