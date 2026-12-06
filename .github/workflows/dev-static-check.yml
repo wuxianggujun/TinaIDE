@@ -39,6 +39,9 @@ jobs:
       - name: Run maintenance checks
         run: python3 tools/checks/check_all.py
 
+      - name: Test CMake tools asset restoration
+        run: python3 -m unittest discover -s tools/cmake -p 'test_*.py'
+
       - name: Test distribution policy and device result checks
         run: |
           python3 -m unittest discover -s tools/checks -p 'test_*.py'
@@ -66,7 +69,9 @@ jobs:
         uses: android-actions/setup-android@v4
 
       - name: Install CMake
-        run: sdkmanager --install "cmake;3.22.1"
+        run: |
+          sdkmanager --install "cmake;3.22.1"
+          python3 tools/cmake/install_host.py --github-actions
 
       - name: Install tree-sitter CLI
         run: npm install -g tree-sitter-cli@0.22.1
@@ -83,11 +88,11 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      - name: Run editor, compiler, debug, and security regression tests
+      - name: Run editor, search, compiler, debug, and security regression tests
         run: |
           ./gradlew -Ptina.devAbi=arm64 -Ptina.buildProotFromSource=false \
             :core:text-engine:testDebugUnitTest :core:editor-view:testDebugUnitTest \
-            :feature:editor:testDebugUnitTest :core:compile:testDebugUnitTest \
+            :feature:editor:testDebugUnitTest :core:search:testDebugUnitTest :core:compile:testDebugUnitTest \
             :core:lsp:testDebugUnitTest :core:editor-lsp:testDebugUnitTest :core:debug:testDebugUnitTest \
             :core:apk-builder:testDebugUnitTest \
             :core:security:testDebugUnitTest :core:storage:testDebugUnitTest :core:git:testDebugUnitTest \
@@ -112,6 +117,7 @@ jobs:
             --tests "*NativeActivityHostContractTest" --tests "*GraphicalRuntimeLogcatCommandTest" \
             --tests "*GraphicalRuntimeMenuPositionProviderTest" --tests "*GraphicalRuntimePopupAnchorTest" \
             --tests "*GraphicalRuntimeLogDocumentTest" --tests "*GraphicalRuntimeLogcatTest" \
+            --tests "*GraphicalRuntimeLogPolicyTest" --tests "*GraphicalRuntimeLogSearchTest" \
             --no-daemon --configure-on-demand \
             -Dorg.gradle.internal.http.connectionTimeout=120000 \
             -Dorg.gradle.internal.http.socketTimeout=120000 \

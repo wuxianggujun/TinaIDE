@@ -390,6 +390,48 @@ if ($script:Failures.Count -eq 0) {
     }
 }
 
+if ($script:Failures.Count -eq 0 -and $props.ContainsKey("tools") -and -not $props.ContainsKey("full")) {
+    $toolsName = [string]$props["tools"]
+    $toolsPath = Join-Path $assetDir $toolsName
+    if (-not (Test-Path -LiteralPath $toolsPath)) {
+        Add-Failure "tools layer not found: $toolsPath"
+    } elseif (-not $shaMap.ContainsKey($toolsName)) {
+        Add-Failure "sha256 file does not contain tools layer: $toolsName"
+    } elseif ((Get-FileHash -Algorithm SHA256 -LiteralPath $toolsPath).Hash.ToLowerInvariant() -ne $shaMap[$toolsName]) {
+        Add-Failure "tools layer sha256 mismatch: $toolsName"
+    } else {
+        Write-Ok "tools layer sha256 matches: $toolsName"
+        $toolsEntries = Invoke-TarList $toolsPath
+        foreach ($tool in @("cmake", "ctest", "cpack")) {
+            if (-not (Test-EntryExact $toolsEntries "$root/bin/$tool")) {
+                Add-Failure "tools layer missing: $root/bin/$tool"
+            }
+        }
+        if ($props.ContainsKey("cmakeVersion")) {
+            $cmakeVersion = [string]$props["cmakeVersion"]
+            $packagedVersion = (Invoke-TarExtractText $toolsPath "$root/CMAKE_VERSION").Trim()
+            if ($packagedVersion -ne $cmakeVersion) {
+                Add-Failure "CMake version mismatch: tools=$packagedVersion spec=$cmakeVersion"
+            } else {
+                Write-Ok "CMake version=$cmakeVersion"
+            }
+            $cmakeSeries = ($cmakeVersion -split '\.')[0..1] -join '.'
+            foreach ($relativePath in @("Modules/CMake.cmake", "tinaide-build.json")) {
+                if (-not (Test-EntryExact $toolsEntries "$root/share/cmake-$cmakeSeries/$relativePath")) {
+                    Add-Failure "tools layer missing CMake data: $relativePath"
+                }
+            }
+        }
+        $toolsSizes = Get-TarEntrySizeMap $toolsPath
+        foreach ($tool in @("cmake", "ctest", "cpack")) {
+            $entry = "$root/bin/$tool"
+            if (-not $toolsSizes.ContainsKey($entry) -or $toolsSizes[$entry] -gt 40MB) {
+                Add-Failure "tools layer binary missing size or exceeds strip guard: $entry"
+            }
+        }
+    }
+}
+
 if ($script:Failures.Count -gt 0) {
     Write-Host ""
     Write-Host "Verification failed with $($script:Failures.Count) issue(s):" -ForegroundColor Red

@@ -20,36 +20,12 @@ expected_sha() {
   tr -d '\r' < "$sha_file" | awk -v asset="$asset_name" '$2 == asset { print $1; exit }'
 }
 
-restore_flavor() {
-  local flavor="$1"
-  local spec="app/src/${flavor}/assets/tina-toolchain/current.properties"
-
-  if [ ! -f "$spec" ]; then
-    echo "ERROR: missing tina-toolchain spec: $spec" >&2
-    exit 1
-  fi
-
-  local archive
-  archive="$(read_prop "$spec" "full")"
-  if [ -z "$archive" ]; then
-    archive="$(read_prop "$spec" "base")"
-  fi
-  if [ -z "$archive" ]; then
-    echo "ERROR: $spec must define full or base." >&2
-    exit 1
-  fi
-
-  local sha_name
-  sha_name="$(read_prop "$spec" "sha256")"
-  if [ -z "$sha_name" ]; then
-    echo "ERROR: $spec must define sha256." >&2
-    exit 1
-  fi
-
-  local asset_dir
-  asset_dir="$(dirname "$spec")"
+restore_archive() {
+  local asset_dir="$1"
+  local archive="$2"
+  local sha_file="$3"
+  local source="$4"
   local target="${asset_dir}/${archive}"
-  local sha_file="${asset_dir}/${sha_name}"
 
   if [ ! -f "$sha_file" ]; then
     echo "ERROR: missing sha256 file: $sha_file" >&2
@@ -72,10 +48,24 @@ restore_flavor() {
     fi
   fi
 
+  # New tools layers are versioned with the source checkout in Git LFS. The
+  # existing LLVM base remains pinned to its original published release asset.
+  if [ "$source" = "lfs" ]; then
+    git lfs pull --include="$target" --exclude=""
+    local restored
+    restored="$(sha256sum "$target" | awk '{ print $1 }')"
+    if [ "$restored" != "$expected" ]; then
+      echo "ERROR: sha256 mismatch for LFS tools layer: $target" >&2
+      exit 1
+    fi
+    echo "tina-toolchain LFS layer verified: $target"
+    return
+  fi
+
   local url="https://github.com/${REPO}/releases/download/${TAG}/${archive}"
   local tmp="${target}.download"
 
-  echo "Downloading tina-toolchain asset for ${flavor}: ${archive}"
+  echo "Downloading tina-toolchain asset: ${archive}"
   curl -fL \
     --retry 4 \
     --retry-all-errors \
@@ -96,6 +86,29 @@ restore_flavor() {
 
   mv "$tmp" "$target"
   ls -lh "$target"
+}
+
+restore_flavor() {
+  local flavor="$1"
+  local spec="app/src/${flavor}/assets/tina-toolchain/current.properties"
+  if [ ! -f "$spec" ]; then
+    echo "ERROR: missing tina-toolchain spec: $spec" >&2
+    exit 1
+  fi
+  local full base tools sha_name asset_dir
+  full="$(read_prop "$spec" "full")"
+  base="$(read_prop "$spec" "base")"
+  tools="$(read_prop "$spec" "tools")"
+  sha_name="$(read_prop "$spec" "sha256")"
+  asset_dir="$(dirname "$spec")"
+  if [ -z "${full:-$base}" ] || [ -z "$sha_name" ]; then
+    echo "ERROR: $spec must define full/base and sha256." >&2
+    exit 1
+  fi
+  restore_archive "$asset_dir" "${full:-$base}" "${asset_dir}/${sha_name}" release
+  if [ -z "$full" ] && [ -n "$tools" ]; then
+    restore_archive "$asset_dir" "$tools" "${asset_dir}/${sha_name}" lfs
+  fi
 }
 
 for flavor in "$@"; do

@@ -1,6 +1,6 @@
 # TinaIDE Toolchain 构建与同步指南
 
-> 更新日期：2026-07-03
+> 更新日期：2026-12-04
 
 ## 目标
 
@@ -148,7 +148,58 @@ build/tina-toolchain/
 - tools 包：`tinaide-toolchain-tools-<arch>-v<ver>.tar.xz`
 - 对应 `sha256` 文件
 
-应用了 LLVM patch 的重打包产物会带 `-patched` 后缀。当前仓库内 arm64 与 x86_64 资产都指向 `tinaide-toolchain-<arch>-v0.2.4-patched.tar.xz`，`current.properties` 中的 `full` / `sha256` 必须与实际文件名逐字一致。
+应用了 LLVM patch 的重打包产物会带 `-patched` 后缀。当前 arm64 与 x86_64 将 `tinaide-toolchain-<arch>-v0.2.4-patched.tar.xz` 作为 `base`，并用 `tinaide-cmake-<arch>-v4.5.1.tar.xz` 作为 `tools` 覆盖 CMake。`current.properties` 的 `base` / `tools` / `sha256` 必须与实际文件名逐字一致；不要同时设置 `full`，否则运行时会忽略 `tools`。
+
+## CMake 版本与独立升级
+
+主 App native 构建与内置 Android CMake 都使用 **4.5.1**，统一版本源为 `gradle/libs.versions.toml` 的 `versions.cmake`。外部子模块继续按各自 Gradle 脚本选择 SDK CMake 3.22.1。
+
+在 Windows 本地安装构建宿主工具后，将其加入当前终端 PATH，再启动 Gradle：
+
+```powershell
+py -3 tools/cmake/install_host.py
+$env:Path = "$PWD/build/cmake/host/cmake-4.5.1-windows-x86_64/bin;$env:Path"
+./gradlew.bat :app:compileArm64DebugKotlin --no-daemon --console=plain
+```
+
+CI 使用 `python3 tools/cmake/install_host.py --github-actions` 安装 Linux x86_64 官方发行包并写入后续步骤 PATH。下载入口校验固定 SHA-256，不依赖构建机全局 CMake 版本。
+
+只更新 Android CMake 时无需重新编译 LLVM。以下为 PowerShell 示例，`$ndk` 应指向已安装的 NDK：
+
+```powershell
+$ndk = "D:/Programs/Android/Sdk/ndk/28.2.13676358"
+$hostCmake = "$PWD/build/cmake/host/cmake-4.5.1-windows-x86_64/bin/cmake.exe"
+$hostNinja = "D:/Programs/Android/Sdk/cmake/3.22.1/bin/ninja.exe"
+py -3 tools/cmake/build_android.py --ndk $ndk --abi arm64-v8a --cmake $hostCmake --ninja $hostNinja --build-dir build/cmake/android-arm64-v4.5.1 --install-dir build/cmake/install-arm64
+py -3 tools/cmake/build_android.py --ndk $ndk --abi x86_64 --cmake $hostCmake --ninja $hostNinja --build-dir build/cmake/android-x86_64-v4.5.1 --install-dir build/cmake/install-x86_64
+py -3 tools/cmake/package_android.py --abi arm64 --install-dir build/cmake/install-arm64 --output-dir build/cmake/release
+py -3 tools/cmake/package_android.py --abi x86_64 --install-dir build/cmake/install-x86_64 --output-dir build/cmake/release
+```
+
+将现有 LLVM base 放入同一 release 目录，按打包脚本输出更新 spec 的 `base`、`tools`、`sha256`、`cmakeVersion`，再使用下节同步脚本。arm64 的 `variants/patched.properties` 也必须同步。新的 CMake tools 归档沿用 assets 的 Git LFS 规则；CI 恢复脚本从原 Release 获取 LLVM base，从当前提交的 LFS 获取 tools，并分别校验。
+
+Android 构建默认 API 28、静态 libc++、16KB ELF 对齐，包含 `cmake`、`ctest`、`cpack`、对应的 `share/cmake-4.5/Modules`、许可证和 `tinaide-build.json`。适配脚本为 Android 修正 libuv 与 libarchive，并支持 linker64 启动后的资源定位和 ELF 子进程执行。Ninja / Make 生成的命令也会为 ELF 添加 linker64、为工具链的 shell shim 添加 `/system/bin/sh`，覆盖 `try_compile(STATIC_LIBRARY)` 的归档规则及自定义命令；普通文件路径参数保持原有转义。现有安装器将 base/tools 文件名与校验值纳入指纹，更新 tools 会使已安装版本失效并触发重新安装。
+
+本 Android 构建保持原包未链接 TLS 后端的配置；版本升级不增加内置 HTTPS 下载能力。CMake 4.x 移除的是低于 3.5 的策略兼容，不是拒绝所有 CMake 3.x 项目。模板中的 `cmake_minimum_required(VERSION 3.22)` 可继续使用；遇到旧依赖错误应更新依赖的最低版本和策略，构建脚本不全局注入 `CMAKE_POLICY_VERSION_MINIMUM`。
+
+最小验证：
+
+```powershell
+py -3 -m unittest discover -s tools/cmake -p test_*.py -v
+pwsh ./tools/verify-tina-toolchain-package.ps1 -Abi arm64
+pwsh ./tools/verify-tina-toolchain-package.ps1 -Abi x86_64
+```
+
+`tools/cmake/smoke/` 是要求 CMake 4.0 的 C/C++ 测试项目，可在设备工具链上验证编译器检测、静态库 `try_compile`、递归 CMake、Ninja 构建、自定义命令和 CTest。App 内仪器测试 `AndroidNativeToolchainSmokeTest` 通过实际安装器准备 assets，核对 `cmake --version` 与 spec 的 `cmakeVersion`，并复用 `NativeCMakeBuildExecutor` 配置和编译项目，再运行 CTest 和 CPack。必须在 App 私有目录验证：仅在 `/data/local/tmp` 中成功不能覆盖 Android 对 App 私有可执行文件的限制。
+
+设备测试在独立临时目录解压 base、tools（相同顶层目录）和 sysroot（放在 `sysroot/android-sysroot/`），再上传 `tools/cmake/smoke/` 后执行：
+
+```bash
+adb -s <serial> shell sh /data/local/tmp/tina-cmake-4.5.1-smoke/smoke/run.sh /data/local/tmp/tina-cmake-4.5.1-smoke aarch64
+# x86_64 设备将末尾架构参数改为 x86_64；只检查 CMake 运行时可增加 runtime-only。
+```
+
+脚本显式使用目标 sysroot API 28，将 `libc++_shared.so` 单独暂存到运行库目录供 C++ 测试程序加载，验证无执行权限的 ELF 子进程，并实际运行 CTest 和 CPack TGZ 打包。16KB 检查针对本次构建的 CMake / CTest / CPack；保留的 LLVM base 需单独验证，不能据此推断整套旧 LLVM 已支持 16KB 页面。
 
 ## 同步到 App 资产目录
 
