@@ -2,6 +2,14 @@
 
 Goal: finish the edit, save, build, run, and verify cycle yourself. This course uses the native Android C/C++ toolchain. It requires neither a Linux environment nor an AI account.
 
+## Before you start
+
+Before the first build, verify three things:
+
+1. Open compiler settings and confirm that the active toolchain and sysroot are installed. This course uses **native** mode and does not require a Linux environment; see [Compiler settings](../../help/en/compiler-settings.md).
+2. After creating or resuming the chapter project, confirm that the run configuration uses **native CMake**, terminal output, and the `native_lab` target. Do not paste desktop compiler paths, NDK paths, or Linux library paths into the project.
+3. If the environment is not ready, finish the toolchain/sysroot setup requested by the app before running the baseline. If setup fails, keep the first actionable build error instead of deleting the project.
+
 ## Create and run
 
 1. Tap **Create / resume chapter project** above. The app creates `tina_course_01_ide` with complete C++17 files, target `native_lab`, and vcpkg disabled.
@@ -34,6 +42,12 @@ int main() {
 
 4. The default run configuration already selects native CMake, terminal output, and `native_lab`; run it directly. Save your subsequent exercise edits.
 5. Find `Hello, TinaIDE!` in the terminal. Change the text to `First change`, save, and verify the new output.
+
+## Baseline, exercise, and acceptance
+
+- **Baseline**: the prepared files should run and print `Hello, TinaIDE!`; this only proves that the environment and template work.
+- **Exercise**: you must add the second line, rename and then restore the target, and run again after saving. The create/resume action does not perform these edits for you.
+- **Acceptance**: restore the target to `native_lab`, close and reopen the same project, and confirm that the source and output remain correct before marking the chapter complete. Creating a project or only reading the code is not a pass.
 
 ## Diagnose an intentional error
 
