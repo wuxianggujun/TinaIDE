@@ -22,8 +22,9 @@ description: TinaIDE native 编译运行、Android sysroot、tina-toolchain asse
 - 默认编译/LSP 依赖 native tina-toolchain + Android sysroot，不默认依赖 PRoot rootfs。
 - `AndroidSysrootManager` 与 `AndroidNativeToolchainManager` 是独立管理职责，不能合并。
 - toolchain assets 由 `app/src/<abi>/assets/tina-toolchain/current.properties`、tar.xz 和 sha256 约束。
-- arm64 当前记录为 `version=0.2.4`、`arch=aarch64`、`full=tinaide-toolchain-aarch64-v0.2.4-patched.tar.xz`。
-- x86_64 当前记录为 `version=0.2.4`、`arch=x86_64`、`full=tinaide-toolchain-x86_64-v0.2.4-patched.tar.xz`。
+- arm64 与 x86_64 的 LLVM base 沿用 `version=0.2.4`，分别声明 `arch=aarch64` / `arch=x86_64`，使用 `base=tinaide-toolchain-<arch>-v0.2.4-patched.tar.xz`。
+- 两个 ABI 的 `tools=tinaide-cmake-<arch>-v4.5.1.tar.xz` 覆盖 CMake / CTest / CPack 和配套 Modules，`cmakeVersion=4.5.1`；不得同时设置 `full`，否则安装器会忽略 tools 层。
+- CMake 版本源为 `gradle/libs.versions.toml`，构建与打包入口是 `tools/cmake/build_android.py` / `package_android.py`；CI 从原 Release 恢复 LLVM base，从当前提交的 Git LFS 恢复 tools 并分别校验 SHA-256。
 - Android sysroot 资产通过 `app/src/<abi>/assets/android-sysroot/profiles.json` 管理；同步时必须显式传入 `SysrootAssetName`，旧 `android-sysroot-*-all.tar.xz` 默认包名已移除。
 - C/C++ LSP provider 包括 native clangd、PRoot clangd、remote LSP、plugin LSP。
 - CMake / Make 使用内建语言服务，不默认走 clangd。

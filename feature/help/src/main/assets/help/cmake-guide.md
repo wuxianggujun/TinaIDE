@@ -2,6 +2,8 @@
 
 动手学习见 [CMake 目标与库](../tutorial-course/cmake-practice.md)，以下只保留常用写法。
 
+内置 CMake 为 **4.5.1**，可使用 CMake 4.x 功能。`cmake_minimum_required` 声明的是项目最低版本，不必为了使用新版工具而全部改成 4.x。CMake 4.x 已移除低于 3.5 的策略兼容；遇到该错误时应更新项目或依赖的最低版本与策略，不能只看项目最初由哪个 CMake 版本生成。
+
 ```cmake
 cmake_minimum_required(VERSION 3.22)
 project(native_lab LANGUAGES CXX)

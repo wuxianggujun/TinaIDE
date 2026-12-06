@@ -49,7 +49,9 @@ jobs:
         uses: android-actions/setup-android@v4
 
       - name: Install CMake
-        run: sdkmanager --install "cmake;3.22.1"
+        run: |
+          sdkmanager --install "cmake;3.22.1"
+          python3 tools/cmake/install_host.py --github-actions
 
       - name: Install tree-sitter CLI
         run: npm install -g tree-sitter-cli@0.22.1

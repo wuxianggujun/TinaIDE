@@ -39,6 +39,9 @@ jobs:
       - name: Run maintenance checks
         run: python3 tools/checks/check_all.py
 
+      - name: Test CMake tools asset restoration
+        run: python3 -m unittest discover -s tools/cmake -p 'test_*.py'
+
       - name: Test distribution policy and device result checks
         run: |
           python3 -m unittest discover -s tools/checks -p 'test_*.py'
@@ -66,7 +69,9 @@ jobs:
         uses: android-actions/setup-android@v4
 
       - name: Install CMake
-        run: sdkmanager --install "cmake;3.22.1"
+        run: |
+          sdkmanager --install "cmake;3.22.1"
+          python3 tools/cmake/install_host.py --github-actions
 
       - name: Install tree-sitter CLI
         run: npm install -g tree-sitter-cli@0.22.1

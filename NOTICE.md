@@ -7,7 +7,7 @@ TinaIDE 自有代码以 **GPL-3.0-or-later** 分发（见 `LICENSE` 与 `COPYRIG
 分发 TinaIDE 或其衍生作品时，必须保留本文件、`LICENSE`、
 `docs/third-party-notices/` 下的许可证文本，以及各组件源码内的原始版权声明。
 
-最后定点核验：2026-11-01（RikkaHub 许可、预览资源及 ARSCLib；非全依赖重新审计）
+最后定点核验：2026-12-03（CMake 4.5.1；RikkaHub 许可、预览资源及 ARSCLib 保留 2026-11-01 的核验记录；非全依赖重新审计）
 
 ## 一、仓库内嵌源码（external/、libs/）
 
@@ -54,7 +54,17 @@ TinaIDE 自有代码以 **GPL-3.0-or-later** 分发（见 `LICENSE` 与 `COPYRIG
 | ByteHook (com.bytedance:bytehook) | MIT；SDL 图形运行进程内 PLT/GOT hook，与 GPL-3.0 兼容 |
 | ARSCLib (io.github.reandroid:ARSCLib:1.3.8) | Apache-2.0；2026-11-01 核对 Maven POM。`core:apk-builder` 构建时移除其 Android/XML 平台桩类，保留资源解析实现 |
 
-## 三、运行时下载的组件（不随 APK 分发）
+## 三、随 APK 分发的 Android CMake
+
+arm64 与 x86_64 工具链通过独立 tools 层内置 **CMake / CTest / CPack 4.5.1**。
+CMake 采用 **BSD-3-Clause**，与 GPL-3.0 兼容；原文见
+[`docs/third-party-notices/cmake-4.5.1-LICENSE.rst`](docs/third-party-notices/cmake-4.5.1-LICENSE.rst)。
+归档保留上游安装的许可证和内嵌组件声明；libarchive、libuv、curl、zlib、bzip2、xz、zstd 等
+分别适用上游宽松许可证，完整文本保留在工具链的 `share/cmake-4.5/Licenses/`。
+源码版本、下载校验与 Android 适配记录见
+[`docs/licensing/cmake-runtime-review.md`](docs/licensing/cmake-runtime-review.md)。
+
+## 四、运行时下载的组件（不随 APK 分发）
 
 下列内容由用户在运行时按需下载，不属于本程序的分发范围，各自适用其原始许可证：
 
@@ -80,7 +90,7 @@ DOMPurify 用于净化 Markdown 中的原始 HTML；版本与核验方法见
 `external/rikkahub/embedded/RESOURCE_MAINTENANCE.md`。
 此资源清单与组件自身的许可审查分别维护，RikkaHub 的后续许可同步见下节。
 
-## 四、RikkaHub 许可同步与分发要求
+## 五、RikkaHub 许可同步与分发要求
 
 **已解除原“非商业 / ≤10 用户”附加限制这一分发阻塞。**
 

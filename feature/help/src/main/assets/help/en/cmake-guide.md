@@ -1,6 +1,10 @@
 # CMake configuration reference
 
-Use [the CMake lab](../../tutorial-course/en/cmake-practice.md) for practice. A minimal native executable is:
+Use [the CMake lab](../../tutorial-course/en/cmake-practice.md) for practice.
+
+The bundled CMake is **4.5.1** and supports CMake 4.x features. `cmake_minimum_required` declares a project's minimum supported version; upgrading the tool does not require changing every project to 4.x. CMake 4.x removed policy compatibility below 3.5. Update the affected project's or dependency's minimum version and policies when that error occurs.
+
+A minimal native executable is:
 
 ```cmake
 cmake_minimum_required(VERSION 3.22)

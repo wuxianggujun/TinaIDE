@@ -1,5 +1,6 @@
 [versions]
 agp = "9.2.1"
+cmake = "4.5.1"
 kotlin = "2.2.20"
 androidxAnnotation = "1.9.1"
 androidxCore = "1.17.0"
