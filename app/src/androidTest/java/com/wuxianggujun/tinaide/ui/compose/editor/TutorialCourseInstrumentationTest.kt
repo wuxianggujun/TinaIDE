@@ -38,6 +38,51 @@ import org.junit.runner.RunWith
 class TutorialCourseInstrumentationTest {
     @get:Rule val composeRule = createComposeRule()
 
+    @Test fun practiceChecklistCanBeUncheckedAndResumedWithoutCompletingChapter() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val application = instrumentation.targetContext.applicationContext as Application
+        val progressStore = TutorialProgressStore(application)
+        runBlocking { progressStore.clearAllProgress() }
+        lateinit var viewModel: TutorialViewModel
+        instrumentation.runOnMainSync { viewModel = TutorialViewModel(application) }
+
+        composeRule.setContent { TinaIDETheme { TutorialScreen(viewModel = viewModel) } }
+        composeRule.runOnIdle { viewModel.openTutorialByLinkTarget("ide-workflow.md") }
+        composeRule.waitUntil(15_000) { viewModel.uiState.value.selectedTutorial != null }
+
+        val stepId = "ide_workflow"
+        val baseline = composeRule.onNodeWithTag("tutorial-practice-$stepId-BASELINE_RUN")
+        val exercise = composeRule.onNodeWithTag("tutorial-practice-$stepId-CODE_EXERCISE")
+        val recovery = composeRule.onNodeWithTag("tutorial-practice-$stepId-ERROR_RECOVERY")
+        val finalRun = composeRule.onNodeWithTag("tutorial-practice-$stepId-FINAL_RUN")
+        baseline.performScrollTo().assertIsOff().performClick().assertIsOn()
+        exercise.performScrollTo().performClick().assertIsOn()
+        recovery.performScrollTo().performClick().assertIsOn()
+        finalRun.performScrollTo().performClick().assertIsOn()
+        exercise.performScrollTo().performClick().assertIsOff()
+
+        composeRule.runOnIdle {
+            assertTrue(viewModel.uiState.value.completedCourseStepIds.isEmpty())
+            viewModel.closeTutorialContent()
+        }
+        composeRule.waitUntil(5_000) { viewModel.uiState.value.selectedTutorial == null }
+        composeRule.runOnIdle { viewModel.openTutorialByLinkTarget("ide-workflow.md") }
+        composeRule.waitUntil(15_000) {
+            viewModel.uiState.value.selectedTutorial != null &&
+                viewModel.uiState.value.checkedPracticeItems[stepId] == setOf(
+                    CoursePracticeCheck.BASELINE_RUN,
+                    CoursePracticeCheck.ERROR_RECOVERY,
+                    CoursePracticeCheck.FINAL_RUN,
+                )
+        }
+        baseline.performScrollTo().assertIsOn()
+        exercise.performScrollTo().assertIsOff()
+        recovery.performScrollTo().assertIsOn()
+        finalRun.performScrollTo().assertIsOn()
+        composeRule.onNodeWithTag("tutorial-practice-$stepId-COURSE_ASSESSMENT").performScrollTo()
+        assertTrue(viewModel.uiState.value.completedCourseStepIds.isEmpty())
+    }
+
     @Test fun learnerCanCompleteTheOfflineCourseAndResumeProgressIsPersisted() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
