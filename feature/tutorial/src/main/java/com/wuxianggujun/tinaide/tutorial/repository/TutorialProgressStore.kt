@@ -10,8 +10,10 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.wuxianggujun.tinaide.core.serialization.JsonSerializer
+import com.wuxianggujun.tinaide.tutorial.data.CoursePracticeCheck
 import com.wuxianggujun.tinaide.tutorial.data.ProgressStatus
 import com.wuxianggujun.tinaide.tutorial.data.TutorialProgress
+import com.wuxianggujun.tinaide.tutorial.data.withPracticeCheck
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -76,6 +78,11 @@ class TutorialProgressStore private constructor(
                 status = ProgressStatus.IN_PROGRESS,
                 currentStepIndex = if (existing.status == ProgressStatus.COMPLETED) 0 else existing.currentStepIndex,
                 completedStepIds = if (existing.status == ProgressStatus.COMPLETED) emptySet() else existing.completedStepIds,
+                checkedPracticeItems = if (existing.status == ProgressStatus.COMPLETED) {
+                    emptyMap()
+                } else {
+                    existing.checkedPracticeItems
+                },
                 completedAt = null,
             ) ?: TutorialProgress(
                 tutorialId = tutorialId,
@@ -116,6 +123,18 @@ class TutorialProgressStore private constructor(
                 completedStepIds = completedStepIds,
                 completedAt = null,
             )
+        }
+    }
+
+    internal suspend fun setPracticeCheck(
+        tutorialId: String,
+        stepId: String,
+        check: CoursePracticeCheck,
+        checked: Boolean,
+    ) {
+        updateProgress(tutorialId) { current ->
+            val progress = current ?: TutorialProgress(tutorialId, ProgressStatus.IN_PROGRESS)
+            progress.copy(checkedPracticeItems = progress.checkedPracticeItems.withPracticeCheck(stepId, check, checked))
         }
     }
 

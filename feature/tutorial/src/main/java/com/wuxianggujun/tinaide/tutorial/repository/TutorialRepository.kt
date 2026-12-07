@@ -2,6 +2,7 @@ package com.wuxianggujun.tinaide.tutorial.repository
 
 import android.content.Context
 import com.wuxianggujun.tinaide.core.i18n.Strings
+import com.wuxianggujun.tinaide.tutorial.data.CoursePracticeCheck
 import com.wuxianggujun.tinaide.tutorial.data.HighlightShape
 import com.wuxianggujun.tinaide.tutorial.data.StepAction
 import com.wuxianggujun.tinaide.tutorial.data.TooltipPosition
@@ -160,6 +161,9 @@ class TutorialRepository(
         )
     )
 
+    private val practiceChecksWithRecovery = CoursePracticeCheck.entries
+    private val practiceChecks = practiceChecksWithRecovery - CoursePracticeCheck.ERROR_RECOVERY
+
     /** 按项目生命周期组织 C++ 实践章节；正文和提示共用一份独占课程资产。 */
     private fun createCppPracticeCourse(): Tutorial = Tutorial(
         id = CPP_PRACTICE_COURSE_ID,
@@ -175,6 +179,7 @@ class TutorialRepository(
                 titleRes = Strings.course_ide_title,
                 descriptionRes = Strings.course_ide_desc,
                 contentLinkTarget = "ide-workflow.md",
+                practiceChecks = practiceChecksWithRecovery,
                 action = TutorialCourseAction.OPEN_PROJECTS,
             ),
             TutorialCourseStep(
@@ -182,6 +187,7 @@ class TutorialRepository(
                 titleRes = Strings.course_cpp_basics_title,
                 descriptionRes = Strings.course_cpp_basics_desc,
                 contentLinkTarget = "cpp-basics.md",
+                practiceChecks = practiceChecks,
                 action = TutorialCourseAction.OPEN_PROJECTS,
             ),
             TutorialCourseStep(
@@ -189,6 +195,7 @@ class TutorialRepository(
                 titleRes = Strings.course_cpp_functions_title,
                 descriptionRes = Strings.course_cpp_functions_desc,
                 contentLinkTarget = "cpp-functions.md",
+                practiceChecks = practiceChecksWithRecovery,
                 action = TutorialCourseAction.OPEN_PROJECTS,
             ),
             TutorialCourseStep(
@@ -196,6 +203,7 @@ class TutorialRepository(
                 titleRes = Strings.course_cpp_collections_title,
                 descriptionRes = Strings.course_cpp_collections_desc,
                 contentLinkTarget = "cpp-collections.md",
+                practiceChecks = practiceChecks,
                 action = TutorialCourseAction.OPEN_PROJECTS,
             ),
             TutorialCourseStep(
@@ -203,6 +211,7 @@ class TutorialRepository(
                 titleRes = Strings.course_cpp_raii_title,
                 descriptionRes = Strings.course_cpp_raii_desc,
                 contentLinkTarget = "cpp-raii.md",
+                practiceChecks = practiceChecks,
                 action = TutorialCourseAction.OPEN_PROJECTS,
             ),
             TutorialCourseStep(
@@ -210,6 +219,7 @@ class TutorialRepository(
                 titleRes = Strings.course_cmake_title,
                 descriptionRes = Strings.course_cmake_desc,
                 contentLinkTarget = "cmake-practice.md",
+                practiceChecks = practiceChecksWithRecovery,
                 action = TutorialCourseAction.OPEN_PROJECTS,
             ),
             TutorialCourseStep(
@@ -217,6 +227,7 @@ class TutorialRepository(
                 titleRes = Strings.course_vcpkg_title,
                 descriptionRes = Strings.tutorial_course_vcpkg_desc,
                 contentLinkTarget = "vcpkg-practice.md",
+                practiceChecks = practiceChecks,
                 helpLinkTarget = "vcpkg-guide.md",
                 action = TutorialCourseAction.OPEN_MARKET,
             ),
@@ -225,6 +236,7 @@ class TutorialRepository(
                 titleRes = Strings.course_graphics_title,
                 descriptionRes = Strings.course_graphics_desc,
                 contentLinkTarget = "graphics-sdl3.md",
+                practiceChecks = practiceChecks,
                 action = TutorialCourseAction.OPEN_MARKET_PACKAGES,
             ),
             TutorialCourseStep(
@@ -232,6 +244,7 @@ class TutorialRepository(
                 titleRes = Strings.course_ai_title,
                 descriptionRes = Strings.course_ai_desc,
                 contentLinkTarget = "ai-practice.md",
+                practiceChecks = practiceChecksWithRecovery,
                 action = TutorialCourseAction.OPEN_PROJECTS,
             ),
             TutorialCourseStep(
