@@ -77,6 +77,7 @@ import com.wuxianggujun.tinaide.core.compile.ProjectRunConfigBootstrapper
 import com.wuxianggujun.tinaide.core.help.HelpRepository
 import com.wuxianggujun.tinaide.core.i18n.Strings
 import com.wuxianggujun.tinaide.settings.SettingsActivity
+import com.wuxianggujun.tinaide.tutorial.data.CoursePracticeCheck
 import com.wuxianggujun.tinaide.tutorial.data.ProgressStatus
 import com.wuxianggujun.tinaide.tutorial.data.Tutorial
 import com.wuxianggujun.tinaide.tutorial.data.TutorialCategory
@@ -85,6 +86,7 @@ import com.wuxianggujun.tinaide.tutorial.data.TutorialType
 import com.wuxianggujun.tinaide.tutorial.data.TutorialWithProgress
 import com.wuxianggujun.tinaide.tutorial.TutorialViewModel
 import com.wuxianggujun.tinaide.tutorial.TutorialCourseContentState
+import com.wuxianggujun.tinaide.tutorial.TutorialCourseChecklist
 import com.wuxianggujun.tinaide.tutorial.TutorialCourseHints
 import com.wuxianggujun.tinaide.tutorial.TutorialProjectUiState
 import com.wuxianggujun.tinaide.tutorial.project.TutorialProjectBlueprints
@@ -208,6 +210,7 @@ fun TutorialScreen(
                     tutorial = selected,
                     currentStepIndex = uiState.currentCourseStepIndex,
                     completedStepIds = uiState.completedCourseStepIds,
+                    checkedPracticeItems = uiState.checkedPracticeItems,
                     projectState = uiState.courseProject,
                     onPrepareProject = { viewModel.prepareCourseProject(it, courseLanguage) },
                     onOpenProjectTab = onOpenProjectTab,
@@ -234,6 +237,9 @@ fun TutorialScreen(
                     onSelectStep = viewModel::selectCourseStep,
                     onStepCompletion = { stepId, completed ->
                         viewModel.setCourseStepCompleted(selected.id, stepId, completed)
+                    },
+                    onPracticeCheck = { stepId, check, checked ->
+                        viewModel.setCoursePracticeCheck(selected.id, stepId, check, checked)
                     },
                     onComplete = { viewModel.completeTutorial(selected.id) },
                     modifier = modifier.fillMaxSize().padding(padding),
@@ -325,6 +331,7 @@ private fun TutorialGuidedCourseContent(
     tutorial: Tutorial,
     currentStepIndex: Int,
     completedStepIds: Set<String>,
+    checkedPracticeItems: Map<String, Set<CoursePracticeCheck>>,
     projectState: TutorialProjectUiState,
     onPrepareProject: (String) -> Unit,
     onOpenProjectTab: () -> Unit,
@@ -336,6 +343,7 @@ private fun TutorialGuidedCourseContent(
     onNext: (Tutorial) -> Unit,
     onSelectStep: (Tutorial, Int) -> Unit,
     onStepCompletion: (String, Boolean) -> Unit,
+    onPracticeCheck: (String, CoursePracticeCheck, Boolean) -> Unit,
     onComplete: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -497,6 +505,15 @@ private fun TutorialGuidedCourseContent(
                         color = MaterialTheme.colorScheme.error,
                     )
                 }
+            }
+
+            if (step.practiceChecks.isNotEmpty()) {
+                TutorialCourseChecklist(
+                    step = step,
+                    checkedItems = checkedPracticeItems[step.id].orEmpty(),
+                    isStepCompleted = isStepCompleted,
+                    onCheckChanged = { check, checked -> onPracticeCheck(step.id, check, checked) },
+                )
             }
 
             TutorialCourseHints(

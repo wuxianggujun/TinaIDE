@@ -4,6 +4,8 @@ import android.app.Application
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -17,6 +19,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.wuxianggujun.tinaide.core.i18n.Strings
 import com.wuxianggujun.tinaide.tutorial.TutorialViewModel
+import com.wuxianggujun.tinaide.tutorial.data.CoursePracticeCheck
 import com.wuxianggujun.tinaide.tutorial.data.ProgressStatus
 import com.wuxianggujun.tinaide.tutorial.data.TutorialType
 import com.wuxianggujun.tinaide.tutorial.repository.TutorialProgressStore
@@ -72,6 +75,8 @@ class TutorialCourseInstrumentationTest {
                         .performScrollTo().performClick()
                 }
                 composeRule.onNodeWithTag("tutorial-course-hint-${step.id}-2").assertExists()
+                val baseline = composeRule.onNodeWithTag("tutorial-practice-${step.id}-BASELINE_RUN")
+                baseline.performScrollTo().assertIsOff().performClick().assertIsOn()
                 composeRule.onNodeWithTag("tutorial-course-continue").assertIsNotEnabled()
                 composeRule.onAllNodesWithText(context.getString(Strings.action_copy)).onFirst()
                     .performScrollTo().performClick()
@@ -124,6 +129,7 @@ class TutorialCourseInstrumentationTest {
         val savedProgress = runBlocking { progressStore.getProgress(course.id) }
         assertEquals(ProgressStatus.COMPLETED, savedProgress?.status)
         assertEquals(course.courseSteps.map { it.id }.toSet(), savedProgress?.completedStepIds)
+        assertEquals(setOf(CoursePracticeCheck.BASELINE_RUN), savedProgress?.checkedPracticeItems?.get("ide_workflow"))
         assertTrue(savedProgress?.completedAt != null)
     }
 }

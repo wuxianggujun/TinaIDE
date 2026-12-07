@@ -2,6 +2,7 @@ package com.wuxianggujun.tinaide.tutorial.data
 
 import androidx.annotation.StringRes
 import com.wuxianggujun.tinaide.core.i18n.Strings
+import kotlinx.serialization.Serializable
 
 /**
  * 教程数据模型
@@ -101,7 +102,16 @@ data class TutorialCourseStep(
     val helpLinkTarget: String? = null,
     val action: TutorialCourseAction? = null,
     val quiz: TutorialCourseQuiz? = null,
+    val practiceChecks: List<CoursePracticeCheck> = emptyList(),
 )
+
+@Serializable
+enum class CoursePracticeCheck(@param:StringRes @get:StringRes val titleRes: Int) {
+    BASELINE_RUN(Strings.tutorial_course_practice_baseline),
+    CODE_EXERCISE(Strings.tutorial_course_practice_exercise),
+    ERROR_RECOVERY(Strings.tutorial_course_practice_recovery),
+    FINAL_RUN(Strings.tutorial_course_practice_final_run),
+}
 
 /** 课程可以直接带用户进入实际完成任务的 TinaIDE 页面。 */
 enum class TutorialCourseAction {

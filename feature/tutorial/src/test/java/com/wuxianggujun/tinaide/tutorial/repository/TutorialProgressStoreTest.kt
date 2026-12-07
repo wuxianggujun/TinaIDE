@@ -5,6 +5,7 @@ import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.google.common.truth.Truth.assertThat
+import com.wuxianggujun.tinaide.tutorial.data.CoursePracticeCheck
 import com.wuxianggujun.tinaide.tutorial.data.ProgressStatus
 import com.wuxianggujun.tinaide.tutorial.data.TutorialProgress
 import java.io.File
@@ -29,7 +30,14 @@ class TutorialProgressStoreTest {
         val store = TutorialProgressStore(application)
         store.clearAllProgress()
         val course = "cpp_practice_course"
-        assertThat(store.recordVerifiedStep(course, "ide_workflow", 0, emptySet(), null)).isTrue()
+        store.startTutorial(course)
+        val initial = store.getProgress(course)
+        store.setPracticeCheck(course, "ide_workflow", CoursePracticeCheck.BASELINE_RUN, true)
+        val withPracticeCheck = store.getProgress(course)
+        assertThat(store.recordVerifiedStep(course, "ide_workflow", 0, emptySet(), initial)).isFalse()
+        assertThat(store.recordVerifiedStep(course, "ide_workflow", 0, emptySet(), withPracticeCheck)).isTrue()
+        assertThat(store.getProgress(course)?.checkedPracticeItems?.get("ide_workflow"))
+            .containsExactly(CoursePracticeCheck.BASELINE_RUN)
         val baseline = store.getProgress(course)
         store.updateStepProgress(course, 1)
         assertThat(store.recordVerifiedStep(course, "ide_workflow", 0, emptySet(), baseline)).isFalse()

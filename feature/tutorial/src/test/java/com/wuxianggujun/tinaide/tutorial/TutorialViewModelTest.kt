@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.lifecycle.ViewModelStore
 import com.google.common.truth.Truth.assertThat
+import com.wuxianggujun.tinaide.tutorial.data.CoursePracticeCheck
 import com.wuxianggujun.tinaide.tutorial.data.ProgressStatus
 import com.wuxianggujun.tinaide.tutorial.data.TutorialProgress
 import com.wuxianggujun.tinaide.tutorial.repository.TutorialProgressStore
@@ -77,6 +78,60 @@ class TutorialViewModelTest {
         viewModel.reloadSelectedCourseProgress()
         runCurrent()
         assertThat(viewModel.uiState.value.completedCourseStepIds).contains(course.courseSteps.first().id)
+    }
+
+    @Test
+    fun practiceChecksPersistAcrossChaptersAndCanBeUnchecked() = runTest {
+        val viewModel = createViewModel()
+        val course = course()
+        val firstStep = course.courseSteps.first().id
+        val secondStep = course.courseSteps[1].id
+        viewModel.startTutorial(course)
+        runCurrent()
+
+        viewModel.setCoursePracticeCheck(course.id, firstStep, CoursePracticeCheck.BASELINE_RUN, true)
+        viewModel.nextCourseStep(course)
+        assertThat(viewModel.uiState.value.completedCourseStepIds).isEmpty()
+        assertThat(viewModel.uiState.value.currentCourseStepIndex).isEqualTo(0)
+        viewModel.setCourseStepCompleted(course.id, firstStep, true)
+        viewModel.nextCourseStep(course)
+        viewModel.setCoursePracticeCheck(course.id, secondStep, CoursePracticeCheck.ERROR_RECOVERY, true)
+        assertThat(viewModel.uiState.value.checkedPracticeItems[secondStep]).isNull()
+        viewModel.setCoursePracticeCheck(course.id, secondStep, CoursePracticeCheck.CODE_EXERCISE, true)
+        viewModel.closeTutorialContent()
+        viewModel.continueTutorial(course)
+        runCurrent()
+
+        val savedChecks = mapOf(
+            firstStep to setOf(CoursePracticeCheck.BASELINE_RUN),
+            secondStep to setOf(CoursePracticeCheck.CODE_EXERCISE),
+        )
+        assertThat(viewModel.uiState.value.checkedPracticeItems).isEqualTo(savedChecks)
+        assertThat(progressStore.getProgress(course.id)?.checkedPracticeItems).isEqualTo(savedChecks)
+        assertThat(viewModel.uiState.value.completedCourseStepIds).containsExactly(firstStep)
+
+        viewModel.setCoursePracticeCheck(course.id, secondStep, CoursePracticeCheck.CODE_EXERCISE, false)
+        runCurrent()
+        assertThat(progressStore.getProgress(course.id)?.checkedPracticeItems).containsExactly(
+            firstStep, setOf(CoursePracticeCheck.BASELINE_RUN),
+        )
+        assertThat(progressStore.getProgress(course.id)?.currentStepIndex).isEqualTo(1)
+    }
+
+    @Test
+    fun relearningACompletedCourseClearsPracticeChecks() = runTest {
+        val viewModel = createViewModel()
+        val course = course()
+        val firstStep = course.courseSteps.first().id
+        progressStore.startTutorial(course.id)
+        progressStore.setPracticeCheck(course.id, firstStep, CoursePracticeCheck.BASELINE_RUN, true)
+        progressStore.completeTutorial(course.id)
+
+        viewModel.startTutorial(course)
+        runCurrent()
+
+        assertThat(viewModel.uiState.value.checkedPracticeItems).isEmpty()
+        assertThat(progressStore.getProgress(course.id)?.checkedPracticeItems).isEmpty()
     }
 
     @Test
