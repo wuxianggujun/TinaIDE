@@ -23,7 +23,19 @@ target_link_libraries(native_lab PRIVATE pricing)
 | 构建 build | 编译每个源文件，然后链接 | 语法错误、重复定义、未解析符号 |
 | 运行 run | 启动目标程序或图形宿主 | 选错目标、缺少资源、退出码非零 |
 
-TinaIDE 的 **原生 CMake** 已提供 Android 工具链与 sysroot，不要把电脑上的编译器路径、Linux 库或 NDK 路径粘贴进 CMake。
+TinaIDE 的 **原生 CMake** 已提供 Android 工具链与 sysroot，不要把电脑上的编译器路径、Linux 库或 NDK 路径粘贴进 CMake。内置 CMake 4.5.1 可以配置声明 `3.22` 的现代项目；若旧项目或依赖低于 3.5，先处理最低版本和 policy 兼容错误。
+
+## 工具升级后的恢复练习
+
+模拟工具升级或配置缓存失效时，按这个顺序恢复：
+
+1. 保存 `CMakeLists.txt` 和所有源码，确认运行配置仍选择 **原生 CMake** 与 `native_lab`。
+2. 从顶栏选择 **CMake 工具 → 重新配置**，等待 configure 完成。
+3. 若日志仍显示旧工具或旧包路径，再选择 **清空并重新配置**；不要删除本章项目。
+4. 以构建日志中的第一条有效错误为准：最低版本错误修 CMake，包配置错误检查安装，链接错误检查目标关系。
+5. 重新 Build 后再 Run，确认输出恢复为 `total=30`。
+
+`CMakeCache.txt` 是生成缓存，不是项目源码；不要手工编辑它来掩盖工具链或依赖问题。
 
 ## 目标范围
 
@@ -35,7 +47,7 @@ TinaIDE 的 **原生 CMake** 已提供 Android 工具链与 sysroot，不要把�
 
 临时删除 `target_link_libraries`，观察链接失败；恢复后运行。然后按下一课在市场添加 `fmt`：清单负责安装库，`find_package` 找到 CMake 配置，`target_link_libraries` 表达实际使用关系，三者各有职责。
 
-验收：库代码修改会重新编译；主程序仍能运行；错误后恢复配置无需删除整个项目。
+验收：库代码修改会重新编译；主程序仍能运行；故意制造配置或链接错误后，能通过重新配置和恢复目标关系解决，不需要删除整个项目。
 
 ## 相关速查
 

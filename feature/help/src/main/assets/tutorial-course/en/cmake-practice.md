@@ -23,7 +23,19 @@ Save and run; expect `total=30`. A static library contributes code during linkin
 | Build | Compile sources and link targets | Syntax errors, duplicate definitions, unresolved symbols |
 | Run | Start the executable or graphical host | Wrong target, missing assets, nonzero exit |
 
-Native CMake in TinaIDE already supplies its Android toolchain and sysroot. Do not paste desktop compiler paths or Linux library paths into this project.
+Native CMake in TinaIDE already supplies its Android toolchain and sysroot. Do not paste desktop compiler paths or Linux library paths into this project. Bundled CMake 4.5.1 can configure a modern project declaring `3.22`; if an old project or dependency declares below 3.5, resolve its minimum-version and policy compatibility error first.
+
+## Recovery exercise after a tool upgrade
+
+Simulate a tool upgrade or stale configure cache and recover in this order:
+
+1. Save `CMakeLists.txt` and all sources. Confirm the run configuration still uses **native CMake** and `native_lab`.
+2. Choose **CMake tools → Reconfigure** from the top bar and wait for configure to finish.
+3. If the log still refers to an old tool or package path, choose **Clear and reconfigure**; do not delete the chapter project.
+4. Use the first useful build-log error as the guide: fix CMake for a minimum-version error, check installation for a package-config error, and inspect target relationships for a linker error.
+5. Build again, then Run, and confirm `total=30`.
+
+`CMakeCache.txt` is generated cache, not project source. Do not edit it by hand to hide a toolchain or dependency problem.
 
 `PRIVATE` affects a target; `PUBLIC` also propagates to its consumers; `INTERFACE` affects consumers only. Prefer target-specific settings over global flags. List new `.cpp` files explicitly and update the list after renaming them. Check the selected run target and build type.
 
@@ -31,7 +43,7 @@ Native CMake in TinaIDE already supplies its Android toolchain and sysroot. Do n
 
 Remove the link to `pricing`, observe the linker error, restore it, and run again. Then add `fmt` in the next lesson. The manifest installs a dependency, `find_package` loads its CMake definitions, and `target_link_libraries` expresses actual use.
 
-Complete the lesson when a library edit triggers rebuilding, the program runs, and recovery after a configuration error does not require deleting the project.
+Complete the lesson when a library edit triggers rebuilding, the program runs, and recovery after a deliberate configure or link error works without deleting the project.
 
 ## Quick reference
 
