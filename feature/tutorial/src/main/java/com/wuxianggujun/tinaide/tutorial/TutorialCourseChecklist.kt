@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.weight
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
@@ -53,17 +54,43 @@ fun TutorialCourseChecklist(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Checkbox(checked = checked, onCheckedChange = null)
-                    Text(stringResource(check.titleRes), style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        text = stringResource(check.titleRes),
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = stringResource(
+                            if (checked) Strings.tutorial_course_chapter_completed
+                            else Strings.tutorial_course_practice_incomplete,
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (checked) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
 
             val statusRes = if (isStepCompleted) Strings.tutorial_course_chapter_completed
                 else Strings.tutorial_course_practice_incomplete
-            Text(
-                text = stringResource(Strings.tutorial_course_practice_assessment_status, stringResource(statusRes)),
-                style = MaterialTheme.typography.labelMedium,
-                color = if (isStepCompleted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("tutorial-practice-${step.id}-COURSE_ASSESSMENT"),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(Strings.tutorial_course_practice_assessment),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Text(
+                    text = stringResource(statusRes),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (isStepCompleted) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
     }
 }
