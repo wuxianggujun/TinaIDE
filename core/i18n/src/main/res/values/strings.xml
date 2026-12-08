@@ -438,6 +438,7 @@
   <string name="lsp_toolchain_error_unknown_package_manager">无法识别当前 Linux 发行版的包管理器</string>
   <string name="lsp_toolchain_error_no_system_packages">没有为 %1$s 配置系统包</string>
   <string name="lsp_toolchain_error_system_install_failed">%1$s 安装失败：%2$s</string>
+  <string name="lsp_toolchain_error_index_update_failed">%1$s 软件包索引更新失败：%2$s</string>
   <string name="lsp_toolchain_error_no_download_url">未配置下载地址</string>
   <string name="lsp_toolchain_error_no_extract_path">未配置解压目标路径</string>
   <string name="lsp_toolchain_error_checksum_mismatch">SHA256 校验失败：期望 %1$s，实际 %2$s</string>

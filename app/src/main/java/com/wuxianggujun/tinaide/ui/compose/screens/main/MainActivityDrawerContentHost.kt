@@ -126,6 +126,7 @@ internal fun MainActivityDrawerContentHost(
         ),
         gitStatus = gitUiState.status,
         gitIsLoading = gitUiState.isLoading,
+        gitError = gitUiState.error,
         gitStatusMap = gitStatusMap,
         gitCallbacks = DrawerGitCallbacks(
             onRefresh = { gitViewModel.refresh() },

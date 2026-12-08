@@ -369,6 +369,7 @@
   <string name="lsp_toolchain_error_unknown_package_manager">Cannot detect the package manager for the active Linux distro</string>
   <string name="lsp_toolchain_error_no_system_packages">No system packages configured for %1$s</string>
   <string name="lsp_toolchain_error_system_install_failed">%1$s install failed: %2$s</string>
+  <string name="lsp_toolchain_error_index_update_failed">%1$s package index update failed: %2$s</string>
   <string name="lsp_toolchain_error_no_download_url">Download URL is not configured</string>
   <string name="lsp_toolchain_error_no_extract_path">Extract target path is not configured</string>
   <string name="lsp_toolchain_error_checksum_mismatch">SHA256 mismatch: expected %1$s, got %2$s</string>

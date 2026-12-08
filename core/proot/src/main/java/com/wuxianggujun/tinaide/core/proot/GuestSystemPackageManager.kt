@@ -92,7 +92,9 @@ internal object GuestPackageManagerSpecs {
                 if (force) listOf("apt-get", "install", "--reinstall", "-y") + packages else listOf("apt-get", "install", "-y") + packages
             },
             removeCommand = { packages -> listOf("apt-get", "remove", "-y") + packages },
-            installedVersionsCommand = { packages -> listOf("dpkg-query", "-W", "-f=\${Package}\t\${Version}\n") + packages },
+            installedVersionsCommand = { packages ->
+                listOf("dpkg-query", "-W", "-f=\${Package}\t\${Version}\t\${db:Status-Status}\t\${db:Status-Eflag}\n") + packages
+            },
             packageManagerCommands = listOf("apt-get", "apt-cache"),
             environment = aptEnvironment,
             bootstrapCommandGroups = defaultBootstrapGroups(xzPackage = "xz-utils"),
@@ -196,7 +198,7 @@ object GuestSystemPackageManager {
             .forEach { line ->
                 when (packageManager) {
                     RootfsPackageManager.APK -> parseApkLine(line, requested, versions)
-                    RootfsPackageManager.APT,
+                    RootfsPackageManager.APT -> parseDpkgLine(line, versions)
                     RootfsPackageManager.PACMAN,
                     RootfsPackageManager.DNF -> parseTabOrSpaceSeparatedLine(line, versions)
                     RootfsPackageManager.UNKNOWN -> Unit
@@ -351,6 +353,14 @@ object GuestSystemPackageManager {
                 versions[pkg] = line.removePrefix("$pkg-")
                 return
             }
+        }
+    }
+
+    private fun parseDpkgLine(line: String, versions: MutableMap<String, String?>) {
+        val fields = line.split('\t')
+        // A version can remain after removal or an interrupted install; it does not prove readiness.
+        if (fields.size == 4 && fields[2] == "installed" && fields[3] == "ok" && fields[1].isNotBlank()) {
+            versions[fields[0]] = fields[1]
         }
     }
 

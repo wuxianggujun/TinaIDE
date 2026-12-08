@@ -103,7 +103,7 @@ class PluginDatabaseTest {
     }
 
     @Test
-    fun `transaction rollback restores data and null bindings keep their positions`() {
+    fun `rollback and null bindings`() {
         val database = PluginDatabase(context, "com.example.transactions")
         try {
             database.execute("CREATE TABLE notes(body TEXT, marker INTEGER)", null)
@@ -148,7 +148,7 @@ class PluginDatabaseTest {
     }
 
     @Test
-    fun `string bindings keep their JSON type and leading zeroes`() {
+    fun `JSON string bindings`() {
         val database = PluginDatabase(context, "com.example.binding-types")
         try {
             val row = database.query(
