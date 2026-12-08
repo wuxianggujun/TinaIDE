@@ -359,6 +359,8 @@ class NativeCodeFormatter(
             commandLabel = "clang-format:${File(executable).name}",
             timeoutMs = timeout,
             stdin = stdin,
+            // This is replacement source text/configuration, so a diagnostic tail would corrupt it.
+            maxOutputChars = Int.MAX_VALUE,
         )
 
         CommandResult(
