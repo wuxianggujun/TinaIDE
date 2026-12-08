@@ -957,6 +957,8 @@
   <string name="linux_distro_bootstrap_phase_installing_packages">正在安装 Linux 基础软件包：%1$s</string>
   <string name="linux_distro_bootstrap_phase_verifying_commands">正在校验 Linux 基础命令…</string>
   <string name="linux_distro_bootstrap_phase_completed">Linux rootfs 初始化完成</string>
+  <string name="linux_distro_bootstrap_prepare_failed">无法准备 Linux 环境的证书或初始化状态，请重试并查看安装日志。</string>
+  <string name="linux_distro_bootstrap_state_write_failed">无法保存 Linux 环境的初始化完成状态，请重试并查看安装日志。</string>
   <string name="linux_distro_install_phase_registering">正在注册 Linux 系统…</string>
   <string name="linux_distro_install_phase_completed">Linux 系统已安装：%1$s</string>
   <string name="linux_distro_health_probe_rootfs_available">Linux rootfs 可用性</string>

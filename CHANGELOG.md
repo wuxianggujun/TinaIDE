@@ -36,6 +36,13 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **Ubuntu 首次引导**：在第一次 HTTPS 包索引更新前从 Android 信任库准备 CA bundle；APT 下载索引失败时立即返回失败，包探测同时核验有效记录，避免后续误报 `xz-utils`、`ca-certificates` 没有安装候选。
+- **PRoot 安装状态**：基础命令验证完成后才写入完成标记；失败或中断的 rootfs 不再因存在 shell 被标记为已就绪，普通重试复用已解包环境并保留用户文件。
+- **公有项目终端**：将 `Documents/TinaIDE` 项目映射到 `/external-projects`，同步工作目录校验和启动绑定，修复这类项目启动 PRoot 终端时报工作目录不允许的问题。
+- **vcpkg Git 准备**：内置 Git 包装器跳过 Termux 编译时的系统 Git 配置，避免读取其他应用私有路径时报 `Permission denied`；保留仓库和用户配置。
+
 ## [0.19.14] - 2026-12-06
 
 > 基础 versionCode 为 **1916**；ARM64 APK 为 **19162**，x86_64 APK 为 **19161**。

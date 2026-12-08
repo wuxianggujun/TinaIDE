@@ -91,6 +91,52 @@ class LinuxDistroRootfsBootstrapperTest {
     }
 
     @Test
+    fun bootstrap_shouldFailWhenAptUpdateSucceedsWithoutUsablePackageRecords() {
+        runBlocking {
+            val environment = FakeLinuxEnvironment(
+                availableCommands = mutableSetOf("apt-get", "apt-cache", "tar"),
+                existingPackages = emptySet(),
+                packageCommands = emptyMap(),
+            )
+
+            val failure = runCatching {
+                LinuxDistroRootfsBootstrapper().bootstrap(
+                    linuxEnvironment = environment,
+                    packageManager = RootfsPackageManager.APT,
+                )
+            }.exceptionOrNull()
+
+            assertThat(failure).hasMessageThat().contains("Required Linux distro bootstrap packages are unavailable")
+            assertThat(environment.commands.any { command -> command.argv.take(2) == listOf("apt-get", "update") })
+                .isTrue()
+        }
+    }
+
+    @Test
+    fun bootstrap_shouldStopAtFailedIndexUpdateAndPreserveDiagnostic() = runBlocking {
+        val environment = FakeLinuxEnvironment(
+            availableCommands = mutableSetOf("apt-get", "apt-cache", "tar"),
+            existingPackages = setOf("bash", "curl", "xz-utils", "file", "ca-certificates"),
+            packageCommands = emptyMap(),
+            updateResult = LinuxExecutionResult(
+                exitCode = 100,
+                stdout = "",
+                stderr = "Certificate verification failed",
+                durationMs = 1L,
+            ),
+        )
+
+        val failure = runCatching {
+            LinuxDistroRootfsBootstrapper().bootstrap(environment, RootfsPackageManager.APT)
+        }.exceptionOrNull()
+
+        assertThat(failure).hasMessageThat().contains("Certificate verification failed")
+        assertThat(environment.commands.last().argv).containsExactly(
+            "apt-get", "update", "-o", "APT::Update::Error-Mode=any",
+        ).inOrder()
+    }
+
+    @Test
     fun packageExists_shouldUseApkExactSearchResult() {
         runBlocking {
             val environment = FakeLinuxEnvironment(
@@ -118,6 +164,7 @@ class LinuxDistroRootfsBootstrapperTest {
         private val availableCommands: MutableSet<String>,
         private val existingPackages: Set<String>,
         private val packageCommands: Map<String, List<String>>,
+        private val updateResult: LinuxExecutionResult = LinuxExecutionResult(0, "", "", 1L),
     ) : LinuxEnvironment {
         val commands = mutableListOf<RecordedCommand>()
 
@@ -136,7 +183,7 @@ class LinuxDistroRootfsBootstrapperTest {
                 command.isCommandProbe() -> commandAvailability(command.extractCommandProbeName())
                 command.isAptPackageProbe() -> packageAvailability(command.extractAptPackageName())
                 command.take(3) == listOf("/sbin/apk", "search", "-x") -> apkSearch(command.last())
-                command.take(2) == listOf("apt-get", "update") -> success()
+                command.take(2) == listOf("apt-get", "update") -> updateResult
                 command.take(3) == listOf("/sbin/apk", "update") -> success()
                 command.take(3) == listOf("apt-get", "install", "-y") -> install(command.drop(3))
                 command.take(3) == listOf("/sbin/apk", "add", "--no-cache") -> install(command.drop(3))
@@ -159,7 +206,11 @@ class LinuxDistroRootfsBootstrapperTest {
 
         private fun commandAvailability(command: String): LinuxExecutionResult = if (command in availableCommands) success() else failure()
 
-        private fun packageAvailability(packageName: String): LinuxExecutionResult = if (packageName in existingPackages) success() else failure()
+        private fun packageAvailability(packageName: String): LinuxExecutionResult = if (packageName in existingPackages) {
+            success(stdout = "Package: $packageName\nVersion: 1.0\n")
+        } else {
+            failure()
+        }
 
         private fun apkSearch(packageName: String): LinuxExecutionResult = if (packageName in existingPackages) {
             success(stdout = "$packageName-1.0-r0")

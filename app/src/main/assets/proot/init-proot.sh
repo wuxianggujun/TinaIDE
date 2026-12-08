@@ -110,6 +110,7 @@ resolve_path() {
 # - WORK_DIR: 工作目录（guest 路径，如 /workspace）
 # - WORKSPACE_HOST_DIR: workspace 的 host 路径（可选）
 # - PROJECTS_HOST_DIR: projects 的 host 路径（可选）
+# - PUBLIC_PROJECTS_HOST_DIR: 公有 Documents/TinaIDE 项目的 host 路径（可选）
 
 # 检查必要的环境变量
 if [ -z "$NATIVE_LIB_DIR" ]; then
@@ -346,6 +347,11 @@ fi
 # 绑定 projects 目录
 if [ -n "$PROJECTS_HOST_DIR" ] && [ -d "$PROJECTS_HOST_DIR" ]; then
     bind_dir_if_accessible "$PROJECTS_HOST_DIR" "/projects"
+fi
+
+# 绑定公有项目目录。只暴露 Documents/TinaIDE，不把整个外部存储作为项目根。
+if [ -n "$PUBLIC_PROJECTS_HOST_DIR" ] && [ -d "$PUBLIC_PROJECTS_HOST_DIR" ]; then
+    bind_storage_dir "$PUBLIC_PROJECTS_HOST_DIR" "/external-projects"
 fi
 
 # 绑定 /proc/self/fd 到 /dev/fd

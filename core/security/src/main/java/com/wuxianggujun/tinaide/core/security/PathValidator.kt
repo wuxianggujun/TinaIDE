@@ -46,6 +46,7 @@ class PathValidator(private val context: Context) {
         private val PROOT_GUEST_ALLOWED_PREFIXES = listOf(
             "/workspace", // 工作空间（主要工作目录）
             "/projects", // 私有项目目录（PRootManager 映射）
+            "/external-projects", // 公有 Documents/TinaIDE 项目目录
             "/tmp", // 临时文件
             "/home" // 用户目录
         )
@@ -68,6 +69,7 @@ class PathValidator(private val context: Context) {
         private val PROOT_GUEST_WORKDIR_ALLOWED_PREFIXES = listOf(
             "/workspace",
             "/projects",
+            "/external-projects",
             "/tmp",
             "/home",
             "/root",

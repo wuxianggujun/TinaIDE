@@ -5,6 +5,7 @@ plugins {
 
 android {
     namespace = "com.wuxianggujun.tinaide.core.proot"
+    testOptions.unitTests.isIncludeAndroidResources = true
 }
 
 dependencies {

@@ -257,7 +257,7 @@ class TinaApplication : Application() {
                     return@collect
                 }
 
-                if (startupFlowManager.isPRootEnvironmentReady()) {
+                if (startupFlowManager.hasPRootRootfs()) {
                     PRootBootstrap.start(this@TinaApplication)
                 } else {
                     Timber.tag(TAG).i("Skip PRoot bootstrap: environment not ready")

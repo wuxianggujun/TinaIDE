@@ -87,7 +87,7 @@ internal object GuestPackageManagerSpecs {
         ),
         RootfsPackageManager.APT to GuestPackageManagerSpec(
             packageManager = RootfsPackageManager.APT,
-            updateCommand = listOf("apt-get", "update"),
+            updateCommand = listOf("apt-get", "update", "-o", "APT::Update::Error-Mode=any"),
             installCommand = { packages, force ->
                 if (force) listOf("apt-get", "install", "--reinstall", "-y") + packages else listOf("apt-get", "install", "-y") + packages
             },
@@ -307,7 +307,7 @@ object GuestSystemPackageManager {
                 timeout = timeoutMs,
             )
             RootfsPackageManager.APT -> linuxEnvironment.execute(
-                command = listOf("/bin/sh", "-lc", "apt-cache show ${shellEscape(normalized)} >/dev/null 2>&1"),
+                command = listOf("/bin/sh", "-lc", "apt-cache show ${shellEscape(normalized)}"),
                 workDir = "/",
                 env = spec.environment,
                 timeout = timeoutMs,
@@ -334,6 +334,9 @@ object GuestSystemPackageManager {
                 result.isSuccess &&
                     result.stdout.lineSequence()
                         .any { line -> line.isNotBlank() }
+            RootfsPackageManager.APT ->
+                result.isSuccess && result.stdout.lineSequence()
+                    .any { line -> line.trim() == "Package: $normalized" }
             else -> result.exitCode == 0
         }
     }

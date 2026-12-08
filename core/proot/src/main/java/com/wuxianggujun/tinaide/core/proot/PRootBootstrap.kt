@@ -90,6 +90,9 @@ object PRootBootstrap {
         return rootfsDir.isDirectory && RootfsFileChecks.exists(rootfsDir, shellPath)
     }
 
+    private fun isProfileReady(profile: RootfsProfile): Boolean =
+        hasProfileShell(profile) && RootfsBootstrapStateStore.isComplete(File(profile.rootfsPath))
+
     private fun missingShellMessage(context: Context, profile: RootfsProfile): String {
         val shellPath = profile.shellPath.ifBlank { RootfsProfile.DEFAULT_SHELL_PATH }
         return Strings.proot_profile_missing_shell.strOr(
@@ -219,7 +222,7 @@ object PRootBootstrap {
     fun startToolchainRepair(applicationContext: Context) {
         val context = applicationContext.applicationContext
         val activeProfile = getActiveProfileOrNull(context)
-        if (activeProfile != null && hasProfileShell(activeProfile)) {
+        if (activeProfile != null && isProfileReady(activeProfile)) {
             _state.value = BootstrapState.Installed
         } else {
             start(context)
@@ -235,7 +238,7 @@ object PRootBootstrap {
         }
 
         val activeProfile = getActiveProfileOrNull(context)
-        if (activeProfile != null && hasProfileShell(activeProfile)) {
+        if (activeProfile != null && isProfileReady(activeProfile)) {
             logInfo(Strings.proot_environment_ready.strOr(context))
             _state.value = BootstrapState.Installed
             return
@@ -312,7 +315,11 @@ object PRootBootstrap {
 
             val config = requireConfigManager("installSelfHostedLinuxDistro")
                 ?: error("PRootBootstrap.bindDependencies must be called before install")
-            val runtime = SelfHostedLinuxDistroRuntime.createForExplicitInstall(context, config)
+            val runtime = if (hasInstalledRootfs(context)) {
+                SelfHostedLinuxDistroRuntime.createForStartup(context, config)
+            } else {
+                SelfHostedLinuxDistroRuntime.createForExplicitInstall(context, config)
+            }
             runtime.installDistro(distroId) { progress ->
                 val stage = when (progress.phase) {
                     SelfHostedLinuxDistroRuntime.Phase.PREPARING,
@@ -391,6 +398,15 @@ object PRootBootstrap {
     }
 
     fun isEnvironmentReady(context: Context): Boolean {
+        val activeProfile = getActiveProfileOrNull(context.applicationContext) ?: return false
+        return isProfileReady(activeProfile)
+    }
+
+    /**
+     * Returns true when a rootfs exists and can be repaired, even if bootstrap
+     * was interrupted before its readiness marker was written.
+     */
+    fun hasInstalledRootfs(context: Context): Boolean {
         val activeProfile = getActiveProfileOrNull(context.applicationContext) ?: return false
         return hasProfileShell(activeProfile)
     }
