@@ -92,6 +92,19 @@ class AndroidNativeToolchainSmokeTest {
                     "bundled CMake should match current.properties: ${cmakeVersion.output}",
                     cmakeVersion.output.lineSequence().any { it.trim() == "cmake version $expectedVersion" },
                 )
+                val expectedSeries = expectedVersion.split('.').take(2).joinToString(".")
+                val cmakeDirectories = File(toolchainDir, "share").listFiles().orEmpty()
+                    .filter { it.isDirectory && it.name.matches(Regex("cmake-\\d+\\.\\d+")) }
+                    .map { it.name }
+                assertEquals(
+                    "only the current CMake Modules directory should remain after installation",
+                    listOf("cmake-$expectedSeries"),
+                    cmakeDirectories,
+                )
+                assertTrue(
+                    "the complete current CMake Modules should be installed",
+                    File(toolchainDir, "share/cmake-$expectedSeries/Modules/CMake.cmake").isFile,
+                )
             }
 
             val ninja = File(binDir, "ninja")

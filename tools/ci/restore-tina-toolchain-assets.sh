@@ -1,9 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-REPO="${TINA_TOOLCHAIN_RELEASE_REPO:-${GITHUB_REPOSITORY:-wuxianggujun/TinaIDE}}"
-TAG="${TINA_TOOLCHAIN_RELEASE_TAG:-toolchain-v0.2.4}"
-
 if [ "$#" -eq 0 ]; then
   set -- arm64 x86_64
 fi
@@ -24,7 +21,6 @@ restore_archive() {
   local asset_dir="$1"
   local archive="$2"
   local sha_file="$3"
-  local source="$4"
   local target="${asset_dir}/${archive}"
 
   if [ ! -f "$sha_file" ]; then
@@ -48,44 +44,16 @@ restore_archive() {
     fi
   fi
 
-  # New tools layers are versioned with the source checkout in Git LFS. The
-  # existing LLVM base remains pinned to its original published release asset.
-  if [ "$source" = "lfs" ]; then
-    git lfs pull --include="$target" --exclude=""
-    local restored
-    restored="$(sha256sum "$target" | awk '{ print $1 }')"
-    if [ "$restored" != "$expected" ]; then
-      echo "ERROR: sha256 mismatch for LFS tools layer: $target" >&2
-      exit 1
-    fi
-    echo "tina-toolchain LFS layer verified: $target"
-    return
-  fi
-
-  local url="https://github.com/${REPO}/releases/download/${TAG}/${archive}"
-  local tmp="${target}.download"
-
-  echo "Downloading tina-toolchain asset: ${archive}"
-  curl -fL \
-    --retry 4 \
-    --retry-all-errors \
-    --connect-timeout 30 \
-    --max-time 900 \
-    -o "$tmp" \
-    "$url"
-
-  local actual
-  actual="$(sha256sum "$tmp" | awk '{ print $1 }')"
-  if [ "$actual" != "$expected" ]; then
-    rm -f "$tmp"
-    echo "ERROR: sha256 mismatch for $archive" >&2
-    echo "expected: $expected" >&2
-    echo "actual:   $actual" >&2
+  # Both layers belong to this source checkout. Never fall back to a release
+  # archive with different contents when the pinned LFS object is unavailable.
+  git lfs pull --include="$target" --exclude=""
+  local restored
+  restored="$(sha256sum "$target" | awk '{ print $1 }')"
+  if [ "$restored" != "$expected" ]; then
+    echo "ERROR: sha256 mismatch for LFS archive: $target" >&2
     exit 1
   fi
-
-  mv "$tmp" "$target"
-  ls -lh "$target"
+  echo "tina-toolchain LFS archive verified: $target"
 }
 
 restore_flavor() {
@@ -105,9 +73,9 @@ restore_flavor() {
     echo "ERROR: $spec must define full/base and sha256." >&2
     exit 1
   fi
-  restore_archive "$asset_dir" "${full:-$base}" "${asset_dir}/${sha_name}" release
+  restore_archive "$asset_dir" "${full:-$base}" "${asset_dir}/${sha_name}"
   if [ -z "$full" ] && [ -n "$tools" ]; then
-    restore_archive "$asset_dir" "$tools" "${asset_dir}/${sha_name}" lfs
+    restore_archive "$asset_dir" "$tools" "${asset_dir}/${sha_name}"
   fi
 }
 
