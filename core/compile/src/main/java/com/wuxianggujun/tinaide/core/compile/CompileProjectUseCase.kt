@@ -62,6 +62,8 @@ class CompileProjectUseCase(
 ) {
     companion object {
         private const val TAG = "CompileProjectUseCase"
+        private const val CONSOLE_CHECK_TIMEOUT_MS = 5_000L
+        private const val CONSOLE_CHECK_MAX_OUTPUT_CHARS = 32 * 1024
 
         /**
          * 项目资源根环境变量。注入到图形运行进程 (:sdl2 / :sdl / :gui),供进程内 native
@@ -940,19 +942,26 @@ class CompileProjectUseCase(
 
     data class ConsoleCheckResult(val exitCode: Int, val output: String, val timedOut: Boolean)
 
-    /** Runs a prepared native executable with bounded output and no terminal close prompt. */
-    suspend fun checkConsoleOutput(report: Report, input: String): ConsoleCheckResult {
+    /** Runs a prepared native executable with bounded output and cleanup of its child processes. */
+    suspend fun checkConsoleOutput(report: Report, input: String): ConsoleCheckResult = withContext(Dispatchers.IO) {
         val terminal = report.launch as? LaunchSpec.Terminal ?: error("Native terminal target required")
         require(terminal.backend == TerminalBackend.HOST)
         val command = requireNotNull(terminal.verificationCommand)
-        val result = BuildProcessRunner.run(
-            ProcessBuilder("/system/bin/sh", "-c", command).redirectErrorStream(true),
-            commandLabel = "course-check",
-            timeoutMs = 5_000,
-            stdin = input,
-            maxOutputChars = 32_768,
-        )
-        return ConsoleCheckResult(result.exitCode, result.output, result.timedOut)
+        val commandTempDir = BuildResourceCleaner.createCommandTempDir(appContext.cacheDir, "course-check")
+        try {
+            val processGroup = NativeBuildProcessGroup(listOf("/system/bin/sh", "-c", command), commandTempDir)
+            val result = BuildProcessRunner.run(
+                processBuilder = ProcessBuilder(processGroup.command).redirectErrorStream(true),
+                commandLabel = "course-check",
+                timeoutMs = CONSOLE_CHECK_TIMEOUT_MS,
+                stdin = input,
+                maxOutputChars = CONSOLE_CHECK_MAX_OUTPUT_CHARS,
+                onTerminate = processGroup::terminate,
+            )
+            ConsoleCheckResult(result.exitCode, result.output, result.timedOut)
+        } finally {
+            BuildResourceCleaner.cleanupCommandTempDir(commandTempDir)
+        }
     }
 
     private fun mapKind(kind: com.wuxianggujun.tinaide.core.compile.artifact.ArtifactKind): BuildArtifactKind = when (kind) {

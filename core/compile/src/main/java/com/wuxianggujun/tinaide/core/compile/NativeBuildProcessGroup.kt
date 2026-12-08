@@ -14,10 +14,12 @@ internal class NativeBuildProcessGroup(command: List<String>, stateDir: File) {
         "/system/bin/sh", "-c",
         // Android 9 has no setsid -w. With job control off, the background child is
         // not a group leader, so setsid can exec directly and wait preserves its status.
-        "set +m; " +
+        // Preserve stdin before the shell redirects asynchronous commands to /dev/null.
+        "set +m; exec 3<&0; " +
             "trap 'child=\${child:-\$!}; if [ -n \"\$child\" ]; then " +
             "/system/bin/toybox kill -9 -- \"-\$child\" \"\$child\" 2>/dev/null; fi; exit 143' HUP INT TERM; " +
-            "/system/bin/toybox setsid \"\$@\" & child=\$!; wait \"\$child\"; status=\$?; " +
+            "/system/bin/toybox setsid \"\$@\" <&3 3<&- & child=\$!; exec 3<&-; " +
+            "wait \"\$child\"; status=\$?; " +
             "trap - HUP INT TERM; exit \"\$status\"",
         "tina-build-session", "/system/bin/sh", "-c",
         // Arguments remain separate argv entries, including paths with shell metacharacters.
