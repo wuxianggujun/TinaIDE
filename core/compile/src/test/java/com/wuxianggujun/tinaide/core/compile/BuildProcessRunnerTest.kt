@@ -3,6 +3,8 @@ package com.wuxianggujun.tinaide.core.compile
 import com.google.common.truth.Truth.assertThat
 import java.io.File
 import java.nio.file.Files
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.cancelAndJoin
@@ -216,6 +218,71 @@ class BuildProcessRunnerTest {
 
         assertThat(failure).isInstanceOf(IllegalStateException::class.java)
         assertThat(failure).hasMessageThat().isEqualTo(expected.message)
+    }
+
+    @Test
+    fun `output drain timeout is unsuccessful and stops a blocked reader`() = runBlocking {
+        val releaseCallback = CountDownLatch(1)
+        val callbackStopped = CountDownLatch(1)
+        val terminationCount = AtomicInteger()
+        try {
+            val result = BuildProcessRunner.run(
+                processBuilder = ProcessBuilder(stdinEchoCommand()).redirectErrorStream(true),
+                commandLabel = "output-drain-timeout",
+                timeoutMs = 10_000L,
+                stdin = "READY\nFINAL_DIAGNOSTIC\n",
+                onOutputLine = {
+                    try {
+                        releaseCallback.await(10L, TimeUnit.SECONDS)
+                    } finally {
+                        callbackStopped.countDown()
+                    }
+                },
+                forceKillGraceMs = 100L,
+                readerJoinTimeoutMs = 100L,
+                onTerminate = { terminationCount.incrementAndGet() },
+            )
+
+            assertThat(result.timedOut).isTrue()
+            assertThat(result.exitCode).isEqualTo(-1)
+            assertThat(callbackStopped.count).isEqualTo(0L)
+            assertThat(terminationCount.get()).isEqualTo(1)
+        } finally {
+            releaseCallback.countDown()
+        }
+    }
+
+    @Test
+    fun `cancellation interrupts a blocked output callback before returning`() = runBlocking {
+        val callbackStarted = CompletableDeferred<Unit>()
+        val releaseCallback = CountDownLatch(1)
+        val callbackStopped = CountDownLatch(1)
+        val job = launch {
+            BuildProcessRunner.run(
+                processBuilder = ProcessBuilder(timeoutCommand()).redirectErrorStream(true),
+                commandLabel = "cancel-output-callback",
+                timeoutMs = 30_000L,
+                onOutputLine = {
+                    callbackStarted.complete(Unit)
+                    try {
+                        releaseCallback.await(10L, TimeUnit.SECONDS)
+                    } finally {
+                        callbackStopped.countDown()
+                    }
+                },
+                forceKillGraceMs = 100L,
+                readerJoinTimeoutMs = 500L,
+            )
+        }
+        try {
+            withTimeout(10_000L) { callbackStarted.await() }
+            withTimeout(5_000L) { job.cancelAndJoin() }
+            assertThat(job.isCancelled).isTrue()
+            assertThat(callbackStopped.await(1L, TimeUnit.SECONDS)).isTrue()
+        } finally {
+            releaseCallback.countDown()
+            job.cancelAndJoin()
+        }
     }
 
     @Test

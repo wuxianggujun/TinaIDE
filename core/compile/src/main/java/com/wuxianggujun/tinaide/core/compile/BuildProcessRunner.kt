@@ -23,6 +23,7 @@ internal object BuildProcessRunner {
     data class Result(
         val exitCode: Int,
         val output: String,
+        // Includes a timeout while draining output after the direct process exits.
         val timedOut: Boolean,
         val durationMs: Long,
         val outputTruncated: Boolean,
@@ -73,11 +74,19 @@ internal object BuildProcessRunner {
         val writerDone = CountDownLatch(if (stdin == null) 0 else 1)
         val writerError = AtomicReference<Throwable?>(null)
         val terminationRequested = AtomicBoolean(false)
+        val outputStopped = AtomicBoolean(false)
+        var outputReader: Thread? = null
 
         fun terminateProcess() {
             val runningProcess = process ?: return
             val hook = if (terminationRequested.compareAndSet(false, true)) onTerminate else null
             terminate(runningProcess, forceKillGraceMs, hook)
+        }
+
+        fun stopOutputReader() {
+            // Freeze the result before interrupting a reader/callback that may still be active.
+            synchronized(outputLock) { outputStopped.set(true) }
+            outputReader?.interrupt()
         }
 
         try {
@@ -103,7 +112,7 @@ internal object BuildProcessRunner {
                 }
             }
 
-            thread(
+            outputReader = thread(
                 name = "BuildProcessRunner-output",
                 isDaemon = true,
             ) {
@@ -111,8 +120,15 @@ internal object BuildProcessRunner {
                     runningProcess.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
                         readOutput(
                             reader = reader,
-                            onText = { text -> synchronized(outputLock) { output.append(text) } },
-                            onOutputLine = onOutputLine,
+                            onText = { text ->
+                                synchronized(outputLock) {
+                                    if (!outputStopped.get()) output.append(text)
+                                }
+                            },
+                            onOutputLine = onOutputLine?.let { callback ->
+                                { line -> if (!outputStopped.get()) callback(line) }
+                            },
+                            stopRequested = outputStopped,
                         )
                     }
                 } catch (t: Throwable) {
@@ -125,7 +141,7 @@ internal object BuildProcessRunner {
             }
 
             val finished = runningProcess.waitFor(timeoutMs, TimeUnit.MILLISECONDS)
-            val exitCode = if (finished) {
+            val processExitCode = if (finished) {
                 runningProcess.exitValue()
             } else {
                 terminateProcess()
@@ -133,17 +149,25 @@ internal object BuildProcessRunner {
             }
 
             closeQuietly(runningProcess.outputStream)
-            if (!readerDone.await(readerJoinTimeoutMs, TimeUnit.MILLISECONDS)) {
+            val outputCompleted = readerDone.await(readerJoinTimeoutMs, TimeUnit.MILLISECONDS)
+            if (!outputCompleted) {
                 Timber.tag(TAG).w("Timed out waiting for output reader: %s", commandLabel)
                 BuildDiagnosticsLog.w {
-                    "build process output reader still active command=$commandLabel timeoutMs=$readerJoinTimeoutMs"
+                    "build process output reader still active command=$commandLabel " +
+                        "timeoutMs=$readerJoinTimeoutMs processExitCode=$processExitCode"
                 }
+                stopOutputReader()
                 terminateProcess()
-                closeQuietly(runningProcess.inputStream)
+                if (!readerDone.await(readerJoinTimeoutMs, TimeUnit.MILLISECONDS)) {
+                    Timber.tag(TAG).w("Output reader did not stop after interruption: %s", commandLabel)
+                }
             }
             readerError.get()?.let { error ->
-                Timber.tag(TAG).w(error, "Build process output reader failed: %s", commandLabel)
-                if (finished) throw error
+                // An interrupt caused by our output timeout is part of cleanup, not a new failure.
+                if (outputCompleted || error !is InterruptedException) {
+                    Timber.tag(TAG).w(error, "Build process output reader failed: %s", commandLabel)
+                }
+                if (finished && outputCompleted) throw error
             }
             if (!writerDone.await(readerJoinTimeoutMs, TimeUnit.MILLISECONDS)) {
                 Timber.tag(TAG).w("Timed out waiting for stdin writer: %s", commandLabel)
@@ -158,9 +182,9 @@ internal object BuildProcessRunner {
 
             val durationMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt)
             val result = Result(
-                exitCode = exitCode,
+                exitCode = if (outputCompleted) processExitCode else -1,
                 output = synchronized(outputLock) { output.toString() },
-                timedOut = !finished,
+                timedOut = !finished || !outputCompleted,
                 durationMs = durationMs,
                 outputTruncated = synchronized(outputLock) { output.truncated },
             )
@@ -174,10 +198,19 @@ internal object BuildProcessRunner {
                 "Build process interrupted: command=%s durationMs=%d",
                 commandLabel, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt),
             )
+            stopOutputReader()
             terminateProcess()
+            try {
+                if (!readerDone.await(readerJoinTimeoutMs, TimeUnit.MILLISECONDS)) {
+                    Timber.tag(TAG).w("Output reader still active after cancellation: %s", commandLabel)
+                }
+            } catch (cleanupInterruption: InterruptedException) {
+                e.addSuppressed(cleanupInterruption)
+            }
             Thread.currentThread().interrupt()
             throw e
         } finally {
+            stopOutputReader()
             process?.let { runningProcess ->
                 if (runningProcess.isAlive) {
                     terminateProcess()
@@ -187,12 +220,17 @@ internal object BuildProcessRunner {
         }
     }
 
-    private fun readOutput(reader: Reader, onText: (String) -> Unit, onOutputLine: ((String) -> Unit)?) {
+    private fun readOutput(
+        reader: Reader,
+        onText: (String) -> Unit,
+        onOutputLine: ((String) -> Unit)?,
+        stopRequested: AtomicBoolean,
+    ) {
         val buffer = CharArray(4096)
         val line = StringBuilder()
         var skipLineFeed = false
         var lineFragmentEmitted = false
-        while (true) {
+        while (!stopRequested.get()) {
             val count = reader.read(buffer)
             if (count < 0) break
             onText(String(buffer, 0, count))
@@ -221,7 +259,7 @@ internal object BuildProcessRunner {
                 }
             }
         }
-        if (line.isNotEmpty()) onOutputLine?.invoke(line.toString())
+        if (!stopRequested.get() && line.isNotEmpty()) onOutputLine?.invoke(line.toString())
     }
 
     private fun terminate(process: Process, forceKillGraceMs: Long, onTerminate: (() -> Unit)?) {
