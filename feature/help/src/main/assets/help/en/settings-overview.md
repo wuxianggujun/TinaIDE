@@ -2,6 +2,18 @@
 
 Settings is grouped into development, experience, and other sections.
 
+## Which permissions do I need?
+
+| Action | Permission |
+| --- | --- |
+| Create, edit or build a private project | No all-files access, Shizuku, or plugin grant. Export your sources before uninstalling. |
+| Import a folder or archive into a private project | The system picker grants access to the selected content. The IDE copies it rather than building in the original folder. |
+| Work directly in public `Documents/TinaIDE` | All-files access on Android 11+, legacy storage permissions on Android 9/10. Denying access does not move existing projects or prevent using private projects. |
+| Relax system child-process limits | Use Shizuku/Stellar or manual ADB in [Compiler settings](compiler-settings.md). This is optional, not a prerequisite for building. |
+| Enable a script plugin or install an exported APK | Plugin Manager handles the plugin's declared capabilities. Android separately manages permission to install from this source. Exporting an APK alone does not require install permission. |
+
+**Storage → MT access** exposes TinaIDE-owned directories through the system document picker; it does not give the IDE more access to your device. Turn it off if you do not need this entry.
+
 ## Development
 
 ### Editor

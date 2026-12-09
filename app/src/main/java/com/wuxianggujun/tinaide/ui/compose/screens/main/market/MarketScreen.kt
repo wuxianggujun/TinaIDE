@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Favorite
@@ -47,8 +46,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
@@ -76,12 +73,12 @@ import com.wuxianggujun.tinaide.ui.compose.components.TinaEmptyState
 import com.wuxianggujun.tinaide.ui.compose.components.TinaErrorState
 import com.wuxianggujun.tinaide.ui.compose.components.TinaOutlinedButton
 import com.wuxianggujun.tinaide.ui.compose.components.TinaPrimaryButton
-import com.wuxianggujun.tinaide.ui.compose.components.TinaInlineSearchField
 import com.wuxianggujun.tinaide.ui.compose.components.TinaPullToRefreshBox
 import com.wuxianggujun.tinaide.ui.compose.components.TinaStatusBadge
 import com.wuxianggujun.tinaide.ui.compose.components.TinaTextButton
 import com.wuxianggujun.tinaide.ui.compose.components.TinaTopBar
 import com.wuxianggujun.tinaide.ui.compose.components.tinaBackAction
+import com.wuxianggujun.tinaide.ui.compose.screens.main.PortalSearchTopBar
 import com.wuxianggujun.tinaide.ui.compose.screens.settings.sections.GitHubRegistryProxyDialog
 import org.koin.androidx.compose.koinViewModel
 
@@ -114,8 +111,6 @@ fun MarketScreen(
     var searchExpanded by rememberSaveable { mutableStateOf(false) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     val searchActive = searchExpanded || searchQuery.isNotBlank()
-    var searchFocusPending by remember { mutableStateOf(false) }
-    val searchFocusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
     val collapseSearch: () -> Unit = {
         searchQuery = ""
@@ -136,7 +131,6 @@ fun MarketScreen(
             // Course navigation starts at the requested catalogue, including after plugin browsing.
             viewModel.closePluginDetails()
             selectedTab = requested.index
-            searchFocusPending = false
             collapseSearch()
             showProxyDialog = false
             onTabRequestHandled()
@@ -214,43 +208,20 @@ fun MarketScreen(
         return
     }
 
-    // 只在用户主动点开搜索时请求焦点；从插件详情返回时不弹键盘。
-    LaunchedEffect(searchActive, searchFocusPending) {
-        if (searchFocusPending && searchActive) {
-            searchFocusPending = false
-            searchFocusRequester.requestFocus()
-            keyboardController?.show()
-        }
-    }
-
     Scaffold(
         topBar = {
-            // 搜索态与标题态同高（64dp）：展开搜索不额外占用列表空间
-            if (searchActive) {
-                MarketSearchTopBar(
-                    query = searchQuery,
-                    onQueryChange = { searchQuery = it },
-                    onCollapse = collapseSearch,
-                    focusRequester = searchFocusRequester,
-                )
-            } else {
-                TinaTopBar(
-                    title = stringResource(Strings.market_title),
-                    actions = {
-                        IconButton(onClick = {
-                            searchFocusPending = true
-                            searchExpanded = true
-                        }) {
-                            Icon(
-                                Icons.Default.Search,
-                                contentDescription = stringResource(Strings.market_search_action)
-                            )
-                        }
-                        IconButton(onClick = { showProxyDialog = true }) {
-                            Icon(Icons.Default.Language, contentDescription = stringResource(Strings.market_github_proxy))
-                        }
-                    },
-                )
+            PortalSearchTopBar(
+                title = stringResource(Strings.market_title),
+                placeholder = stringResource(Strings.market_search_all_hint),
+                expanded = searchActive,
+                query = searchQuery,
+                onQueryChange = { searchQuery = it },
+                onExpand = { searchExpanded = true },
+                onCollapse = collapseSearch,
+            ) {
+                IconButton(onClick = { showProxyDialog = true }) {
+                    Icon(Icons.Default.Language, contentDescription = stringResource(Strings.market_github_proxy))
+                }
             }
         }
     ) { padding ->
@@ -655,37 +626,6 @@ private fun DownloadProgressButton(
             )
         }
     }
-}
-
-/**
- * 搜索态顶栏：标题让位给输入框，高度与普通顶栏一致，不额外挤压列表。
- */
-@Composable
-private fun MarketSearchTopBar(
-    query: String,
-    onQueryChange: (String) -> Unit,
-    onCollapse: () -> Unit,
-    focusRequester: FocusRequester,
-) {
-    TinaTopBar(
-        title = {
-            TinaInlineSearchField(
-                value = query,
-                onValueChange = onQueryChange,
-                placeholder = stringResource(Strings.market_search_all_hint),
-                onClearClick = { onQueryChange("") },
-                modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
-            )
-        },
-        navigationIcon = {
-            IconButton(onClick = onCollapse) {
-                Icon(
-                    Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = stringResource(Strings.content_desc_navigate_back),
-                )
-            }
-        },
-    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

@@ -41,7 +41,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
@@ -71,10 +73,12 @@ import com.wuxianggujun.tinaide.ui.ProjectManagerViewModel
 import com.wuxianggujun.tinaide.ui.UiMessageException
 import com.wuxianggujun.tinaide.ui.compose.components.ProjectCardSkeleton
 import com.wuxianggujun.tinaide.ui.compose.components.TinaActionChoiceDialog
+import com.wuxianggujun.tinaide.ui.compose.components.TinaBackHandlers
 import com.wuxianggujun.tinaide.ui.compose.components.TinaExpandableFab
 import com.wuxianggujun.tinaide.ui.compose.components.TinaPullToRefreshBox
 import com.wuxianggujun.tinaide.ui.compose.components.TinaSingleChoiceDialog
-import com.wuxianggujun.tinaide.ui.compose.components.TinaTopBar
+import com.wuxianggujun.tinaide.ui.compose.components.tinaBackAction
+import com.wuxianggujun.tinaide.ui.compose.screens.main.PortalSearchTopBar
 import com.wuxianggujun.tinaide.ui.projectlist.DeleteConfirmDialog
 import com.wuxianggujun.tinaide.ui.projectlist.EmptyProjectsView
 import com.wuxianggujun.tinaide.ui.projectlist.GitCloneDialog
@@ -82,9 +86,9 @@ import com.wuxianggujun.tinaide.ui.projectlist.ProjectAction
 import com.wuxianggujun.tinaide.ui.projectlist.ProjectInfoDialog
 import com.wuxianggujun.tinaide.ui.projectlist.ProjectListCard
 import com.wuxianggujun.tinaide.ui.projectlist.RenameProjectDialog
-import com.wuxianggujun.tinaide.ui.projectlist.SearchBox
 import com.wuxianggujun.tinaide.ui.projectlist.SectionHeader
 import com.wuxianggujun.tinaide.ui.wizard.NewProjectWizardActivity
+import com.wuxianggujun.tinaide.ui.wizard.PrivateProjectFallbackDialog
 import com.wuxianggujun.tinaide.update.AppUpdateInfo
 import java.io.File
 import kotlinx.coroutines.CancellationException
@@ -107,12 +111,6 @@ private data class ManagedProjectAction(
     val sourceLocation: NewProjectSourceLocation
 )
 
-private sealed interface PendingProjectPermissionAction {
-    data class Managed(val action: ManagedProjectAction) : PendingProjectPermissionAction
-    data class OpenProject(val projectPath: String) : PendingProjectPermissionAction
-    object RefreshProjectList : PendingProjectPermissionAction
-}
-
 /**
  * 项目屏幕（MainPortal 底部导航 - 项目页）
  *
@@ -134,15 +132,25 @@ fun ProjectScreen(
     val viewModel: ProjectManagerViewModel = koinViewModel()
 
     var searchQuery by rememberSaveable { mutableStateOf("") }
+    var searchExpanded by rememberSaveable { mutableStateOf(false) }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val collapseSearch: () -> Unit = {
+        searchExpanded = false
+        searchQuery = ""
+        keyboard?.hide()
+    }
+    TinaBackHandlers(tinaBackAction(enabled = searchExpanded, onBack = collapseSearch))
     var showRenameDialog by remember { mutableStateOf<ProjectListItem?>(null) }
     var showInfoDialog by remember { mutableStateOf<ProjectListItem?>(null) }
     var showDeleteConfirmDialog by remember { mutableStateOf<ProjectListItem?>(null) }
-    var localImportSourceLocation by remember { mutableStateOf<NewProjectSourceLocation?>(null) }
-    var localImportPickerSourceLocation by remember { mutableStateOf<NewProjectSourceLocation?>(null) }
-    var gitCloneSourceLocation by remember { mutableStateOf<NewProjectSourceLocation?>(null) }
-    var sourceLocationSelectionAction by remember { mutableStateOf<ManagedProjectActionType?>(null) }
+    var localImportSourceLocation by rememberSaveable { mutableStateOf<NewProjectSourceLocation?>(null) }
+    var localImportPickerSourceLocation by rememberSaveable { mutableStateOf<NewProjectSourceLocation?>(null) }
+    var gitCloneSourceLocation by rememberSaveable { mutableStateOf<NewProjectSourceLocation?>(null) }
+    var sourceLocationSelectionAction by rememberSaveable { mutableStateOf<ManagedProjectActionType?>(null) }
     var cloneProgressText by remember { mutableStateOf<String?>(null) }
-    var pendingProjectPermissionAction by remember { mutableStateOf<PendingProjectPermissionAction?>(null) }
+    var pendingPublicImport by rememberSaveable { mutableStateOf<ManagedProjectActionType?>(null) }
+    var pendingPublicProjectPath by rememberSaveable { mutableStateOf<String?>(null) }
+    var privateFallbackAction by rememberSaveable { mutableStateOf<ManagedProjectActionType?>(null) }
 
     val projects by viewModel.projects.collectAsStateWithLifecycle()
     val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
@@ -221,12 +229,12 @@ fun ProjectScreen(
     val directoryPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
-        val activeSourceLocation = localImportPickerSourceLocation
+        val activeSourceLocation = localImportPickerSourceLocation ?: return@rememberLauncherForActivityResult
         localImportPickerSourceLocation = null
         uri?.let {
             val projectsRoot = resolveManagedProjectsRoot(
                 context = context,
-                sourceLocation = activeSourceLocation ?: Prefs.projectDefaultSourceLocation
+                sourceLocation = activeSourceLocation
             )
             coroutineScope.launch {
                 importDirectoryFromLocal(
@@ -244,12 +252,12 @@ fun ProjectScreen(
     val archivePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
-        val activeSourceLocation = localImportPickerSourceLocation
+        val activeSourceLocation = localImportPickerSourceLocation ?: return@rememberLauncherForActivityResult
         localImportPickerSourceLocation = null
         uri?.let {
             val projectsRoot = resolveManagedProjectsRoot(
                 context = context,
-                sourceLocation = activeSourceLocation ?: Prefs.projectDefaultSourceLocation
+                sourceLocation = activeSourceLocation
             )
             coroutineScope.launch {
                 importArchiveFromLocal(
@@ -257,7 +265,8 @@ fun ProjectScreen(
                     viewModel = viewModel,
                     uri = it,
                     projectsRoot = projectsRoot,
-                    projectLocationManager = projectLocationManager
+                    projectLocationManager = projectLocationManager,
+                    storageManager = storageManager
                 )
             }
         }
@@ -285,52 +294,42 @@ fun ProjectScreen(
         }
     }
 
-    fun performPendingProjectPermissionAction(action: PendingProjectPermissionAction) {
-        when (action) {
-            is PendingProjectPermissionAction.Managed -> performManagedProjectAction(action.action)
-            is PendingProjectPermissionAction.OpenProject -> onProjectClick(action.projectPath)
-            PendingProjectPermissionAction.RefreshProjectList -> Unit
-        }
-    }
-
     val permissionRequester = rememberStoragePermissionRequester(storageManager = storageManager) { granted ->
-        val action = pendingProjectPermissionAction
-        pendingProjectPermissionAction = null
-        if (action == null) return@rememberStoragePermissionRequester
+        val importType = pendingPublicImport
+        val openPath = pendingPublicProjectPath
+        pendingPublicImport = null
+        pendingPublicProjectPath = null
         if (granted) {
             viewModel.reloadProjects()
-            performPendingProjectPermissionAction(action)
+            if (importType != null) {
+                performManagedProjectAction(ManagedProjectAction(importType, NewProjectSourceLocation.PUBLIC))
+            } else {
+                openPath?.let(onProjectClick)
+            }
+        } else if (importType != null) {
+            privateFallbackAction = importType
         } else {
-            context.toastError(Strings.permission_storage_settings.strOr(context))
+            context.toastInfo(Strings.public_projects_access_denied.strOr(context))
         }
-    }
-
-    fun launchProjectPermissionRequest(action: PendingProjectPermissionAction) {
-        pendingProjectPermissionAction = action
-        permissionRequester.request()
     }
 
     fun requestOpenProject(project: ProjectListItem) {
-        if (!ProjectPaths.isUnderPublicProjectsRoot(context, project.dir) || hasExternalStoragePermission) {
+        if (storageManager.hasProjectStoragePermission(project.dir)) {
             onProjectClick(project.dir.absolutePath)
             return
         }
-        launchProjectPermissionRequest(
-            PendingProjectPermissionAction.OpenProject(project.dir.absolutePath)
-        )
+        pendingPublicProjectPath = project.dir.absolutePath
+        permissionRequester.request()
     }
 
     fun requestManagedProjectAction(action: ManagedProjectAction) {
         val projectRoot = resolveManagedProjectsRoot(context, action.sourceLocation)
-        if (!ProjectPaths.isUnderPublicProjectsRoot(context, projectRoot)) {
+        if (storageManager.hasProjectStoragePermission(projectRoot)) {
             performManagedProjectAction(action)
             return
         }
-        if (hasExternalStoragePermission) {
-            performManagedProjectAction(action)
-            return
-        }
-        launchProjectPermissionRequest(PendingProjectPermissionAction.Managed(action))
+        pendingPublicImport = action.type
+        permissionRequester.request()
     }
 
     fun handleAction(project: ProjectListItem, action: ProjectAction) {
@@ -374,8 +373,14 @@ fun ProjectScreen(
     Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
             topBar = {
-                TinaTopBar(
-                    title = stringResource(Strings.nav_project)
+                PortalSearchTopBar(
+                    title = stringResource(Strings.nav_project),
+                    placeholder = stringResource(Strings.hint_search_project),
+                    expanded = searchExpanded,
+                    query = searchQuery,
+                    onQueryChange = { searchQuery = it },
+                    onExpand = { searchExpanded = true },
+                    onCollapse = collapseSearch,
                 )
             },
             containerColor = MaterialTheme.colorScheme.background
@@ -385,35 +390,19 @@ fun ProjectScreen(
                     .fillMaxSize()
                     .padding(padding)
             ) {
-                // 固定顶部区域（不滚动）：搜索框
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
-                        .padding(top = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    SearchBox(
-                        query = searchQuery,
-                        onQueryChange = { searchQuery = it },
-                        placeholder = stringResource(Strings.hint_search_project)
-                    )
-
-                    // Clone 进度指示
-                    cloneProgressText?.let { progressText ->
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                            Text(
-                                text = progressText,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                cloneProgressText?.let { progressText ->
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        Text(
+                            text = progressText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
 
@@ -451,14 +440,10 @@ fun ProjectScreen(
                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            if (!hasExternalStoragePermission && !permissionCardDismissed) {
+                            if (!searchExpanded && !hasExternalStoragePermission && !permissionCardDismissed) {
                                 item {
                                     PublicProjectsPermissionCard(
-                                        onGrantPermission = {
-                                            launchProjectPermissionRequest(
-                                                PendingProjectPermissionAction.RefreshProjectList
-                                            )
-                                        },
+                                        onGrantPermission = permissionRequester::request,
                                         onDismiss = { permissionCardDismissed = true },
                                     )
                                 }
@@ -491,7 +476,17 @@ fun ProjectScreen(
                                 }
                             }
 
-                            if (filteredProjects.isEmpty()) {
+                            if (filteredProjects.isEmpty() && searchQuery.isNotBlank()) {
+                                item {
+                                    Text(
+                                        text = stringResource(Strings.search_no_results),
+                                        modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
+                                        textAlign = TextAlign.Center,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            } else if (filteredProjects.isEmpty()) {
                                 item {
                                     EmptyProjectsView(
                                         modifier = Modifier
@@ -563,6 +558,16 @@ fun ProjectScreen(
                 )
             },
             onDismiss = { sourceLocationSelectionAction = null }
+        )
+    }
+
+    privateFallbackAction?.let { importType ->
+        PrivateProjectFallbackDialog(
+            onUsePrivate = {
+                privateFallbackAction = null
+                performManagedProjectAction(ManagedProjectAction(importType, NewProjectSourceLocation.PRIVATE))
+            },
+            onDismiss = { privateFallbackAction = null },
         )
     }
 
@@ -696,11 +701,11 @@ private fun PublicProjectsPermissionCard(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                text = stringResource(Strings.permission_storage_title),
+                text = stringResource(Strings.public_projects_access_title),
                 style = MaterialTheme.typography.titleMedium
             )
             Text(
-                text = stringResource(Strings.project_public_projects_permission_hint),
+                text = stringResource(Strings.public_projects_access_explanation),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -749,14 +754,16 @@ private suspend fun importArchiveFromLocal(
     viewModel: ProjectManagerViewModel,
     uri: Uri,
     projectsRoot: File,
-    projectLocationManager: ProjectLocationManager
+    projectLocationManager: ProjectLocationManager,
+    storageManager: StorageManager,
 ) {
     context.toastInfo(Strings.toast_importing.strOr(context))
     ProjectImporter.importArchive(
         context = context,
         uri = uri,
         projectsRoot = projectsRoot,
-        projectLocationManager = projectLocationManager
+        projectLocationManager = projectLocationManager,
+        storageManager = storageManager,
     ).onSuccess {
         context.toastSuccess(Strings.toast_import_success.strOr(context))
         viewModel.reloadProjects()
@@ -777,8 +784,8 @@ private suspend fun cloneFromGit(
     onProgressChange: (String?) -> Unit
 ) {
     val targetDir = File(projectsRoot, projectName)
-    if (!hasPublicSourceAccess(context, storageManager, targetDir)) {
-        context.toastError(Strings.permission_storage_settings.strOr(context))
+    if (!storageManager.hasProjectStoragePermission(targetDir)) {
+        context.toastError(Strings.public_projects_access_denied.strOr(context))
         return
     }
     if (targetDir.exists()) {
@@ -858,15 +865,4 @@ private fun resolveManagedProjectActionTitleRes(actionType: ManagedProjectAction
 private fun resolveProjectSourceLocationLabelRes(location: NewProjectSourceLocation): Int = when (location) {
     NewProjectSourceLocation.PUBLIC -> Strings.project_source_location_public
     NewProjectSourceLocation.PRIVATE -> Strings.project_source_location_private
-}
-
-private fun hasPublicSourceAccess(
-    context: Context,
-    storageManager: StorageManager,
-    targetDir: File
-): Boolean {
-    if (!ProjectPaths.isUnderPublicProjectsRoot(context, targetDir)) {
-        return true
-    }
-    return storageManager.hasExternalStoragePermission()
 }

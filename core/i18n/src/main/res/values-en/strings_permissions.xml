@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="public_projects_access_title">Show projects in the public folder</string>
+    <string name="public_projects_access_explanation">Allow storage access to browse and edit projects in Documents/TinaIDE. Private projects need no storage permission.</string>
+    <string name="public_projects_access_denied">Access to the public folder was not granted. You can still use the private folder or grant access later in system settings.</string>
+    <string name="project_private_fallback_title">Use the private folder instead?</string>
+    <string name="project_private_fallback_message">Access to the public folder was not granted. You can save this project in the private folder without granting any other permissions. Export private projects before uninstalling TinaIDE, as uninstalling deletes them.</string>
+    <string name="project_private_fallback_confirm">Use private folder</string>
+    <string name="project_import_access_lost">File access was lost during import. Select the file or folder again in the system picker. If saving to the public folder, also check that it is still writable.</string>
+    <string name="project_import_source_unavailable">The selected file or folder could not be read. Check that it still exists and has finished downloading, then select it again.</string>
+    <string name="project_import_io_failed">Import did not finish. Check that the source files are readable, the destination is writable, and there is enough free space.</string>
+    <string name="project_import_invalid_document">The selected folder contains invalid or duplicate entries and cannot be imported.</string>
+</resources>

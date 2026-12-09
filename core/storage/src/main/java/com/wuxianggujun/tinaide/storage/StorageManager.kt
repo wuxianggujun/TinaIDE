@@ -149,6 +149,10 @@ class StorageManager(private val context: Context) : ServiceLifecycle {
      */
     fun hasExternalStoragePermission(): Boolean = checkExternalStoragePermission() == PermissionStatus.GRANTED
 
+    /** Direct File access to a managed project (not the temporary URI grant used by a picker). */
+    fun hasProjectStoragePermission(dir: File): Boolean =
+        ProjectPaths.isUnderPrivateProjectsRoot(context, dir) || hasExternalStoragePermission()
+
     /**
      * 判断项目目录当前是否可通过 java.io.File 正常访问。
      *
@@ -163,18 +167,18 @@ class StorageManager(private val context: Context) : ServiceLifecycle {
      * 这样可以避免把“权限已丢失/目录不可读”的项目误判为可打开项目。
      */
     fun checkProjectDirAccess(dir: File): ProjectDirAccessResult {
-        if (!dir.exists() || !dir.isDirectory) {
+        // Scoped storage can make an existing public directory appear not to exist.
+        if (!hasProjectStoragePermission(dir)) {
             return ProjectDirAccessResult(
                 canAccess = false,
-                failureMessageResId = Strings.export_dir_not_exist
+                failureMessageResId = Strings.public_projects_access_denied
             )
         }
 
-        val isPrivateProject = ProjectPaths.isUnderPrivateProjectsRoot(context, dir)
-        if (!isPrivateProject && !hasExternalStoragePermission()) {
+        if (!dir.isDirectory) {
             return ProjectDirAccessResult(
                 canAccess = false,
-                failureMessageResId = Strings.permission_storage_settings
+                failureMessageResId = Strings.export_dir_not_exist
             )
         }
 
@@ -184,14 +188,9 @@ class StorageManager(private val context: Context) : ServiceLifecycle {
             return ProjectDirAccessResult(canAccess = true)
         }
 
-        val failureMessageResId = if (isPrivateProject) {
-            Strings.compile_error_cannot_read_dir
-        } else {
-            Strings.permission_storage_settings
-        }
         return ProjectDirAccessResult(
             canAccess = false,
-            failureMessageResId = failureMessageResId
+            failureMessageResId = Strings.compile_error_cannot_read_dir
         )
     }
 
