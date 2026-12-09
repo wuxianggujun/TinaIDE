@@ -33,7 +33,7 @@
 ./gradlew :core:proot:testDebugUnitTest :core:security:testDebugUnitTest :core:packages:testDebugUnitTest --no-daemon --console=plain
 ./gradlew :app:compileArm64DebugKotlin --no-daemon --console=plain
 git diff --check
-bash -n app/src/main/assets/proot/init-proot.sh
+bash -n core/proot/src/main/assets/proot/init-proot.sh
 ```
 
 自动回归覆盖：CA bundle 可解析、有效 bundle 保留、损坏 bundle 替换；首条 guest 命令前的 CA 准备；完成状态发布时机；失败重试保留文件并复用安装、明确重装调用安装器及取消；证书准备或完成标记写入失败时的国际化提示与原始错误保留；APT 空包记录与索引失败；公有项目工作目录映射、路径前缀伪装与越界；Git 子进程实际接收到的 `GIT_CONFIG_NOSYSTEM`。

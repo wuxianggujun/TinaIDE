@@ -10,6 +10,8 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.coroutineContext
@@ -73,6 +75,11 @@ class PRootManager(
     private val initProotScript: File by lazy {
         File(com.wuxianggujun.tinaide.storage.ProjectPaths.getPRootRoot(context), "init-proot.sh")
     }
+    private val initScriptBytes by lazy {
+        // The asset is checked in with LF line endings (.gitattributes).
+        context.assets.open("proot/init-proot.sh").use { it.readBytes() }
+    }
+    private var initScriptReady = false
 
     private val launchConfigFile: File by lazy {
         File(com.wuxianggujun.tinaide.storage.ProjectPaths.getPRootRoot(context), "proot-launch-config.txt")
@@ -139,28 +146,24 @@ class PRootManager(
             RootfsBootstrapStateStore.isComplete(rootDir)
     }
 
-    /**
-     * 确保 init-proot.sh 脚本存在且是最新版本
-     * 从 assets 复制到可写目录
-     *
-     * 注意：每次都重新复制，确保脚本是最新的
-     */
-    private fun ensureInitScript() {
-        try {
-            initProotScript.parentFile?.mkdirs()
-            // 每次都重新复制，确保脚本是最新的
-            // 重要：转换 Windows CRLF 为 Unix LF，避免 shell 语法错误
-            context.assets.open("proot/init-proot.sh").use { input ->
-                val content = input.bufferedReader().use { it.readText() }
-                // 将 CRLF (\r\n) 和 CR (\r) 都替换为 LF (\n)
-                val unixContent = content.replace("\r\n", "\n").replace("\r", "\n")
-                initProotScript.writeText(unixContent, Charsets.UTF_8)
+    /** Publish once, never truncate a script being read by another launch or process. */
+    private fun ensureInitScript() = synchronized(initScriptLock) {
+        val script = initProotScript
+        val asset = initScriptBytes
+        if (initScriptReady && script.length() == asset.size.toLong()) return@synchronized
+        if (!script.isFile || script.length() != asset.size.toLong() || !script.readBytes().contentEquals(asset)) {
+            val path = script.toPath()
+            Files.createDirectories(path.parent)
+            val staged = Files.createTempFile(path.parent, ".init-proot-", ".tmp")
+            try {
+                // Only /system/bin/sh reads this private file; it does not need an executable bit.
+                Files.write(staged, asset)
+                Files.move(staged, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            } finally {
+                Files.deleteIfExists(staged)
             }
-            initProotScript.setExecutable(true, false)
-            Timber.tag("PRootManager").d("init-proot.sh copied to %s (line endings normalized)", initProotScript.absolutePath)
-        } catch (e: Exception) {
-            Timber.tag("PRootManager").e(e, "Failed to copy init-proot.sh")
         }
+        initScriptReady = true
     }
 
     private data class LaunchConfig(
@@ -256,7 +259,7 @@ class PRootManager(
 
         // Use a real child process so a launch mode is not cached merely because
         // the initial guest shell and its builtins can run.
-        val probeCmd = listOf("/bin/sh", "-lc", "/bin/true && echo __TINA_PROOT_OK__")
+        val probeCmd = listOf("/bin/sh", "-c", "/bin/true && echo $LAUNCH_PROBE_MARKER")
         // Android 15+ 必须使用 nativeLibraryDir，只需探测启动模式（direct/linker）
         val candidates = listOf(
             LaunchConfig(mode = "direct"),
@@ -318,23 +321,15 @@ class PRootManager(
             t1.join(500)
             t2.join(500)
 
-            val out = buildString {
-                val s1 = synchronized(stdout) { stdout.toString() }
-                val s2 = synchronized(stderr) { stderr.toString() }
-                if (s1.isNotBlank()) append(s1)
-                if (s2.isNotBlank()) {
-                    if (isNotEmpty()) appendLine()
-                    append(s2)
-                }
-            }
-
-            val ok = out.contains("__TINA_PROOT_OK__")
+            val exitCode = if (finished) process.exitValue() else null
+            val output = synchronized(stdout) { stdout.toString() }
+            val ok = isSuccessfulLaunchProbe(exitCode, output)
             if (!ok) {
                 Timber.tag("PRootManager").d(
                     "Probe failed (mode=%s, exit=%d): %s",
                     candidate.mode,
-                    runCatching { process.exitValue() }.getOrElse { -1 },
-                    out.take(200)
+                    exitCode ?: -1,
+                    synchronized(stderr) { stderr.toString().ifBlank { output }.take(200) },
                 )
             }
             ok
@@ -913,52 +908,9 @@ class PRootManager(
     ): List<String> {
         File(rootfsPath, "projects").mkdirs()
         // workDir 既可是 host 路径也可是 guest 路径；统一映射后做边界校验。
-        val mappedWorkDir = validateAndMapWorkDir(workDir)
-
-        // 注意：proot 的 bind 列表、-r/-w/-0、--link2symlink、--sysvipc、--kernel-release
-        // 全部由 init-proot.sh 自己拼装（见该脚本 "构建 proot 参数" 一节）。
-        // 这里只负责决定"用哪个脚本、跑什么命令"，参数通过环境变量传递：
-        // ROOTFS_PATH / WORK_DIR / WORKSPACE_HOST_DIR / PROJECTS_HOST_DIR / KERNEL_RELEASE
-        // 由 applyEnvironment() 注入。曾经在这里重复拼过一份 prootArgs 但从未被使用，
-        // 与脚本长期不一致（缺 /dev/shm、缺 --sysvipc），已删除以消除歧义。
-
-        // 诊断日志
-        Timber.tag("PRootManager").d("proot path: %s", prootBinary.absolutePath)
-        Timber.tag("PRootManager").d("proot exists: %s", prootBinary.exists())
-        Timber.tag("PRootManager").d("proot canExecute: %s", prootBinary.canExecute())
-        Timber.tag("PRootManager").d("proot canRead: %s", prootBinary.canRead())
-        Timber.tag("PRootManager").d("proot size: %d bytes", prootBinary.length())
-
-        // 验证 ELF 魔数
-        try {
-            val elfMagic = prootBinary.inputStream().use { stream ->
-                val header = ByteArray(4)
-                stream.read(header)
-                header.joinToString("") { String.format("%02X", it) }
-            }
-            Timber.tag("PRootManager").d("proot ELF magic: %s (expected: 7F454C46)", elfMagic)
-            if (elfMagic != "7F454C46") {
-                Timber.tag("PRootManager").e("ERROR: proot is NOT a valid ELF file!")
-            }
-        } catch (e: Exception) {
-            Timber.tag("PRootManager").e(e, "Failed to read proot ELF header")
-        }
-
-        // 检查 proot-loader
-        Timber.tag("PRootManager").d("proot-loader path: %s", prootLoaderPath.absolutePath)
-        Timber.tag("PRootManager").d("proot-loader exists: %s", prootLoaderPath.exists())
-
-        // 确保 init 脚本存在
+        validateAndMapWorkDir(workDir)
         ensureInitScript()
-
-        // 使用 /system/bin/sh 执行 init-proot.sh 脚本（参考 ReTerminal 的实现）
-        // 在 Android 上，直接执行 ELF 文件或通过 Java 调用 linker64 都可能失败
-        // 但通过 shell 脚本调用 linker64 可以正常工作
-        Timber.tag("PRootManager").d("Using init script: %s", initProotScript.absolutePath)
-        Timber.tag("PRootManager").d("Work dir: %s", mappedWorkDir)
-
-        // 注意：prootArgs 已经不需要了，因为 init-proot.sh 会自己构建参数
-        // 我们只需要传递要执行的命令
+        // The wrapper constructs the bind and working-directory argv from the environment.
         return listOf("/system/bin/sh", initProotScript.absolutePath) + command
     }
 
@@ -1272,7 +1224,11 @@ class PRootManager(
         private const val ENV_TINA_PROOT_LD_PRELOAD_LINKER = "TINA_PROOT__LD_PRELOAD_LINKER"
         private const val ENV_TINA_PROOT_ENABLE_TINA_EXEC = "TINA_PROOT_ENABLE_TINA_EXEC"
         private const val ENV_TINA_PROOT_LAUNCH_CONFIG_RETRY = "TINA_PROOT_LAUNCH_CONFIG_RETRY"
-        private const val LAUNCH_CONFIG_VERSION = "guest-child-probe-v2"
+        private val initScriptLock = Any()
+        internal const val LAUNCH_CONFIG_VERSION = "guest-child-probe-v3"
+        private const val LAUNCH_PROBE_MARKER = "__TINA_PROOT_OK__"
+        internal fun isSuccessfulLaunchProbe(exitCode: Int?, stdout: String): Boolean =
+            exitCode == 0 && stdout.lineSequence().any { it == LAUNCH_PROBE_MARKER }
         private const val OUTPUT_TAIL_MAX_LINES = 200
 
         fun getCurrentAbi(): String = Build.SUPPORTED_ABIS.firstOrNull() ?: "arm64-v8a"

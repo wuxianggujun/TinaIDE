@@ -35,7 +35,7 @@ class PRootManagerTest {
     fun buildExecEnvironment_shouldApplyCachedLaunchConfigWithoutOuterLdPreload() {
         File(ProjectPaths.getPRootRoot(context), "proot-launch-config.txt").apply {
             parentFile?.mkdirs()
-            writeText("guest-child-probe-v2|linker", Charsets.UTF_8)
+            writeText("${PRootManager.LAUNCH_CONFIG_VERSION}|linker", Charsets.UTF_8)
         }
         val manager = PRootManager(context, rootfsDir.absolutePath)
 
@@ -64,7 +64,7 @@ class PRootManagerTest {
     fun buildExecEnvironment_shouldIgnoreInvalidCachedLaunchConfig() {
         File(ProjectPaths.getPRootRoot(context), "proot-launch-config.txt").apply {
             parentFile?.mkdirs()
-            writeText("guest-child-probe-v2|invalid", Charsets.UTF_8)
+            writeText("${PRootManager.LAUNCH_CONFIG_VERSION}|invalid", Charsets.UTF_8)
         }
         val manager = PRootManager(context, rootfsDir.absolutePath)
 
@@ -86,6 +86,36 @@ class PRootManagerTest {
             File(ProjectPaths.getPRootRoot(context), "init-proot.sh").absolutePath,
         ).inOrder()
         assertThat(prootCommand.drop(2)).containsExactlyElementsIn(command).inOrder()
+    }
+
+    @Test
+    fun initScript_isRepairedOnUpgrade_reusedAcrossLaunches_andRestoredAfterDeletion() {
+        val file = File(ProjectPaths.getPRootRoot(context), "init-proot.sh")
+        val asset = context.assets.open("proot/init-proot.sh").use { it.readBytes() }
+        file.writeBytes(ByteArray(asset.size)) // Same length as the new asset.
+        val manager = PRootManager(context, rootfsDir.absolutePath)
+        fun launch(manager: PRootManager) = manager.buildPRootCommandLine(listOf("/bin/true"), "/")
+        launch(manager)
+        assertThat(file.readBytes()).isEqualTo(asset)
+
+        val oldTime = 1_600_000_000_000L
+        assertThat(file.setLastModified(oldTime)).isTrue()
+        launch(manager)
+        launch(PRootManager(context, rootfsDir.absolutePath))
+        assertThat(file.lastModified()).isEqualTo(oldTime)
+        assertThat(file.delete()).isTrue()
+        launch(manager)
+        assertThat(file.readBytes()).isEqualTo(asset)
+    }
+
+    @Test
+    fun probe_requiresSuccessfulExitAndMarkerOnItsOwnStdoutLine() {
+        val marker = "__TINA_PROOT_OK__"
+        assertThat(PRootManager.isSuccessfulLaunchProbe(0, "$marker\n")).isTrue()
+        assertThat(PRootManager.isSuccessfulLaunchProbe(0, "debug: /bin/true && echo $marker")).isFalse()
+        assertThat(PRootManager.isSuccessfulLaunchProbe(0, "")).isFalse()
+        assertThat(PRootManager.isSuccessfulLaunchProbe(127, marker)).isFalse()
+        assertThat(PRootManager.isSuccessfulLaunchProbe(null, marker)).isFalse()
     }
 
     @Test
