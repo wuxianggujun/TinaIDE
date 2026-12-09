@@ -98,6 +98,7 @@ internal fun DrawerContent(
     drawerOpen: Boolean = true,
     selectedDrawerTab: DrawerTab? = null,
     onDrawerTabSelected: ((DrawerTab) -> Unit)? = null,
+    gitError: String? = null,
 ) {
     // 未外部控制时保留本地 Tab，兼容预览/单测
     var localDrawerTab by remember { mutableStateOf(DrawerTab.FILES) }
@@ -170,6 +171,9 @@ internal fun DrawerContent(
             DrawerTab.GIT -> {
                 DrawerGitPanelContent(
                     status = gitStatus,
+                    isLoading = gitIsLoading,
+                    error = gitError,
+                    onRefresh = gitCallbacks.onRefresh,
                     onStageFile = gitCallbacks.onStageFile,
                     onUnstageFile = gitCallbacks.onUnstageFile,
                     onStageAll = gitCallbacks.onStageAll,

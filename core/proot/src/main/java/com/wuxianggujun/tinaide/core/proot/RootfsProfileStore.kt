@@ -158,7 +158,9 @@ class RootfsProfileStore(
     fun isInstalled(profile: RootfsProfile): Boolean {
         val rootfsDir = File(profile.rootfsPath)
         val shellPath = profile.shellPath.ifBlank { RootfsProfile.DEFAULT_SHELL_PATH }
-        return rootfsDir.isDirectory && RootfsFileChecks.exists(rootfsDir, shellPath)
+        return rootfsDir.isDirectory &&
+            RootfsFileChecks.exists(rootfsDir, shellPath) &&
+            RootfsBootstrapStateStore.isComplete(rootfsDir)
     }
 
     fun getActiveRootfsPath(): String = getActiveProfile().rootfsPath

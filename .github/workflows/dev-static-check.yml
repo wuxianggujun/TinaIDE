@@ -22,8 +22,6 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  TINA_TOOLCHAIN_RELEASE_REPO: 'wuxianggujun/TinaIDE'
-  TINA_TOOLCHAIN_RELEASE_TAG: 'toolchain-v0.2.4'
   TS_CLI_BUILD_FROM_SOURCE: 'false'
   GRADLE_OPTS: "-Xmx4g -XX:MaxMetaspaceSize=1g -XX:+HeapDumpOnOutOfMemoryError -Dfile.encoding=UTF-8 -XX:+UseParallelGC"
 
@@ -52,7 +50,7 @@ jobs:
       - name: Run maintenance checks
         run: python3 tools/checks/check_all.py
 
-      - name: Test CMake tools asset restoration
+      - name: Test CMake pruning and toolchain restoration
         run: python3 -m unittest discover -s tools/cmake -p 'test_*.py'
 
       - name: Test distribution policy and device result checks

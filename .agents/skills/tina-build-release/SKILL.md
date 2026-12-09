@@ -56,7 +56,7 @@ description: TinaIDE 构建、Gradle、ABI、CI、发布、签名和 R8 排障�
 - tag 发布要求 `v*` 去掉 `v` 后等于 `versionName`。
 - Release 构建会备份 R8 mapping；mapping 文件仅由公开构建逻辑做本地归档。
 - CI 使用 JDK 17、主 App CMake 4.5.1、tree-sitter-cli 0.22.1，并 recursive checkout submodules。CMake 版本统一由 `gradle/libs.versions.toml` 管理，`python3 tools/cmake/install_host.py --github-actions` 安装官方固定版本并加入 PATH；SDK CMake 3.22.1 仍供各子模块的现有构建配置使用。
-- App 内置 Android CMake 同为 4.5.1，arm64/x86_64 使用已有 `base + tools` 安装链路；LLVM base 沿用 `toolchain-v0.2.4` Release，CMake tools 层通过 Git LFS 恢复并校验 SHA-256。构建与打包入口是 `tools/cmake/build_android.py` / `package_android.py`，完整步骤见 `docs/toolchain-build-guide.md`。
+- App 内置 Android CMake 同为 4.5.1，arm64/x86_64 使用已有 `base + tools` 安装链路；LLVM-only base 从固定哈希的 `toolchain-v0.2.4` 原包剥离旧 CMake 得到，base 与 CMake tools 均按当前提交通过 Git LFS 恢复并校验 SHA-256。构建与打包入口是 `tools/cmake/build_android.py` / `package_android.py`，剥离入口为 `prune_llvm_base.py`，验包会拒绝 base 混入重复 CMake；完整步骤见 `docs/toolchain-build-guide.md`。
 
 ## 复用入口
 

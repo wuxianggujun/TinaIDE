@@ -4,6 +4,8 @@ Use [the CMake lab](../../tutorial-course/en/cmake-practice.md) for practice.
 
 The bundled CMake is **4.5.1** and supports CMake 4.x features. `cmake_minimum_required` declares a project's minimum supported version; upgrading the tool does not require changing every project to 4.x. CMake 4.x removed policy compatibility below 3.5. Update the affected project's or dependency's minimum version and policies when that error occurs.
 
+The toolchain contains one complete CMake distribution, including CTest, CPack, Modules, and licenses. The superseded copy in the LLVM base has been removed. Upgrading prepares the toolchain again while preserving project sources. Archives still ship in the APK for offline extraction. Delaying extraction only reduces initial unpacked storage; reducing APK size requires distributing optional resources through separate downloads or offline imports.
+
 A minimal native executable is:
 
 ```cmake

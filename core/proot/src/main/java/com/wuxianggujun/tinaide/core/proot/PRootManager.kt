@@ -56,6 +56,11 @@ class PRootManager(
         com.wuxianggujun.tinaide.storage.ProjectPaths.getWorkspaceRoot(context).apply { mkdirs() }
     }
 
+    /** Public Documents/TinaIDE projects are mounted separately from private projects. */
+    private val publicProjectsHostDir: File by lazy {
+        com.wuxianggujun.tinaide.storage.ProjectPaths.getPublicProjectsRoot(context)
+    }
+
     // proot 二进制文件（在 APK 的 nativeLibraryDir 中）
     private val prootBinary: File by lazy {
         File(nativeLibDir, "libproot.so")
@@ -130,7 +135,8 @@ class PRootManager(
         val rootDir = File(rootfsPath)
         return prootBinary.exists() &&
             rootDir.isDirectory &&
-            RootfsFileChecks.exists(rootDir, "/bin/sh")
+            RootfsFileChecks.exists(rootDir, "/bin/sh") &&
+            RootfsBootstrapStateStore.isComplete(rootDir)
     }
 
     /**
@@ -969,6 +975,9 @@ class PRootManager(
      * 将 host 路径转换为 PRoot guest 路径（与 buildPRootCommandLine 的 bind 规则保持一致）。
      *
      * 规则：
+     * - TinaIDE 私有 projects → /projects
+     * - Documents/TinaIDE 公有项目 → /external-projects
+     * - TinaIDE 私有 workspace → /workspace
      * - `<privateProjectsRoot>/xxx` → `/projects/xxx`
      * - `<workspaceRoot>/xxx` → `/workspace/xxx`
      * - 已是 `/projects`/`/workspace` 则原样返回
@@ -979,6 +988,7 @@ class PRootManager(
 
         if (normalized == "/workspace" || normalized.startsWith("/workspace/")) return normalized
         if (normalized == "/projects" || normalized.startsWith("/projects/")) return normalized
+        if (normalized == "/external-projects" || normalized.startsWith("/external-projects/")) return normalized
 
         // 使用规范化路径进行比较，解决 /data/user/0/ 和 /data/data/ 别名问题
         val canonicalPath = try {
@@ -1000,6 +1010,12 @@ class PRootManager(
             Timber.d(e, "PRootManager: canonicalPath failed for workspaceHostDir")
             workspaceHostDir.absolutePath
         }.normalizeHostPathForGuestMapping()
+        val publicProjectsRoot = try {
+            publicProjectsHostDir.canonicalPath
+        } catch (e: Exception) {
+            Timber.d(e, "PRootManager: canonicalPath failed for publicProjectsHostDir")
+            publicProjectsHostDir.absolutePath
+        }.normalizeHostPathForGuestMapping()
 
         return when {
             canonicalPath == projectsRoot -> "/projects"
@@ -1007,6 +1023,10 @@ class PRootManager(
 
             canonicalPath == workspaceRoot -> "/workspace"
             canonicalPath.startsWith("$workspaceRoot/") -> "/workspace/" + canonicalPath.removePrefix("$workspaceRoot/")
+
+            canonicalPath == publicProjectsRoot -> "/external-projects"
+            canonicalPath.startsWith("$publicProjectsRoot/") ->
+                "/external-projects/" + canonicalPath.removePrefix("$publicProjectsRoot/")
 
             else -> normalized
         }
@@ -1050,6 +1070,7 @@ class PRootManager(
         // 在 init-proot.sh 中会绑定为 /workspace
         targetEnv["WORKSPACE_HOST_DIR"] = workspaceHostDir.absolutePath
         targetEnv["PROJECTS_HOST_DIR"] = projectsHostDir.absolutePath
+        targetEnv["PUBLIC_PROJECTS_HOST_DIR"] = publicProjectsHostDir.absolutePath
 
         // 动态链接器路径
         val linker = if (File("/system/bin/linker64").exists()) {

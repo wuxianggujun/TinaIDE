@@ -9,8 +9,10 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
 class PRootManagerTest {
 
     private lateinit var context: Context
@@ -49,6 +51,7 @@ class PRootManagerTest {
         assertThat(env).containsEntry("PROOT_LOADER", File(nativeLibDir, "libproot-loader.so").absolutePath)
         assertThat(env).containsEntry("PROOT_LAUNCH_MODE", "linker")
         assertThat(env).containsEntry("PROJECTS_HOST_DIR", ProjectPaths.getPrivateProjectsRoot(context).absolutePath)
+        assertThat(env).containsEntry("PUBLIC_PROJECTS_HOST_DIR", ProjectPaths.getPublicProjectsRoot(context).absolutePath)
         assertThat(env).containsEntry("WORKSPACE_HOST_DIR", ProjectPaths.getWorkspaceRoot(context).absolutePath)
         assertThat(env).containsEntry("LANG", "C.UTF-8")
         assertThat(env).containsEntry("CUSTOM_ENV", "1")
@@ -86,14 +89,46 @@ class PRootManagerTest {
     }
 
     @Test
-    fun toGuestPath_shouldMapPrivateProjectsAndWorkspaceRoots() {
+    fun isInstalled_shouldRequireBootstrapMarker() {
+        File(rootfsDir, "bin/sh").apply {
+            parentFile?.mkdirs()
+            writeText("shell", Charsets.UTF_8)
+        }
+        val manager = PRootManager(context, rootfsDir.absolutePath)
+
+        assertThat(manager.isInstalled()).isFalse()
+
+        RootfsBootstrapStateStore.markComplete(rootfsDir)
+
+        assertThat(manager.isInstalled()).isTrue()
+    }
+
+    @Test
+    fun toGuestPath_shouldMapManagedProjectRoots() {
         val manager = PRootManager(context, rootfsDir.absolutePath)
         val projectFile = File(ProjectPaths.getPrivateProjectsRoot(context), "demo/main.c")
         val workspaceFile = File(ProjectPaths.getWorkspaceRoot(context), "build/out.o")
+        val publicProjectFile = File(ProjectPaths.getPublicProjectsRoot(context), "shared/main.c")
 
         assertThat(manager.toGuestPath(projectFile.absolutePath)).isEqualTo("/projects/demo/main.c")
         assertThat(manager.toGuestPath(workspaceFile.absolutePath)).isEqualTo("/workspace/build/out.o")
+        assertThat(manager.toGuestPath(publicProjectFile.absolutePath)).isEqualTo("/external-projects/shared/main.c")
         assertThat(manager.toGuestPath("/workspace/build/out.o")).isEqualTo("/workspace/build/out.o")
+    }
+
+    @Test
+    fun buildHostLaunchPlan_shouldMapPublicProjectWorkingDirectory() {
+        val manager = PRootManager(context, rootfsDir.absolutePath)
+        val publicProject = File(ProjectPaths.getPublicProjectsRoot(context), "Locat-Industry-v1")
+
+        val plan = manager.buildHostLaunchPlan(
+            command = listOf("/bin/sh"),
+            workDir = publicProject.absolutePath,
+        )
+
+        assertThat(plan.environment).containsEntry("WORK_DIR", "/external-projects/Locat-Industry-v1")
+        assertThat(plan.environment).containsEntry("PUBLIC_PROJECTS_HOST_DIR", publicProject.parent)
+        assertThat(plan.argv.last()).isEqualTo("/bin/sh")
     }
 
     private fun File.resetDirectory(): File {

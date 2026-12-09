@@ -43,7 +43,7 @@ internal fun stubGitRepositoryLoad(
     branches: List<GitBranch> = listOf(GitBranch(name = "main", isCurrent = true)),
     remotes: List<GitRemote> = emptyList(),
 ) {
-    coEvery { gitService.getStatus(GIT_TEST_PROJECT_PATH) } returns status
+    coEvery { gitService.getStatus(GIT_TEST_PROJECT_PATH) } returns GitResult.Success(status)
     coEvery { gitService.getCommitHistory(GIT_TEST_PROJECT_PATH, any()) } returns GitResult.Success(commits)
     coEvery { gitService.getBranches(GIT_TEST_PROJECT_PATH) } returns GitResult.Success(branches)
     coEvery { gitService.getRemotes(GIT_TEST_PROJECT_PATH) } returns GitResult.Success(remotes)

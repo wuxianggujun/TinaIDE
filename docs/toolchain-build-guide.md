@@ -148,7 +148,7 @@ build/tina-toolchain/
 - tools 包：`tinaide-toolchain-tools-<arch>-v<ver>.tar.xz`
 - 对应 `sha256` 文件
 
-应用了 LLVM patch 的重打包产物会带 `-patched` 后缀。当前 arm64 与 x86_64 将 `tinaide-toolchain-<arch>-v0.2.4-patched.tar.xz` 作为 `base`，并用 `tinaide-cmake-<arch>-v4.5.1.tar.xz` 作为 `tools` 覆盖 CMake。`current.properties` 的 `base` / `tools` / `sha256` 必须与实际文件名逐字一致；不要同时设置 `full`，否则运行时会忽略 `tools`。
+应用了 LLVM patch 的原始产物带 `-patched` 后缀。当前 arm64 与 x86_64 使用剥离旧 CMake 后的 `tinaide-toolchain-<arch>-v0.2.4-llvm.tar.xz` 作为 `base`，完整 CMake 4.5.1 单独放在 `tinaide-cmake-<arch>-v4.5.1.tar.xz` 的 `tools` 层。LLVM 文件、元数据与链接保持原样，归档内部顶层目录仍为 `tinaide-toolchain-<arch>-v0.2.4-patched`。`current.properties` 的 `base` / `tools` / `sha256` 必须与实际文件名逐字一致；不要同时设置 `full`，否则运行时会忽略 `tools`。
 
 ## CMake 版本与独立升级
 
@@ -176,7 +176,18 @@ py -3 tools/cmake/package_android.py --abi arm64 --install-dir build/cmake/insta
 py -3 tools/cmake/package_android.py --abi x86_64 --install-dir build/cmake/install-x86_64 --output-dir build/cmake/release
 ```
 
-将现有 LLVM base 放入同一 release 目录，按打包脚本输出更新 spec 的 `base`、`tools`、`sha256`、`cmakeVersion`，再使用下节同步脚本。arm64 的 `variants/patched.properties` 也必须同步。新的 CMake tools 归档沿用 assets 的 Git LFS 规则；CI 恢复脚本从原 Release 获取 LLVM base，从当前提交的 LFS 获取 tools，并分别校验。
+将现有 LLVM-only base 放入同一 release 目录，按打包脚本输出更新 spec 的 `base`、`tools`、`sha256`、`cmakeVersion`，再使用下节同步脚本。arm64 的 `variants/patched.properties` 也必须同步。base 与 tools 均沿用 assets 的 Git LFS 规则，CI 按当前源码提交恢复两层并分别校验 SHA-256，不再从旧 Release 恢复完整包。
+
+首次从 `toolchain-v0.2.4` 原始完整包生成 LLVM-only base 时，先把原包放在 `build/cmake/original/`，再执行：
+
+```powershell
+py -3 tools/cmake/prune_llvm_base.py --abi arm64 --input build/cmake/original/tinaide-toolchain-aarch64-v0.2.4-patched.tar.xz --output-dir build/cmake/release
+py -3 tools/cmake/prune_llvm_base.py --abi x86_64 --input build/cmake/original/tinaide-toolchain-x86_64-v0.2.4-patched.tar.xz --output-dir build/cmake/release
+```
+
+脚本固定核对原包 SHA-256，只移除 CMake 专属二进制、Modules、文档和编辑器辅助文件，并逐文件比对保留内容的哈希、权限、时间戳和链接。输出校验通过后才替换目标文件，同时生成来源与体积报告。`tools/cmake/llvm-base-*.json` 保留本次产物的核验记录；`verify-tina-toolchain-package.ps1` 会拒绝 base 再次混入 CMake，同时要求 tools 保留 CMake / CTest / CPack、Modules 和许可证。更新 base 文件名与哈希会使旧安装指纹失效，安装器重新解包并替换整个工具链目录，旧 `share/cmake-3.28` 不再残留。
+
+当前工具链归档随 APK 提供，安装器再校验与解压。把这个步骤延迟到使用功能时，只能减少首次安装后的解压占用，不能缩小 APK。若后续需要降低下载包大小，应将可选资源移出 APK，支持独立下载或离线导入，并复用校验、临时安装与完成标记流程；本次仅消除重复 CMake，保留基础离线编译能力。
 
 Android 构建默认 API 28、静态 libc++、16KB ELF 对齐，包含 `cmake`、`ctest`、`cpack`、对应的 `share/cmake-4.5/Modules`、许可证和 `tinaide-build.json`。适配脚本为 Android 修正 libuv 与 libarchive，并支持 linker64 启动后的资源定位和 ELF 子进程执行。Ninja / Make 生成的命令也会为 ELF 添加 linker64、为工具链的 shell shim 添加 `/system/bin/sh`，覆盖 `try_compile(STATIC_LIBRARY)` 的归档规则及自定义命令；普通文件路径参数保持原有转义。现有安装器将 base/tools 文件名与校验值纳入指纹，更新 tools 会使已安装版本失效并触发重新安装。
 
@@ -206,8 +217,8 @@ adb -s <serial> shell sh /data/local/tmp/tina-cmake-4.5.1-smoke/smoke/run.sh /da
 构建完成后，不要手工复制散文件，统一走同步脚本。只同步工具链时可跳过 sysroot：
 
 ```powershell
-pwsh ./tools/sync-tina-toolchain-assets.ps1 -Abi arm64 -Clean -SkipSysroot
-pwsh ./tools/sync-tina-toolchain-assets.ps1 -Abi x86_64 -Clean -SkipSysroot
+pwsh ./tools/sync-tina-toolchain-assets.ps1 -Abi arm64 -ReleaseDir build/cmake/release -Clean -SkipSysroot
+pwsh ./tools/sync-tina-toolchain-assets.ps1 -Abi x86_64 -ReleaseDir build/cmake/release -Clean -SkipSysroot
 ```
 
 如果本次同时更新 Android sysroot，需要显式传入 profile 与资产名；旧

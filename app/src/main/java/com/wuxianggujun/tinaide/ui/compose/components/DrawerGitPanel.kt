@@ -51,9 +51,29 @@ fun DrawerGitPanelContent(
     onOpenSync: () -> Unit = {},
     onOpenRemotes: () -> Unit = {},
     recentCommitMessages: List<String> = emptyList(),
-    onClearCommitMessageHistory: () -> Unit = {}
+    onClearCommitMessageHistory: () -> Unit = {},
+    error: String? = null,
+    isLoading: Boolean = false,
+    onRefresh: () -> Unit = {},
 ) {
     var commitMessage by remember { mutableStateOf("") }
+
+    if (error != null) {
+        DrawerGitEmptyState(
+            title = stringResource(Strings.git_error_load_failed),
+            subtitle = error,
+            actionText = stringResource(Strings.btn_retry),
+            onAction = onRefresh,
+            modifier = modifier,
+        )
+        return
+    }
+    if (isLoading && !status.isRepository) {
+        Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator()
+        }
+        return
+    }
 
     if (!status.isRepository) {
         NotARepositoryContent(

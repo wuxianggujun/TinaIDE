@@ -12,6 +12,7 @@ import com.wuxianggujun.tinaide.ui.GitViewModel
 internal data class GitUiState(
     val status: GitStatus,
     val isLoading: Boolean,
+    val error: String?,
     val commitHistory: List<GitCommit>,
     val recentCommitMessages: List<String>,
     val branches: List<GitBranch>,
@@ -40,6 +41,7 @@ internal data class GitUiState(
 internal fun rememberGitUiState(viewModel: GitViewModel): GitUiState {
     val status = viewModel.status.collectAsStateWithLifecycle().value
     val isLoading = viewModel.isLoading.collectAsStateWithLifecycle().value
+    val error = viewModel.error.collectAsStateWithLifecycle().value
     val commitHistory = viewModel.commitHistory.collectAsStateWithLifecycle().value
     val recentCommitMessages = viewModel.recentCommitMessages.collectAsStateWithLifecycle().value
     val branches = viewModel.branches.collectAsStateWithLifecycle().value
@@ -71,6 +73,7 @@ internal fun rememberGitUiState(viewModel: GitViewModel): GitUiState {
     return GitUiState(
         status = status,
         isLoading = isLoading,
+        error = error,
         commitHistory = commitHistory,
         recentCommitMessages = recentCommitMessages,
         branches = branches,

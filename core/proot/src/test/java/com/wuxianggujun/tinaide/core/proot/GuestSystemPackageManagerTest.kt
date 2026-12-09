@@ -64,6 +64,47 @@ class GuestSystemPackageManagerTest {
         ).inOrder()
     }
 
+    @Test
+    fun packageExists_rejectsAptIndexWithSuccessfulExitButNoPackageRecord() = runBlocking {
+        val environment = FakeLinuxEnvironment(
+            results = mapOf(
+                "xz-utils" to executionResult(exitCode = 0, stdout = ""),
+            ),
+        )
+
+        val exists = GuestSystemPackageManager.packageExists(
+            linuxEnvironment = environment,
+            packageManager = RootfsPackageManager.APT,
+            packageName = "xz-utils",
+        )
+
+        assertThat(exists).isFalse()
+        assertThat(environment.commands).containsExactly(
+            listOf("/bin/sh", "-lc", "apt-cache show 'xz-utils'"),
+        )
+        Unit
+    }
+
+    @Test
+    fun packageExists_acceptsAptPackageRecord() = runBlocking {
+        val environment = FakeLinuxEnvironment(
+            results = mapOf(
+                "xz-utils" to executionResult(
+                    exitCode = 0,
+                    stdout = "Package: xz-utils\nVersion: 5.6.1-1\n",
+                ),
+            ),
+        )
+
+        assertThat(
+            GuestSystemPackageManager.packageExists(
+                linuxEnvironment = environment,
+                packageManager = RootfsPackageManager.APT,
+                packageName = "xz-utils",
+            )
+        ).isTrue()
+    }
+
     private class FakeLinuxEnvironment(
         private val results: Map<String, LinuxExecutionResult>,
     ) : LinuxEnvironment {
@@ -79,7 +120,12 @@ class GuestSystemPackageManagerTest {
             stdin: String?,
         ): LinuxExecutionResult {
             commands += command
-            return results[command.last()] ?: executionResult(exitCode = 1)
+            val resultKey = if (command.size >= 3 && command[0] == "/bin/sh" && command[2].startsWith("apt-cache show ")) {
+                Regex("apt-cache show '([^']+)'").find(command[2])?.groupValues?.get(1)
+            } else {
+                command.lastOrNull()
+            }
+            return results[resultKey] ?: executionResult(exitCode = 1)
         }
 
         override fun startInteractive(
