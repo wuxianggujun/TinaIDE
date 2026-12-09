@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.provider.Settings
 import com.google.common.truth.Truth.assertThat
+import com.wuxianggujun.tinaide.storage.DeniedAllFilesAccessEnvironment
 import com.wuxianggujun.tinaide.storage.StorageManager
 import io.mockk.every
 import io.mockk.mockk
@@ -17,7 +18,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], manifest = Config.NONE)
+@Config(sdk = [34], manifest = Config.NONE, shadows = [DeniedAllFilesAccessEnvironment::class])
 class StoragePermissionRequesterTest {
     @Test
     @Config(sdk = [29])
