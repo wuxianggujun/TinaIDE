@@ -47,6 +47,7 @@ TinaIDE 自有代码以 **GPL-3.0-or-later** 分发（见 `LICENSE` 与 `COPYRIG
 | AndroidX（core、lifecycle、room、compose、preference 等） | Apache-2.0 |
 | Kotlin stdlib / coroutines / serialization | Apache-2.0 |
 | Koin | Apache-2.0 |
+| [Shizuku API / Provider 13.1.5](https://github.com/RikkaApps/Shizuku-API)（含 aidl/shared） | [MIT，Copyright (c) 2021 RikkaW](feature/settings/src/main/assets/licenses/Shizuku-API-LICENSE.txt)；仅内置客户端，未打包 Shizuku 或 Stellar 管理器 |
 | OkHttp / Okio | Apache-2.0 |
 | Eclipse LSP4J | EPL-2.0 **或** EDL-1.0 双许可；本项目按 **EDL-1.0**（BSD-3-Clause 风格）分支使用，以避免 EPL-2.0 与 GPL-3.0 的兼容性争议 |
 | LuaJava (party.iroiro.luajava) | Apache-2.0；内含 Lua 5.4（MIT） |

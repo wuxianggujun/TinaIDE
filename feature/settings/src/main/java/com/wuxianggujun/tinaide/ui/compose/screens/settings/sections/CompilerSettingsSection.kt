@@ -1,5 +1,6 @@
 package com.wuxianggujun.tinaide.ui.compose.screens.settings.sections
 
+import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -14,6 +15,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -27,6 +29,7 @@ import com.wuxianggujun.tinaide.core.ndk.AndroidSysrootManager
 import com.wuxianggujun.tinaide.core.ndk.SysrootProfileInfo
 import com.wuxianggujun.tinaide.core.ndk.displayLabel
 import com.wuxianggujun.tinaide.core.proot.PRootEnvironment
+import com.wuxianggujun.tinaide.settings.privileged.ChildProcessPolicy
 import com.wuxianggujun.tinaide.ui.compose.components.TinaConfirmDialog
 import com.wuxianggujun.tinaide.ui.compose.components.TinaSingleChoiceDialog
 import com.wuxianggujun.tinaide.ui.compose.components.TinaSliderDialog
@@ -70,6 +73,8 @@ internal fun CompilerSettingsSection(viewModel: SettingsViewModel) {
 
     var showOptimizationDialog by remember { mutableStateOf(false) }
     var showThreadsDialog by remember { mutableStateOf(false) }
+    val childProcessPolicy = ChildProcessPolicy.forSdk(Build.VERSION.SDK_INT)
+    var showChildProcessDialog by rememberSaveable { mutableStateOf(false) }
     var showReinstallDialog by remember { mutableStateOf(false) }
     var showCmakeRunModeDialog by remember { mutableStateOf(false) }
     var showClangFormatRunModeDialog by remember { mutableStateOf(false) }
@@ -299,8 +304,16 @@ internal fun CompilerSettingsSection(viewModel: SettingsViewModel) {
             title = stringResource(Strings.settings_compiler_threads),
             value = stringResource(Strings.threads_format, state.compilerThreads),
             onClick = { showThreadsDialog = true },
-            showDivider = false
+            showDivider = childProcessPolicy != null
         )
+        if (childProcessPolicy != null) {
+            SettingsClickableItem(
+                title = stringResource(Strings.settings_child_process_restrictions),
+                subtitle = stringResource(Strings.settings_child_process_restrictions_desc),
+                onClick = { showChildProcessDialog = true },
+                showDivider = false
+            )
+        }
     }
 
     Text(
@@ -568,6 +581,10 @@ internal fun CompilerSettingsSection(viewModel: SettingsViewModel) {
     }
 
     // 对话框
+    if (showChildProcessDialog && childProcessPolicy != null) {
+        ChildProcessSettingsDialog(policy = childProcessPolicy, onDismiss = { showChildProcessDialog = false })
+    }
+
     if (showOptimizationDialog) {
         val options = CompilerSettingsSectionSupport.buildOptimizationOptions().map { option ->
             option.value to stringResource(option.labelRes)

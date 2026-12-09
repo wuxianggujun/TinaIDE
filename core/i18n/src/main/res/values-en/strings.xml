@@ -753,7 +753,7 @@
   <string name="settings_linux_rootfs_path">Rootfs Path</string>
   <string name="value_default">Default</string>
   <string name="settings_mt_access">MT Manager Access</string>
-  <string name="settings_mt_access_desc">On by default. MT Manager can access only TinaIDE data, Android/data, Android/obb, and user_de_data directories, and you can turn it off here.</string>
+  <string name="settings_mt_access_desc">Show TinaIDE’s own app directories in the system picker for document clients such as MT Manager. This does not grant project storage access.</string>
 
   <!-- Storage Cleanup -->
   <string name="settings_title_storage_cleanup">Storage Cleanup</string>
@@ -1037,6 +1037,29 @@
   <string name="opt_level_o3">O3 - Aggressive Optimization</string>
   <string name="settings_optimization_level">Optimization Level</string>
   <string name="settings_compiler_threads">Compiler Threads</string>
+  <string name="settings_child_process_restrictions">Disable child process restrictions</string>
+  <string name="settings_child_process_restrictions_desc">Manage system child process limits with Shizuku, Stellar, or manual ADB commands.</string>
+  <string name="child_process_count_explanation">Android 12 can raise the number of child processes allowed, but this does not disable excessive CPU checks. Start Shizuku or enable Shizuku compatibility in Stellar and start its service. Manual ADB is also available.</string>
+  <string name="child_process_monitor_explanation">Android 12L or later can disable phantom process monitoring. Start Shizuku or enable Shizuku compatibility in Stellar and start its service. Manual ADB is also available. Low-memory and vendor power limits still apply.</string>
+  <string name="child_process_read">Read current setting</string>
+  <string name="child_process_raise_limit">Raise the child process limit</string>
+  <string name="child_process_disable_monitor">Disable child process monitoring</string>
+  <string name="child_process_clear">Remove override and use system policy</string>
+  <string name="child_process_confirm_relax">This overwrites a system setting for all apps, not just TinaIDE. To keep a custom value, read and note it first. Apply the change and read it back?</string>
+  <string name="child_process_confirm_clear">This deletes the override so the system or Developer options determine the policy. It does not restore a previous custom value. Delete it and read the setting back?</string>
+  <string name="child_process_manual_adb">Show manual ADB commands</string>
+  <string name="child_process_developer_options">Open system Developer options</string>
+  <string name="child_process_adb_instructions">Use an authorized computer, or omit the adb shell prefix in an authorized shell on the phone. Read and note the original value, run only the action you want, then read the setting again to verify. Long-press to copy a command.</string>
+  <string name="child_process_waiting">Waiting for authorization or a system response…</string>
+  <string name="child_process_manager_unavailable">No compatible service connected. Start Shizuku (service API 12 or later), or enable Shizuku compatibility in Stellar and start its service, then retry. You can also use manual ADB.</string>
+  <string name="child_process_permission_denied">Access was not granted or the system denied the operation. Allow TinaIDE in Shizuku or Stellar and try again.</string>
+  <string name="child_process_unverified">Could not verify the setting. Check that the service is still running and read the setting again; do not assume it changed.</string>
+  <string name="child_process_no_override">Read back: no explicit override. The system or Developer options determine the policy.</string>
+  <string name="child_process_count_value">Read back: the configured child process limit is %1$s.</string>
+  <string name="child_process_monitor_off">Read back: child process monitoring is configured off.</string>
+  <string name="child_process_monitor_on">Read back: child process monitoring is configured on.</string>
+  <string name="settings_child_process_find_developer_options">Search for Developer options in system Settings.</string>
+  <string name="settings_child_process_settings_unavailable">Could not open system Settings. Open Developer options manually.</string>
   <string name="settings_compiler_scope_hint">Scope: these are global defaults. Optimization and threads apply to single-file/Make; CMake build type, generator, and parallel jobs apply only to CMake. Compiler/toolchain/output mode are set in Run Configuration.</string>
   <string name="settings_cat_toolchain_management">Toolchain Management</string>
   <string name="settings_active_toolchain">Active Toolchain</string>

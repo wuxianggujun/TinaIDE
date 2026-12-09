@@ -9,6 +9,19 @@ The Compiler page controls optimization, parallelism, CMake behavior, formatting
 
 Use O0 while debugging. Lower the thread count if the device overheats or becomes unresponsive.
 
+### Disable child process restrictions
+
+If a parallel build or PRoot terminal exits unexpectedly, save its last output and exit code first. To investigate system child process limits, open **Settings → Compiler → Disable child process restrictions** on Android 12 or later.
+
+1. Start **Shizuku** with wireless debugging or computer ADB. Alternatively, enable Shizuku compatibility in **Stellar** and start its service. Enabling wireless debugging alone does not authorize TinaIDE.
+2. Tap **Read current setting**, grant access in the manager, and note the original value. Reading does not change anything.
+3. **Android 12 (API 31):** **Raise the child process limit** sets the count to 2147483647. Excessive CPU checks still apply. System configuration sync may later replace the value; TinaIDE does not disable sync. **Android 12L or later (API 32+):** choose **Disable child process monitoring**. Confirm the change and check the value read back. If it cannot be verified, read again rather than assuming success.
+4. **Remove override and use system policy** deletes the override rather than restoring an earlier custom value. On Android 12L and later, the global override takes precedence over Developer options; clear it to return control to the system switch. No override does not by itself mean monitoring is on or off.
+
+Without a running manager, **Show manual ADB commands** lists the read, change and delete commands for your device. Some Android 14+ devices also expose the switch in Developer options; it is not the “Background process limit” option.
+
+These changes affect all apps and do not disable low-memory or vendor power management. Exit code 137 alone does not establish that Android restricted a child process. If the device overheats or stalls, try reducing compiler threads or CMake parallel jobs first.
+
 ## CMake and tool modes
 
 CMake, Make, and clang-format can use native or proot modes. The proot choice appears only when the optional Linux environment is enabled.

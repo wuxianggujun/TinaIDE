@@ -83,6 +83,7 @@ R8 对代码执行三项操作：
 | 模块 | 有效规则 | 保护对象 |
 |------|----------|----------|
 | `feature:terminal` | Termux JNI + View 构造函数 | JNI native 方法 + XML 反射实例化 |
+| `feature:settings` | 保留 `ChildProcessUserService` 的类名与无参构造 | Shizuku 或 Stellar 兼容层按类名在独立进程中创建 UserService，不需要保留整个 SDK |
 | 其他 feature 模块 | 空（无需额外规则） | — |
 
 ### 2.4 External 模块

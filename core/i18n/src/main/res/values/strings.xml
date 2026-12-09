@@ -980,7 +980,7 @@
   <string name="settings_linux_rootfs_path">Rootfs 路径</string>
   <string name="value_default">默认</string>
   <string name="settings_mt_access">MT 管理器访问</string>
-  <string name="settings_mt_access_desc">默认开启。仅允许 MT 管理器访问 TinaIDE 的 data、Android/data、Android/obb 和 user_de_data 目录，可在此关闭。</string>
+  <string name="settings_mt_access_desc">在系统文件选择器中提供 TinaIDE 自己的应用目录，供 MT 等文件管理器按授权访问。不影响项目的存储权限。</string>
 
   <!-- Storage Cleanup -->
   <string name="settings_title_storage_cleanup">存储清理</string>
@@ -1278,6 +1278,29 @@
   <string name="opt_level_o3">O3 - 激进优化</string>
   <string name="settings_optimization_level">优化级别</string>
   <string name="settings_compiler_threads">编译线程数</string>
+  <string name="settings_child_process_restrictions">停止限制子进程</string>
+  <string name="settings_child_process_restrictions_desc">通过 Shizuku、Stellar 或手动 ADB 调整系统对子进程的限制。</string>
+  <string name="child_process_count_explanation">Android 12 可调高系统允许的子进程数量，但不能用此命令关闭高 CPU 占用检查。需要已启动的 Shizuku 或开启 Shizuku 兼容层的 Stellar；也可以手动使用 ADB。</string>
+  <string name="child_process_monitor_explanation">Android 12L 及以上可关闭系统的幽灵子进程监控。需要已启动的 Shizuku 或开启 Shizuku 兼容层的 Stellar；也可以手动使用 ADB。这不会解除低内存或厂商省电限制。</string>
+  <string name="child_process_read">读取当前配置</string>
+  <string name="child_process_raise_limit">放宽子进程数量上限</string>
+  <string name="child_process_disable_monitor">关闭子进程监控</string>
+  <string name="child_process_clear">删除覆盖，交由系统管理</string>
+  <string name="child_process_confirm_relax">这会覆盖当前系统配置，影响所有应用，而非仅 TinaIDE。如需保留自定义值，请先读取并记下原值。确认执行并回读配置吗？</string>
+  <string name="child_process_confirm_clear">这会删除此项系统配置，使其重新由系统或开发者选项决定。不会还原先前的自定义值。确认删除并回读吗？</string>
+  <string name="child_process_manual_adb">查看手动 ADB 命令</string>
+  <string name="child_process_developer_options">打开系统开发者选项</string>
+  <string name="child_process_adb_instructions">在已授权的电脑上执行，或在已获 shell 授权的手机终端中去掉 adb shell 前缀。先读取并记下原值；只执行你需要的操作，再用读取命令核对结果。长按可复制单条命令。</string>
+  <string name="child_process_waiting">正在等待管理器授权或系统响应…</string>
+  <string name="child_process_manager_unavailable">未连接到兼容服务。请先启动 Shizuku（服务 API 12 及以上），或在 Stellar 中开启 Shizuku 兼容层并启动服务，再重试。也可使用手动 ADB。</string>
+  <string name="child_process_permission_denied">未获授权或系统拒绝访问。请在 Shizuku 或 Stellar 中允许 TinaIDE 后重试。</string>
+  <string name="child_process_unverified">未能核验配置。请检查服务是否仍在运行，再读取当前配置；不要假定更改已生效。</string>
+  <string name="child_process_no_override">已读回：没有显式覆盖值。实际策略由系统或开发者选项决定。</string>
+  <string name="child_process_count_value">已读回：子进程数量上限配置为 %1$s。</string>
+  <string name="child_process_monitor_off">已读回：子进程监控配置为关闭。</string>
+  <string name="child_process_monitor_on">已读回：子进程监控配置为开启。</string>
+  <string name="settings_child_process_find_developer_options">请在系统设置中搜索“开发者选项”。</string>
+  <string name="settings_child_process_settings_unavailable">无法打开系统设置，请手动进入开发者选项。</string>
   <string name="settings_compiler_scope_hint">说明：这里是全局默认值。优化级别和线程数用于单文件/Make；CMake 构建类型、生成器、并行任务仅用于 CMake。编译器/工具链/输出模式请在运行配置里设置。</string>
   <string name="settings_cat_toolchain_management">工具链管理</string>
   <string name="settings_active_toolchain">当前工具链</string>

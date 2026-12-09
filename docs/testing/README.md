@@ -1,5 +1,9 @@
 # TinaIDE 测试文档
 
+## 2026-12-09 系统子进程设置入口
+
+[入口验收与编译中断排查](2026-12-09_child-process-settings.md) 说明 Android 12/12L 的能力边界、Shizuku/Stellar 授权和配置回读、无服务时的手动 ADB 路径，以及构建日志与归档导入的后续验证重点。
+
 ## 2026-12-08 工具链资源去重与真机安装
 
 [CMake 去重与安装验证](2026-12-08_toolchain-cmake-dedup-install.md) 记录两个 ABI 的可复现 LLVM-only 基础包、按提交恢复与验包门禁，以及 ARM64 Release 构建和 PMS110 覆盖安装的验证范围。
