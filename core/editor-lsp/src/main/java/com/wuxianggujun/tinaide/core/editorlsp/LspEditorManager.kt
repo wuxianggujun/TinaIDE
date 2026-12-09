@@ -407,8 +407,7 @@ class LspEditorManager(
                 .onFailure { e -> Timber.tag(TAG).w(e, "didSave failed for %s", file.name) }
         }
 
-        val isCmakeFile = file.name.equals("CMakeLists.txt", ignoreCase = true) ||
-            file.extension.equals("cmake", ignoreCase = true)
+        val isCmakeFile = CMakeLanguageSupport.isCMakeFile(file)
         val isCompileCommandsFile = file.name.equals("compile_commands.json", ignoreCase = true)
         val savedBinding = synchronized(stateLock) { tabBindings[tabId] }
         val isRootMakefile = isRootMakeBuildFile(file, savedBinding?.projectRootPath)

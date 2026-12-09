@@ -28,6 +28,7 @@ private fun File.resolveKnownEditorLanguageId(cHeaderLanguageId: String): String
         ext == "go" -> "go"
         ext == "yaml" || ext == "yml" -> "yaml"
         ext == "toml" -> "toml"
+        CMakeLanguageSupport.isCMakeFile(this) -> "cmake"
         CxxFileSupport.isExtensionlessCxxSystemHeader(this) -> "cpp"
         else -> null
     }

@@ -58,6 +58,8 @@
 优先使用 IDE 内的 **新建插件项目** 入口，不再把手工创建目录作为第一步。
 如果你第一次写插件，先做 `config-basic`，先把主题和代码片段跑通，再碰脚本和 LSP。
 
+只想试用声明式片段，可以从本地导入仓库的[示例片段包](../../test-plugins/test-snippets.tinaplug)。启用后在 `CMakeLists.txt` 或 `*.cmake` 中输入 `cm_exe` 或 `cm_test`：前者创建 C++ 可执行目标，后者为已有目标注册 CTest 测试。这两项不需要 Lua、剪贴板或系统权限；示例不内置到 APK，也未发布到 Registry。
+
 ### 1. 打开新建插件项目向导
 
 推荐入口：
@@ -392,8 +394,10 @@ my-plugin.tinaplug
 
 ## 示例插件
 
-仓库不再额外保留示例插件目录。直接按本文给出的 `manifest.json` / `theme`
- / `snippet` 示例自行组织目录后打包即可。
+本地导入示例位于 [test-plugins/](../../test-plugins/)：可对照
+[主题](../../test-plugins/test-dark-theme/manifest.json)、[代码片段](../../test-plugins/test-snippets/manifest.json)
+或 [Lua 编辑命令](../../test-plugins/test-script-plugin/manifest.json) 的清单，并用同目录下对应的
+`.tinaplug` 测试「从文件安装」。这些是测试样例，不随 APK 自动安装，也不代表市场已发布版本。
 
 ## 主题文件格式
 
@@ -797,7 +801,7 @@ my-plugin.tinaplug
 
 - 安装目录：`filesDir/plugins/<pluginId>/`
 - 再次安装同 `id` 插件会覆盖旧版本（“从文件安装”）
-- `assets/bundled_plugins/*` 属于“内置插件”：同版本自动跳过，版本变化会自动更新（用于开发测试）
+- `assets/bundled_plugins/*` 是 APK 的离线兜底。启动安装时只跳过相同版本；版本不同时用随包内容替换，不保证保留同 ID 手动安装的更高版本。
 - 启用/禁用状态会保留（更新不会重置开关）
 
 实现约束补充：
@@ -836,13 +840,14 @@ Registry 中的 `sources/plugins/**`、`plugins/index.v3.json` 和 `plugin.v3.js
 
 应用启动时会自动把 `assets/bundled_plugins/*` 安装到 `filesDir/plugins/`（若已安装同版本则跳过）。
 
-更新内置插件的方式：
+两种分发渠道分别更新：
 
-- 市场发布：在 `TinaIDE-Registry` 更新 `sources/plugins/**` 或包文件，运行
-  `scripts/build-registry.ps1`，提交生成的 v2 轻量索引和详情文件；如仍支持旧客户端，
-  显式运行 `scripts/build-registry.ps1 -IncludeLegacyV1` 后再提交 v1 兼容索引。
-- 修改 `app/src/main/assets/bundled_plugins/<pluginId>/manifest.json` 的 `version`（例如 `1.0.1`）
-- 下次启动会自动覆盖安装到 `filesDir/plugins/<pluginId>/`
+- **APK 离线插件**：在 `app/src/main/assets/bundled_plugins/<pluginId>/` 修改资源并递增清单的
+  `version`。用户更新 APK 后，下次启动才会从新 assets 安装；只改 Registry 不会改变 APK。
+- **市场插件**：在 Registry 仓库更新源码并递增插件版本；运行 `scripts/build-registry.ps1` 和
+  `scripts/validate-registry.ps1`，一起提交新版本制品、v3 索引与详情、v2 兼容视图。
+  不覆盖已发布的同版本包，也不要把市场制品再拷入 Android 仓库。
+  协议与旧版索引选项见 [Registry 指南](../registry/GitHub-Registry.md)。
 
 ## 菜单/快捷键/命令扩展（阶段 1.5：P0 已落地）
 

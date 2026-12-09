@@ -14,6 +14,15 @@ class EditorLanguageIdResolverTest {
     }
 
     @Test
+    fun cmakeSnippetsUseTheSameFileTypesAsTheBuiltInLanguageService() {
+        for (file in listOf(File("nested/CMakeLists.txt"), File("modules/FindSDL.cmake"))) {
+            assertThat(file.resolveEditorLanguageId()).isEqualTo("cmake")
+            assertThat(file.resolveLspLanguageId()).isEqualTo("cmake")
+        }
+        assertThat(File("notes.txt").resolveEditorLanguageId()).isEqualTo("txt")
+    }
+
+    @Test
     fun resolveEditorLanguageId_shouldAllowCHederOverrideAndPlaintextFallback() {
         assertThat(File("demo.h").resolveEditorLanguageId(cHeaderLanguageId = "c")).isEqualTo("c")
         assertThat(File("README").resolveEditorLanguageId()).isEqualTo("plaintext")
