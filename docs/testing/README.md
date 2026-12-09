@@ -1,5 +1,9 @@
 # TinaIDE 测试文档
 
+## 2026-12-08 工具链资源去重与真机安装
+
+[CMake 去重与安装验证](2026-12-08_toolchain-cmake-dedup-install.md) 记录两个 ABI 的可复现 LLVM-only 基础包、按提交恢复与验包门禁，以及 ARM64 Release 构建和 PMS110 覆盖安装的验证范围。
+
 ## 2026-12-08 教程控制台检查的进程与输入
 
 [控制台检查回收与标准输入验证](2026-12-08_console-check-process-lifecycle.md) 记录教程验收取消或超时后的子进程清理、临时状态释放，以及后台会话传递中文、emoji 和多行标准输入的回归。
