@@ -10,6 +10,8 @@
 https://github.com/wuxianggujun/TinaIDE-Registry
 ```
 
+**2026-12-09 兼容性核对**：在[固定索引快照](https://github.com/wuxianggujun/TinaIDE-Registry/blob/ebc15f30176deeaa4e8597ead663233b8e2cdc88/plugins/index.v3.json)上检查了 8 个最新包：Plugin Starters、Python、Linux Environment、Terminal APK Export，以及 SDL3、SDL3 Graphics、SDL2、raylib 模板。包大小、SHA-256、插件 ID、版本与宿主/API 要求一致，无需为本次 IDE 更新重发。这是包级核验，不代表每个插件都经过真机功能测试。本轮的 CMake 片段属于[可独立导入的示例](../../test-plugins/test-snippets.tinaplug)，不改变市场版本。
+
 客户端侧排查时优先确认：
 
 1. 网络请求是否能访问 `wuxianggujun/TinaIDE-Registry` 的 `plugins/index.v3.json`。

@@ -1,5 +1,9 @@
 # TinaIDE 测试文档
 
+## 2026-12-09 搜索、项目授权与 Linux 运行时
+
+[模块回归与验证边界](2026-12-09_search-permissions-runtime.md)覆盖窄屏搜索、私有项目导入与授权拒绝、PRoot 启动参数、CMake 片段和示例插件。
+
 ## 2026-12-09 系统子进程设置入口
 
 [入口验收与编译中断排查](2026-12-09_child-process-settings.md) 说明 Android 12/12L 的能力边界、Shizuku/Stellar 授权和配置回读、无服务时的手动 ADB 路径，以及构建日志与归档导入的后续验证重点。

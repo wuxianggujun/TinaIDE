@@ -36,7 +36,7 @@ Auto-save and backup, default source location, APK export type, native include/l
 
 ### Storage
 
-Optional Linux rootfs installation and imports, profiles, import status, rootfs path, MT access, and storage cleanup.
+Standard C/C++ projects do not require Linux. With the Linux environment enabled, install Ubuntu 24.04 from the built-in list and inspect installation progress, the active profile, and runtime health. There is no arbitrary URL or local rootfs import. MT access and storage cleanup do not require Ubuntu.
 
 See [Linux environment and storage](linux-storage.md).
 

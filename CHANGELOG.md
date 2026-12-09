@@ -3592,7 +3592,7 @@
     - `execute()` 和 `executeWithOutput()` 方法集成会话日志记录
     - 记录完整的命令、环境变量、输出、退出码、超时状态
     - 自动重试时记录重试原因和新配置
-  - [`init-proot.sh`](app/src/main/assets/proot/init-proot.sh)：
+  - [`init-proot.sh`](core/proot/src/main/assets/proot/init-proot.sh)：
     - 新增日志函数：`log_info()`、`log_warn()`、`log_error()`、`log_cmd()`、`log_debug()`
     - 支持通过 `PROOT_SESSION_LOG_FILE` 和 `PROOT_ERROR_LOG_FILE` 环境变量指定日志文件
     - 记录脚本执行的关键步骤和错误信息
