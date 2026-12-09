@@ -1,4 +1,4 @@
-﻿package com.wuxianggujun.tinaide.core.editorlsp
+package com.wuxianggujun.tinaide.core.editorlsp
 
 import com.wuxianggujun.tinaide.core.lang.CxxFileSupport
 import java.io.File

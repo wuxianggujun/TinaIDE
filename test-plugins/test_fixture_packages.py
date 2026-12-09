@@ -1,6 +1,7 @@
 """Offline checks for the three local import examples, not the public Registry."""
 
 import json
+import re
 import unittest
 from pathlib import Path
 from zipfile import ZipFile
@@ -55,6 +56,9 @@ class FixturePackagesTest(unittest.TestCase):
         data = json.loads((ROOT / "test-snippets" / name).read_text(encoding="utf-8"))
         self.assertEqual(data["language"], "cmake")
         self.assertEqual({s["prefix"] for s in data["snippets"]}, {"cm_exe", "cm_test"})
+        # The editor's plain-text fallback drops bare tabstops; never use one as a required target.
+        for snippet in data["snippets"]:
+            self.assertNotRegex("\n".join(snippet["body"]), re.compile(r"\$(?:[1-9]\d*\b|\{[1-9]\d*\})"))
 
     def test_import_archives_match_sources(self):
         for directory, archives in ARCHIVES.items():
