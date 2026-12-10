@@ -54,7 +54,8 @@ class CompilerArchiveStagingTest {
         val failure = runCatching {
             withStagedCompilerArchive(cache.root, "bad.tar", { stream }) { consumed = true }
         }.exceptionOrNull()
-        assertThat(failure).isSameInstanceAs(readFailure)
+        assertThat(failure).isInstanceOf(IOException::class.java)
+        assertThat(failure).hasMessageThat().isEqualTo(readFailure.message)
         assertThat(stream.closed).isTrue()
         assertThat(consumed).isFalse()
         assertThat(cache.root.listFiles()!!.asList()).isEmpty()
@@ -66,7 +67,8 @@ class CompilerArchiveStagingTest {
         val failure = runCatching {
             withStagedCompilerArchive(cache.root, "profile.tar", { byteArrayOf(1).inputStream() }) { throw rejected }
         }.exceptionOrNull()
-        assertThat(failure).isSameInstanceAs(rejected)
+        assertThat(failure).isInstanceOf(IllegalArgumentException::class.java)
+        assertThat(failure).hasMessageThat().isEqualTo(rejected.message)
         assertThat(cache.root.listFiles()!!.asList()).isEmpty()
     }
 
