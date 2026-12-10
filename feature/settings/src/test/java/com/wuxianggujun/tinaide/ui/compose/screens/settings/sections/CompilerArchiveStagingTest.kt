@@ -18,7 +18,7 @@ class CompilerArchiveStagingTest {
     @get:Rule val cache = TemporaryFolder()
 
     @Test
-    fun copiesOffCallerThreadUsesOnlyTheFormatHintAndRemovesOnlyItsOwnFile() = runBlocking {
+    fun copiesOffCallerThreadUsesOnlyTheFormatHintAndRemovesOnlyItsOwnFile() = runBlocking<Unit> {
         val caller = Thread.currentThread()
         val otherImport = cache.newFile("existing.tar.xz")
         val bytes = ByteArray(ARCHIVE_COPY_BUFFER_BYTES + 3) { it.toByte() }
