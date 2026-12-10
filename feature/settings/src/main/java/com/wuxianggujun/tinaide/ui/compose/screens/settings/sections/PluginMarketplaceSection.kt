@@ -17,13 +17,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Extension
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
@@ -31,7 +33,6 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -40,18 +41,22 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.wuxianggujun.tinaide.core.i18n.Strings
 import com.wuxianggujun.tinaide.plugin.marketplace.PluginCatalogBrowser
@@ -59,7 +64,6 @@ import com.wuxianggujun.tinaide.plugin.marketplace.PluginCatalogState
 import com.wuxianggujun.tinaide.plugin.marketplace.PluginRegistryCatalogEntry
 import com.wuxianggujun.tinaide.plugin.marketplace.PluginMarketplaceSelectionSupport
 import com.wuxianggujun.tinaide.plugin.marketplace.PluginMarketplaceViewModel
-import com.wuxianggujun.tinaide.plugin.marketplace.PluginSortType
 import com.wuxianggujun.tinaide.plugin.marketplace.PluginSummary
 import com.wuxianggujun.tinaide.ui.compose.components.DetailHeaderCard
 import com.wuxianggujun.tinaide.ui.compose.components.DetailIconPlaceholder
@@ -69,7 +73,8 @@ import com.wuxianggujun.tinaide.ui.compose.components.PluginCatalogRefreshNotice
 import com.wuxianggujun.tinaide.ui.compose.components.localizedMessage
 import com.wuxianggujun.tinaide.ui.compose.components.PluginPermissionDialog
 import com.wuxianggujun.tinaide.ui.compose.components.TinaBackHandlers
-import com.wuxianggujun.tinaide.ui.compose.components.TinaSearchField
+import com.wuxianggujun.tinaide.ui.compose.components.TinaEmptyState
+import com.wuxianggujun.tinaide.ui.compose.components.TinaSearchTopBar
 import com.wuxianggujun.tinaide.ui.compose.components.TinaSpacing
 import com.wuxianggujun.tinaide.ui.compose.components.TinaShapes
 import com.wuxianggujun.tinaide.ui.compose.components.TinaTopBar
@@ -82,19 +87,30 @@ fun PluginMarketplaceScreen(
     viewModel: PluginMarketplaceViewModel = viewModel()
 ) {
     val context = LocalContext.current
-    val uiState by viewModel.uiState.collectAsState()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val permissionDeniedText = stringResource(Strings.toast_plugins_permission_denied)
-    val catalog by viewModel.catalog.state.collectAsState()
+    val catalog by viewModel.catalog.state.collectAsStateWithLifecycle()
     val selectedPlugin = catalog.ready(uiState.selectedPluginId)?.summary
     val visible = remember(catalog.entries, uiState.searchQuery, uiState.selectedCategory, uiState.sortType) {
         catalog.visibleEntries(uiState.searchQuery, uiState.selectedCategory, uiState.sortType)
     }
 
-    // 处理系统返回键：优先处理详情页面的返回
+    val categories = remember(catalog.entries) { catalog.categories() }
+    val listState = key(uiState.searchQuery.trim(), uiState.selectedCategory, uiState.sortType) { rememberLazyListState() }
+    var searchExpanded by rememberSaveable { mutableStateOf(false) }
+    val searchActive = searchExpanded || uiState.searchQuery.isNotEmpty()
+    val keyboard = LocalSoftwareKeyboardController.current
+    val collapseSearch: () -> Unit = {
+        viewModel.setSearchQuery("")
+        searchExpanded = false
+        keyboard?.hide()
+    }
+
     TinaBackHandlers(
         tinaBackAction(enabled = uiState.selectedPluginId != null) {
             viewModel.closePluginDetails()
-        }
+        },
+        tinaBackAction(enabled = searchActive, onBack = collapseSearch),
     )
 
     LaunchedEffect(uiState.installError) {
@@ -143,15 +159,26 @@ fun PluginMarketplaceScreen(
 
     Scaffold(
         topBar = {
-            TinaTopBar(
+            TinaSearchTopBar(
                 title = stringResource(Strings.plugin_marketplace_title),
+                placeholder = stringResource(Strings.plugin_marketplace_search),
+                expanded = searchActive,
+                query = uiState.searchQuery,
+                onQueryChange = viewModel::setSearchQuery,
+                onExpand = { searchExpanded = true },
+                onCollapse = collapseSearch,
                 onNavigateBack = onBack,
-                actions = {
-                    IconButton(onClick = { viewModel.loadPlugins() }) {
-                        Icon(Icons.Default.Refresh, contentDescription = stringResource(Strings.btn_refresh))
-                    }
-                }
-            )
+                showActionsWhileSearching = true,
+            ) {
+                PluginCatalogOptionsMenu(
+                    categories = categories,
+                    selectedCategory = uiState.selectedCategory,
+                    sort = uiState.sortType,
+                    onCategorySelected = viewModel::setCategory,
+                    onSortSelected = viewModel::setSortType,
+                    onRefresh = viewModel::loadPlugins,
+                )
+            }
         }
     ) { padding ->
         Column(
@@ -159,21 +186,6 @@ fun PluginMarketplaceScreen(
                 .fillMaxSize()
                 .padding(padding)
         ) {
-            SearchBar(
-                query = uiState.searchQuery,
-                onQueryChange = viewModel::setSearchQuery,
-            )
-
-            CategoryFilter(
-                selectedCategory = uiState.selectedCategory,
-                onCategorySelected = { viewModel.setCategory(it) }
-            )
-
-            SortChips(
-                selectedSort = uiState.sortType,
-                onSortSelected = { viewModel.setSortType(it) }
-            )
-
             val indexError = catalog.error?.localizedMessage()
             if (indexError != null && catalog.entries.isNotEmpty()) {
                 PluginCatalogRefreshNotice(indexError, viewModel::loadPlugins)
@@ -189,10 +201,22 @@ fun PluginMarketplaceScreen(
                     )
                 }
                 visible.isEmpty() -> {
-                    EmptyContent()
+                    // Resolving the last incompatible row must not silently broaden the user's filter.
+                    val filtered = uiState.searchQuery.isNotBlank() || uiState.selectedCategory != null
+                    TinaEmptyState(
+                        icon = if (filtered) Icons.Default.Search else Icons.Default.Extension,
+                        title = stringResource(if (filtered) Strings.market_empty_search_title else Strings.market_empty_plugins_title),
+                        description = stringResource(if (filtered) Strings.market_empty_search_desc else Strings.market_empty_plugins_desc),
+                        actionText = if (filtered) stringResource(Strings.plugin_marketplace_clear_filters) else null,
+                        onAction = {
+                            viewModel.setSearchQuery("")
+                            viewModel.setCategory(null)
+                        },
+                    )
                 }
                 else -> {
                     PluginList(
+                        listState = listState,
                         entries = visible,
                         catalog = catalog,
                         browser = viewModel.catalog,
@@ -205,89 +229,6 @@ fun PluginMarketplaceScreen(
                     )
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun SearchBar(
-    query: String,
-    onQueryChange: (String) -> Unit,
-) {
-    TinaSearchField(
-        value = query,
-        onValueChange = onQueryChange,
-        modifier = Modifier.padding(horizontal = TinaSpacing.pageHorizontal, vertical = TinaSpacing.xxs),
-        placeholder = stringResource(Strings.plugin_marketplace_search),
-    )
-}
-
-@Composable
-private fun CategoryFilter(
-    selectedCategory: String?,
-    onCategorySelected: (String?) -> Unit
-) {
-    // 预先获取字符串资源，避免在 LazyRow items 中调用 stringResource 导致潜在的 null 问题
-    val categoryAll = stringResource(Strings.plugin_marketplace_category_all)
-    val categoryTheme = stringResource(Strings.plugin_marketplace_category_theme)
-    val categorySnippet = stringResource(Strings.plugin_marketplace_category_snippet)
-    val categoryTool = stringResource(Strings.plugin_marketplace_category_tool)
-    val categoryLanguage = stringResource(Strings.plugin_marketplace_category_language)
-
-    val categories = remember(categoryAll, categoryTheme, categorySnippet, categoryTool, categoryLanguage) {
-        PluginMarketplaceSectionSupport.buildCategorySpecs(
-            allLabel = categoryAll,
-            themeLabel = categoryTheme,
-            snippetLabel = categorySnippet,
-            toolLabel = categoryTool,
-            languageLabel = categoryLanguage,
-        )
-    }
-
-    LazyRow(
-        modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        items(categories) { spec ->
-            FilterChip(
-                selected = selectedCategory == spec.category,
-                onClick = { onCategorySelected(spec.category) },
-                label = { Text(spec.label) }
-            )
-        }
-    }
-}
-
-@Composable
-private fun SortChips(
-    selectedSort: PluginSortType,
-    onSortSelected: (PluginSortType) -> Unit
-) {
-    // 预先获取字符串资源，避免在 LazyRow items 中调用 stringResource 导致潜在的 null 问题
-    val sortNewest = stringResource(Strings.plugin_marketplace_sort_newest)
-    val sortUpdated = stringResource(Strings.plugin_marketplace_sort_updated)
-
-    val sortOptions = remember(sortNewest, sortUpdated) {
-        PluginMarketplaceSectionSupport.buildSortSpecs(
-            newestLabel = sortNewest,
-            updatedLabel = sortUpdated,
-        )
-    }
-
-    LazyRow(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 8.dp),
-        contentPadding = PaddingValues(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        items(sortOptions) { spec ->
-            FilterChip(
-                selected = selectedSort == spec.sortType,
-                onClick = { onSortSelected(spec.sortType) },
-                label = { Text(spec.label, fontSize = 12.sp) }
-            )
         }
     }
 }
@@ -332,21 +273,8 @@ private fun ErrorContent(message: String, onRetry: () -> Unit) {
 }
 
 @Composable
-private fun EmptyContent() {
-    Box(
-        modifier = Modifier.fillMaxSize(),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = stringResource(Strings.plugin_marketplace_empty),
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-    }
-}
-
-@Composable
 private fun PluginList(
+    listState: LazyListState,
     entries: List<PluginRegistryCatalogEntry>,
     catalog: PluginCatalogState,
     browser: PluginCatalogBrowser,
@@ -358,6 +286,7 @@ private fun PluginList(
     onPluginClick: (PluginSummary) -> Unit
 ) {
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(TinaSpacing.lg)

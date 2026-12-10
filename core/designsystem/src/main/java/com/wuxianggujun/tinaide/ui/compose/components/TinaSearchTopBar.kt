@@ -1,4 +1,4 @@
-package com.wuxianggujun.tinaide.ui.compose.screens.main
+package com.wuxianggujun.tinaide.ui.compose.components
 
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.material.icons.Icons
@@ -17,12 +17,10 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import com.wuxianggujun.tinaide.core.i18n.Strings
-import com.wuxianggujun.tinaide.ui.compose.components.TinaSearchField
-import com.wuxianggujun.tinaide.ui.compose.components.TinaTopBar
 
-/** Project and market filters replace the title; opening one never adds a second header row. */
+/** Inline search replaces the title, not the toolbar. Keep auxiliary actions hidden unless needed while filtering. */
 @Composable
-internal fun PortalSearchTopBar(
+fun TinaSearchTopBar(
     title: String,
     placeholder: String,
     expanded: Boolean,
@@ -30,6 +28,8 @@ internal fun PortalSearchTopBar(
     onQueryChange: (String) -> Unit,
     onExpand: () -> Unit,
     onCollapse: () -> Unit,
+    onNavigateBack: (() -> Unit)? = null,
+    showActionsWhileSearching: Boolean = false,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     // Restoring a tab restores the filter, not a request to reopen the keyboard.
@@ -55,10 +55,12 @@ internal fun PortalSearchTopBar(
                 }
             },
             onNavigateBack = onCollapse,
+            actions = { if (showActionsWhileSearching) actions() },
         )
     } else {
         TinaTopBar(
             title = title,
+            onNavigateBack = onNavigateBack,
             actions = {
                 IconButton(onClick = {
                     focusOnOpen = true

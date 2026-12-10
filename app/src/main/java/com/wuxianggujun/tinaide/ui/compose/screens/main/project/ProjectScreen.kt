@@ -78,7 +78,7 @@ import com.wuxianggujun.tinaide.ui.compose.components.TinaExpandableFab
 import com.wuxianggujun.tinaide.ui.compose.components.TinaPullToRefreshBox
 import com.wuxianggujun.tinaide.ui.compose.components.TinaSingleChoiceDialog
 import com.wuxianggujun.tinaide.ui.compose.components.tinaBackAction
-import com.wuxianggujun.tinaide.ui.compose.screens.main.PortalSearchTopBar
+import com.wuxianggujun.tinaide.ui.compose.components.TinaSearchTopBar
 import com.wuxianggujun.tinaide.ui.projectlist.DeleteConfirmDialog
 import com.wuxianggujun.tinaide.ui.projectlist.EmptyProjectsView
 import com.wuxianggujun.tinaide.ui.projectlist.GitCloneDialog
@@ -373,7 +373,7 @@ fun ProjectScreen(
     Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
             topBar = {
-                PortalSearchTopBar(
+                TinaSearchTopBar(
                     title = stringResource(Strings.nav_project),
                     placeholder = stringResource(Strings.hint_search_project),
                     expanded = searchExpanded,

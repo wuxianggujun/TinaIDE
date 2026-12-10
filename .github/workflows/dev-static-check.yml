@@ -130,7 +130,7 @@ jobs:
             --tests "*CodeEditorRuntimeTest" --tests "*CodeEditorRuntimeLifecycleTest" \
             --tests "*CodeBlockHighlightingTest" --tests "*TinaCodeEditorSemanticTokenMappingTest" \
             --tests "*CompileActionsHelperTest" \
-            --tests "*MarketCatalogItemInteractionTest" --tests "*MarketScreenPluginStateSupportTest" \
+            --tests "*MarketCatalogItemInteractionTest" --tests "*MarketCatalogNavigationTest" --tests "*MarketScreenPluginStateSupportTest" \
             --tests "*EditorFontSizeHostIntegrationTest" --tests "*EditorContainerStateTest" \
             --tests "*EditorSplitPaneStateTest" --tests "*SplitEditorSessionStorageTest" \
             --tests "*GraphicalOverlayWindowStateTest" --tests "*GraphicalRuntimeOverlayTest" \

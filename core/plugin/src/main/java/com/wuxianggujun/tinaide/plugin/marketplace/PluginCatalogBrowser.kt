@@ -40,6 +40,8 @@ data class PluginCatalogState(
 ) {
     fun ready(pluginId: String?): CatalogDetail.Ready? = details[pluginId] as? CatalogDetail.Ready
 
+    fun categories(): List<String> = entries.values.mapNotNull { it.categoryKey }.distinct().sorted()
+
     fun visibleEntries(
         query: String,
         category: String? = null,
@@ -47,7 +49,7 @@ data class PluginCatalogState(
     ): List<PluginRegistryCatalogEntry> {
         val text = query.trim()
         return entries.values.asSequence()
-            .filter { category == null || it.category == category }
+            .filter { category == null || it.categoryKey == category }
             .filter { entry ->
                 text.isEmpty() || entry.pluginId.contains(text, ignoreCase = true) ||
                     entry.name.contains(text, ignoreCase = true) ||
@@ -58,6 +60,9 @@ data class PluginCatalogState(
             .toList()
     }
 }
+
+private val PluginRegistryCatalogEntry.categoryKey: String?
+    get() = category?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
 
 /** One browser per marketplace screen. Row and refresh events run on its ViewModel's main scope. */
 class PluginCatalogBrowser(private val scope: CoroutineScope) {

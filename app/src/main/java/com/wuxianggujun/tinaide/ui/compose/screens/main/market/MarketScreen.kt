@@ -16,7 +16,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Extension
@@ -38,6 +40,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -64,6 +67,7 @@ import com.wuxianggujun.tinaide.ui.compose.components.BadgeStatus
 import com.wuxianggujun.tinaide.ui.compose.components.PluginCardSkeleton
 import com.wuxianggujun.tinaide.ui.compose.components.PluginCatalogItem
 import com.wuxianggujun.tinaide.ui.compose.components.PluginCatalogRefreshNotice
+import com.wuxianggujun.tinaide.ui.compose.components.pluginCategoryLabel
 import com.wuxianggujun.tinaide.ui.compose.components.localizedMessage
 import com.wuxianggujun.tinaide.ui.compose.components.PluginPermissionDialog
 import com.wuxianggujun.tinaide.ui.compose.components.TinaAlertDialog
@@ -82,7 +86,7 @@ import com.wuxianggujun.tinaide.ui.compose.components.TinaStatusBadge
 import com.wuxianggujun.tinaide.ui.compose.components.TinaTextButton
 import com.wuxianggujun.tinaide.ui.compose.components.TinaTopBar
 import com.wuxianggujun.tinaide.ui.compose.components.tinaBackAction
-import com.wuxianggujun.tinaide.ui.compose.screens.main.PortalSearchTopBar
+import com.wuxianggujun.tinaide.ui.compose.components.TinaSearchTopBar
 import com.wuxianggujun.tinaide.ui.compose.screens.settings.sections.GitHubRegistryProxyDialog
 import org.koin.androidx.compose.koinViewModel
 
@@ -114,6 +118,8 @@ fun MarketScreen(
     // 搜索由顶栏统一持有：三个 Tab 共用一份关键词，切换 Tab 不丢
     var searchExpanded by rememberSaveable { mutableStateOf(false) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
+    // Keep the browsing position when the detail screen replaces the list, but start a new query at the top.
+    val pluginListState = key(searchQuery.trim()) { rememberLazyListState() }
     val searchActive = searchExpanded || searchQuery.isNotBlank()
     val keyboardController = LocalSoftwareKeyboardController.current
     val collapseSearch: () -> Unit = {
@@ -210,7 +216,7 @@ fun MarketScreen(
 
     Scaffold(
         topBar = {
-            PortalSearchTopBar(
+            TinaSearchTopBar(
                 title = stringResource(Strings.market_title),
                 placeholder = stringResource(Strings.market_search_all_hint),
                 expanded = searchActive,
@@ -239,6 +245,7 @@ fun MarketScreen(
             ) {
                 when (selectedTab) {
                     0 -> PluginsMarketContent(
+                        listState = pluginListState,
                         query = searchQuery,
                         catalog = catalog,
                         browser = viewModel.catalog,
@@ -281,6 +288,7 @@ fun MarketScreen(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PluginsMarketContent(
+    listState: LazyListState,
     query: String,
     catalog: PluginCatalogState,
     browser: PluginCatalogBrowser,
@@ -335,6 +343,7 @@ private fun PluginsMarketContent(
                 }
                 else -> {
                     LazyColumn(
+                        state = listState,
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
@@ -689,7 +698,7 @@ private fun PluginDetailScreen(
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                                plugin.category?.let { cat ->
+                                pluginCategoryLabel(plugin.category)?.let { cat ->
                                     Spacer(Modifier.height(4.dp))
                                     Text(
                                         stringResource(Strings.plugin_marketplace_category_value, cat),
@@ -897,17 +906,6 @@ private fun PluginDetailScreen(
     }
 }
 private fun PluginDetail.latestVersionLabel(): String = versions.firstOrNull()?.version ?: "-"
-
-/**
- * 插件分类只作为卡片上的信息标签展示，不再提供筛选入口；未知分类不显示，避免露出英文原文。
- */
-@Composable
-private fun pluginCategoryLabel(category: String?): String? = when (category?.trim()?.lowercase()) {
-    "theme" -> stringResource(Strings.market_category_theme)
-    "tool" -> stringResource(Strings.market_category_tool)
-    "language" -> stringResource(Strings.market_category_language)
-    else -> null
-}
 
 private fun filterPackages(
     packages: List<GUIPackage>,

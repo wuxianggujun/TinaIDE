@@ -314,6 +314,13 @@ fun SettingsScreen(
                                     )
                                 }
                                 TinaDropdownMenuItem(
+                                    text = { Text(stringResource(Strings.plugin_marketplace_title)) },
+                                    onClick = {
+                                        showPluginMenu = false
+                                        onNavigateTo(SettingsRoute.PluginMarketplace)
+                                    }
+                                )
+                                TinaDropdownMenuItem(
                                     text = { Text(stringResource(Strings.settings_plugins_manage)) },
                                     onClick = {
                                         showPluginMenu = false

@@ -21,6 +21,7 @@ https://github.com/wuxianggujun/TinaIDE-Registry
    - **整页加载失败**：先检查索引本身及代理设置；点页面重试会重新读取索引。同一来源刷新失败时，已有结果仍可使用；切换代理则不会沿用旧来源的条目。
    - **只有一行提示详情加载失败**：检查该项的 `detail_url`（通常为 `plugins/<id>/plugin.v3.json`）、HTTP 响应及详情中的 `id` / `plugin_id`。点该行“重试”只重新读取这一项，不会刷新列表或重新请求正常项。失败并不代表不兼容。
    - **能搜到名称但暂时没有安装按钮**：搜索在完整索引上进行，进入可见区域后才读取详情。只对已核验的最高兼容版本提供安装；详情读取成功但没有兼容版本时，该条目从当前列表移除。索引的 `latest_version` 不是兼容性证明。
+   - **筛选后列表为空**：点“清除筛选”同时清除分类和关键词；只想清除分类，在顶栏“目录选项”中选“全部”。分类取自索引；即使所选分类的最后一个插件不兼容，也不会自动跳回全部。没有匹配项不代表网络错误。打开插件详情再返回会保留原有列表位置。
 2. 插件包的 `download_url` 是否能通过当前 Registry 入口或绝对下载地址访问。
    国内网络建议把大文件放到可信 CDN、对象存储或自建代理，再在索引中填写绝对 URL。
 3. Registry 仓库是否已运行 `scripts/build-registry.ps1` 生成 v3 完整视图、v2 兼容视图、
@@ -39,7 +40,7 @@ https://github.com/wuxianggujun/TinaIDE-Registry
 
 ```bash
 ./gradlew :core:plugin:testDebugUnitTest --tests '*PluginCatalogBrowserTest' --tests '*PluginRegistryProtocolTest' --no-daemon
-./gradlew :app:testArm64DebugUnitTest --tests '*MarketCatalogItemInteractionTest' --no-daemon
+./gradlew :app:testArm64DebugUnitTest --tests '*MarketCatalogItemInteractionTest' --tests '*MarketCatalogNavigationTest' --no-daemon
 ```
 
 第一组用模拟响应区分索引失败、详情失败、无兼容版本，检查请求次数和取消行为；第二组在 Robolectric 中点击单项重试，检查加载期间没有安装按钮，成功后才出现兼容版本。

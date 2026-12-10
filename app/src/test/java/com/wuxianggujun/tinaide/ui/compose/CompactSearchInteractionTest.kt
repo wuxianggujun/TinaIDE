@@ -31,7 +31,7 @@ import com.wuxianggujun.tinaide.core.i18n.Strings
 import com.wuxianggujun.tinaide.ui.GlobalSearchViewModel
 import com.wuxianggujun.tinaide.ui.compose.components.GlobalSearchScreen
 import com.wuxianggujun.tinaide.ui.compose.components.TinaSearchField
-import com.wuxianggujun.tinaide.ui.compose.screens.main.PortalSearchTopBar
+import com.wuxianggujun.tinaide.ui.compose.components.TinaSearchTopBar
 import com.wuxianggujun.tinaide.ui.theme.TinaIDETheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -56,7 +56,7 @@ class CompactSearchInteractionTest {
             CompositionLocalProvider(LocalDensity provides Density(density.density, 2f)) {
                 TinaIDETheme {
                     Box(Modifier.width(240.dp).testTag("header")) {
-                        PortalSearchTopBar(
+                        TinaSearchTopBar(
                             title = activity.getString(Strings.nav_project),
                             placeholder = activity.getString(Strings.hint_search_project),
                             expanded = expanded,

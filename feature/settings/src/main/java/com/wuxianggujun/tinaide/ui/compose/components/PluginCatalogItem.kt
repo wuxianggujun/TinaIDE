@@ -24,6 +24,22 @@ import com.wuxianggujun.tinaide.plugin.marketplace.PluginCatalogBrowser
 import com.wuxianggujun.tinaide.plugin.marketplace.PluginRegistryCatalogEntry
 import com.wuxianggujun.tinaide.plugin.marketplace.PluginSummary
 
+/** New registry categories remain usable without an IDE update. */
+@Composable
+fun pluginCategoryLabel(category: String?): String? = when (category?.trim()?.lowercase()) {
+    null, "" -> null
+    "theme" -> stringResource(Strings.plugin_marketplace_category_theme)
+    "snippet" -> stringResource(Strings.plugin_marketplace_category_snippet)
+    "tool" -> stringResource(Strings.plugin_marketplace_category_tool)
+    "language" -> stringResource(Strings.plugin_marketplace_category_language)
+    "development" -> stringResource(Strings.plugin_marketplace_category_development)
+    "lsp" -> stringResource(Strings.settings_title_lsp)
+    "system" -> stringResource(Strings.plugin_marketplace_category_system)
+    "apk-export" -> stringResource(Strings.plugin_marketplace_category_apk_export)
+    "template" -> stringResource(Strings.plugin_marketplace_category_template)
+    else -> category?.trim()
+}
+
 @Composable
 fun CatalogIndexError.localizedMessage(): String = when (this) {
     CatalogIndexError.Network -> stringResource(Strings.error_network_connection_failed)

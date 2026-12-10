@@ -198,6 +198,24 @@ class PluginCatalogBrowserTest {
     }
 
     @Test
+    fun categoryOptionsUseAllIndexEntriesEvenBeforeDetailsLoad() {
+        val catalog = PluginCatalogState(entries = listOf(
+            entry("python").copy(category = "lsp"),
+            entry("sdl").copy(category = " template "),
+            entry("raylib").copy(category = "Template"),
+            entry("new").copy(category = "future-category"),
+            entry("no-category"),
+            entry("empty").copy(category = "  "),
+        ).associateBy { it.pluginId })
+
+        assertThat(catalog.categories()).containsExactly("future-category", "lsp", "template").inOrder()
+        assertThat(catalog.visibleEntries("", "template").map { it.pluginId }).containsExactly("sdl", "raylib")
+        assertThat(catalog.visibleEntries("", "future-category").single().pluginId).isEqualTo("new")
+        assertThat(catalog.visibleEntries("python", "template")).isEmpty()
+        assertThat(catalog.visibleEntries("")).hasSize(6)
+    }
+
+    @Test
     fun filteringAndSortingUseTheEntireIndexWithoutAnyDetailReads() = runTest {
         val entries = (1..25).map { n ->
             entry("dev.example.$n").copy(
