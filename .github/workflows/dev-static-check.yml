@@ -121,7 +121,7 @@ jobs:
             -Dorg.gradle.internal.http.socketTimeout=120000 \
             -Dorg.gradle.internal.repository.max.retries=4
 
-      - name: Run host lifecycle, split editor, storage, and graphics overlay regression tests
+      - name: Run host lifecycle, marketplace, split editor, storage, and graphics overlay regression tests
         if: steps.scope.outputs.run_regression != 'false'
         run: |
           ./gradlew -Ptina.devAbi=arm64 -Ptina.buildProotFromSource=false \
@@ -130,6 +130,7 @@ jobs:
             --tests "*CodeEditorRuntimeTest" --tests "*CodeEditorRuntimeLifecycleTest" \
             --tests "*CodeBlockHighlightingTest" --tests "*TinaCodeEditorSemanticTokenMappingTest" \
             --tests "*CompileActionsHelperTest" \
+            --tests "*MarketCatalogItemInteractionTest" --tests "*MarketScreenPluginStateSupportTest" \
             --tests "*EditorFontSizeHostIntegrationTest" --tests "*EditorContainerStateTest" \
             --tests "*EditorSplitPaneStateTest" --tests "*SplitEditorSessionStorageTest" \
             --tests "*GraphicalOverlayWindowStateTest" --tests "*GraphicalRuntimeOverlayTest" \

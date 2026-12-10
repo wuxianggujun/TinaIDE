@@ -10,7 +10,7 @@ class MarketScreenPluginStateSupportTest {
         val updated = MarketScreenPluginStateSupport.applyInstallState(
             state = PluginState(
                 selectedPluginId = "plugin.detail",
-                isPluginDetailLoading = true,
+                favoritedPlugins = setOf("plugin.detail"),
             ),
             installedPlugins = setOf("plugin.a"),
             updatablePlugins = setOf("plugin.b"),
@@ -19,6 +19,6 @@ class MarketScreenPluginStateSupportTest {
         assertThat(updated.installedPlugins).containsExactly("plugin.a")
         assertThat(updated.updatablePlugins).containsExactly("plugin.b")
         assertThat(updated.selectedPluginId).isEqualTo("plugin.detail")
-        assertThat(updated.isPluginDetailLoading).isTrue()
+        assertThat(updated.favoritedPlugins).containsExactly("plugin.detail")
     }
 }

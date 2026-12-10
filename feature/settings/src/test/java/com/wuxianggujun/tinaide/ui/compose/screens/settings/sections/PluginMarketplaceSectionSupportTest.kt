@@ -42,32 +42,7 @@ class PluginMarketplaceSectionSupportTest {
     }
 
     @Test
-    fun loadMoreAndFormattingHelpers_shouldBehaveDeterministically() {
-        assertThat(
-            PluginMarketplaceSectionSupport.shouldTriggerLoadMore(
-                lastVisibleItemIndex = 7,
-                totalCount = 10,
-                hasMore = true,
-                isLoadingMore = false,
-            )
-        ).isTrue()
-        assertThat(
-            PluginMarketplaceSectionSupport.shouldTriggerLoadMore(
-                lastVisibleItemIndex = 3,
-                totalCount = 10,
-                hasMore = true,
-                isLoadingMore = false,
-            )
-        ).isFalse()
-        assertThat(
-            PluginMarketplaceSectionSupport.shouldTriggerLoadMore(
-                lastVisibleItemIndex = 9,
-                totalCount = 10,
-                hasMore = false,
-                isLoadingMore = false,
-            )
-        ).isFalse()
-
+    fun formattingHelpers_shouldHandleEmptyNames() {
         assertThat(
             PluginMarketplaceSectionSupport.resolvePluginInitial("Marketplace")
         ).isEqualTo("M")

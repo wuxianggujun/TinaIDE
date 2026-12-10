@@ -55,12 +55,16 @@ import androidx.compose.ui.unit.dp
 import com.wuxianggujun.tinaide.core.i18n.Strings
 import com.wuxianggujun.tinaide.core.packages.model.GUIPackage
 import com.wuxianggujun.tinaide.core.packages.model.Platform
+import com.wuxianggujun.tinaide.plugin.marketplace.PluginCatalogBrowser
+import com.wuxianggujun.tinaide.plugin.marketplace.PluginCatalogState
 import com.wuxianggujun.tinaide.plugin.marketplace.PluginDetail
 import com.wuxianggujun.tinaide.plugin.marketplace.PluginMarketplaceSelectionSupport
 import com.wuxianggujun.tinaide.plugin.marketplace.PluginSummary
-import com.wuxianggujun.tinaide.plugin.marketplace.PluginVersion
 import com.wuxianggujun.tinaide.ui.compose.components.BadgeStatus
 import com.wuxianggujun.tinaide.ui.compose.components.PluginCardSkeleton
+import com.wuxianggujun.tinaide.ui.compose.components.PluginCatalogItem
+import com.wuxianggujun.tinaide.ui.compose.components.PluginCatalogRefreshNotice
+import com.wuxianggujun.tinaide.ui.compose.components.localizedMessage
 import com.wuxianggujun.tinaide.ui.compose.components.PluginPermissionDialog
 import com.wuxianggujun.tinaide.ui.compose.components.TinaAlertDialog
 import com.wuxianggujun.tinaide.ui.compose.components.TinaBackHandlers
@@ -121,10 +125,8 @@ fun MarketScreen(
     val pluginState by viewModel.pluginState.collectAsStateWithLifecycle()
     val packageState by viewModel.packageState.collectAsStateWithLifecycle()
     val closePluginDetails = viewModel::closePluginDetails
-    val selectedPlugin = PluginMarketplaceSelectionSupport.resolveSelectedPlugin(
-        selectedPluginId = pluginState.selectedPluginId,
-        plugins = pluginState.plugins,
-    )
+    val catalog by viewModel.catalog.state.collectAsStateWithLifecycle()
+    val selectedPlugin = catalog.ready(pluginState.selectedPluginId)
 
     LaunchedEffect(requestedTab) {
         requestedTab?.let { requested ->
@@ -161,7 +163,7 @@ fun MarketScreen(
     )
 
     LaunchedEffect(pluginState.selectedPluginId, selectedPlugin) {
-        if (PluginMarketplaceSelectionSupport.shouldClosePluginDetails(pluginState.selectedPluginId, selectedPlugin)) {
+        if (PluginMarketplaceSelectionSupport.shouldClosePluginDetails(pluginState.selectedPluginId, selectedPlugin?.summary)) {
             viewModel.closePluginDetails()
         }
     }
@@ -191,11 +193,9 @@ fun MarketScreen(
     }
 
     // 如果选中了插件，显示详情页面；拦截返回手势，防止直接退出 APP
-    selectedPlugin?.let { plugin ->
-        val detail = pluginState.selectedPluginDetail ?: plugin.toPluginDetailFallback()
+    selectedPlugin?.let { (plugin, detail) ->
         PluginDetailScreen(
             plugin = detail,
-            isPluginDetailLoading = pluginState.isPluginDetailLoading,
             isInstalled = plugin.pluginId in pluginState.installedPlugins,
             isUpdatable = plugin.pluginId in pluginState.updatablePlugins,
             isFavorited = plugin.pluginId in pluginState.favoritedPlugins,
@@ -240,13 +240,12 @@ fun MarketScreen(
                 when (selectedTab) {
                     0 -> PluginsMarketContent(
                         query = searchQuery,
-                        plugins = pluginState.plugins,
+                        catalog = catalog,
+                        browser = viewModel.catalog,
                         installedPlugins = pluginState.installedPlugins,
                         updatablePlugins = pluginState.updatablePlugins,
                         favoritedPlugins = pluginState.favoritedPlugins,
                         downloadingPlugins = pluginState.downloadingPlugins,
-                        isLoading = pluginState.isLoading,
-                        error = pluginState.error,
                         onInstall = viewModel::installPlugin,
                         onCancel = viewModel::cancelPluginInstall,
                         onToggleFavorite = viewModel::togglePluginFavorite,
@@ -283,13 +282,12 @@ fun MarketScreen(
 @Composable
 private fun PluginsMarketContent(
     query: String,
-    plugins: List<PluginSummary>,
+    catalog: PluginCatalogState,
+    browser: PluginCatalogBrowser,
     installedPlugins: Set<String>,
     updatablePlugins: Set<String>,
     favoritedPlugins: Set<String>,
     downloadingPlugins: Map<String, Float>,
-    isLoading: Boolean,
-    error: String?,
     onInstall: (PluginSummary) -> Unit,
     onCancel: (String) -> Unit,
     onToggleFavorite: (String) -> Unit,
@@ -297,59 +295,63 @@ private fun PluginsMarketContent(
     onRefresh: () -> Unit
 ) {
     // 分类不再做成筛选条：插件卡片上直接显示分类标签，省下一整行高度。
-    val visiblePlugins = remember(plugins, query) {
-        filterPlugins(plugins = plugins, query = query)
-    }
+    val visiblePlugins = remember(catalog.entries, query) { catalog.visibleEntries(query) }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        when {
-            isLoading && plugins.isEmpty() -> {
-                LazyColumn(
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.fillMaxSize()
-                ) { items(5) { PluginCardSkeleton() } }
-            }
-            error != null && plugins.isEmpty() -> {
-                TinaErrorState(icon = Icons.Default.Extension, errorMessage = error, onRetry = onRefresh)
-            }
-            plugins.isEmpty() -> {
-                TinaEmptyState(
-                    icon = Icons.Default.Extension,
-                    title = stringResource(Strings.market_empty_plugins_title),
-                    description = stringResource(Strings.market_empty_plugins_desc)
-                )
-            }
-            visiblePlugins.isEmpty() -> {
-                TinaEmptyState(
-                    icon = Icons.Default.Search,
-                    title = stringResource(Strings.market_empty_search_title),
-                    description = stringResource(Strings.market_empty_search_desc)
-                )
-            }
-            else -> {
-                TinaPullToRefreshBox(
-                    isRefreshing = isLoading,
-                    onRefresh = onRefresh,
-                    enableHapticFeedback = true,
-                    modifier = Modifier.fillMaxSize()
-                ) {
+    val indexError = catalog.error?.localizedMessage()
+    Column(Modifier.fillMaxSize()) {
+        if (indexError != null && catalog.entries.isNotEmpty()) {
+            PluginCatalogRefreshNotice(indexError, onRefresh)
+        }
+        TinaPullToRefreshBox(
+            isRefreshing = catalog.loading,
+            onRefresh = onRefresh,
+            enableHapticFeedback = true,
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            when {
+                catalog.loading && catalog.entries.isEmpty() -> {
                     LazyColumn(
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) { items(5) { PluginCardSkeleton() } }
+                }
+                indexError != null && catalog.entries.isEmpty() -> {
+                    TinaErrorState(icon = Icons.Default.Extension, errorMessage = indexError, onRetry = onRefresh)
+                }
+                catalog.entries.isEmpty() -> {
+                    TinaEmptyState(
+                        icon = Icons.Default.Extension,
+                        title = stringResource(Strings.market_empty_plugins_title),
+                        description = stringResource(Strings.market_empty_plugins_desc)
+                    )
+                }
+                visiblePlugins.isEmpty() -> {
+                    TinaEmptyState(
+                        icon = Icons.Default.Search,
+                        title = stringResource(Strings.market_empty_search_title),
+                        description = stringResource(Strings.market_empty_search_desc)
+                    )
+                }
+                else -> {
+                    LazyColumn(
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        items(visiblePlugins) { plugin ->
-                            PluginCard(
-                                plugin = plugin,
-                                isInstalled = plugin.pluginId in installedPlugins,
-                                isUpdatable = plugin.pluginId in updatablePlugins,
-                                isFavorited = plugin.pluginId in favoritedPlugins,
-                                downloadProgress = downloadingPlugins[plugin.pluginId],
-                                onInstall = { onInstall(plugin) },
-                                onCancel = { onCancel(plugin.pluginId) },
-                                onToggleFavorite = { onToggleFavorite(plugin.pluginId) },
-                                onClick = { onPluginClick(plugin) }
-                            )
+                        items(visiblePlugins, key = { it.pluginId }) { entry ->
+                            PluginCatalogItem(entry, catalog.details[entry.pluginId], browser, catalog.generation) { plugin ->
+                                PluginCard(
+                                    plugin = plugin,
+                                    isInstalled = plugin.pluginId in installedPlugins,
+                                    isUpdatable = plugin.pluginId in updatablePlugins,
+                                    isFavorited = plugin.pluginId in favoritedPlugins,
+                                    downloadProgress = downloadingPlugins[plugin.pluginId],
+                                    onInstall = { onInstall(plugin) },
+                                    onCancel = { onCancel(plugin.pluginId) },
+                                    onToggleFavorite = { onToggleFavorite(plugin.pluginId) },
+                                    onClick = { onPluginClick(plugin) }
+                                )
+                            }
                         }
                     }
                 }
@@ -632,7 +634,6 @@ private fun DownloadProgressButton(
 @Composable
 private fun PluginDetailScreen(
     plugin: PluginDetail,
-    isPluginDetailLoading: Boolean,
     isInstalled: Boolean,
     isUpdatable: Boolean,
     isFavorited: Boolean,
@@ -697,17 +698,6 @@ private fun PluginDetailScreen(
                                     )
                                 }
                             }
-                        }
-
-                        if (isPluginDetailLoading) {
-                            Spacer(Modifier.height(12.dp))
-                            Text(
-                                stringResource(Strings.plugin_marketplace_detail_loading),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Spacer(Modifier.height(8.dp))
-                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                         }
 
                         Spacer(Modifier.height(16.dp))
@@ -908,39 +898,6 @@ private fun PluginDetailScreen(
 }
 private fun PluginDetail.latestVersionLabel(): String = versions.firstOrNull()?.version ?: "-"
 
-private fun PluginSummary.toPluginDetailFallback(): PluginDetail {
-    val fallbackVersions = latestVersion?.let { version ->
-        listOf(
-            PluginVersion(
-                version = version,
-                versionCode = 0,
-                fileSize = 0,
-                fileHash = "",
-                minAppVersion = null,
-                changelog = null,
-                createdAt = updatedAt
-            )
-        )
-    } ?: emptyList()
-
-    return PluginDetail(
-        id = id,
-        pluginId = pluginId,
-        name = name,
-        description = description,
-        category = category,
-        tags = tags,
-        iconUrl = iconUrl,
-        repositoryUrl = null,
-        homepageUrl = null,
-        license = null,
-        publisher = publisher,
-        versions = fallbackVersions,
-        createdAt = updatedAt,
-        updatedAt = updatedAt
-    )
-}
-
 /**
  * 插件分类只作为卡片上的信息标签展示，不再提供筛选入口；未知分类不显示，避免露出英文原文。
  */
@@ -950,19 +907,6 @@ private fun pluginCategoryLabel(category: String?): String? = when (category?.tr
     "tool" -> stringResource(Strings.market_category_tool)
     "language" -> stringResource(Strings.market_category_language)
     else -> null
-}
-
-private fun filterPlugins(
-    plugins: List<PluginSummary>,
-    query: String,
-): List<PluginSummary> {
-    val normalizedQuery = query.trim()
-    if (normalizedQuery.isBlank()) return plugins
-    return plugins.filter { plugin ->
-        plugin.name.contains(normalizedQuery, ignoreCase = true) ||
-            plugin.description?.contains(normalizedQuery, ignoreCase = true) == true ||
-            plugin.tags.any { tag -> tag.contains(normalizedQuery, ignoreCase = true) }
-    }
 }
 
 private fun filterPackages(

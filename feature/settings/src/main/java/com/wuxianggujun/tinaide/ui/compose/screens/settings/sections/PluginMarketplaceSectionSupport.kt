@@ -52,16 +52,6 @@ internal object PluginMarketplaceSectionSupport {
         ),
     )
 
-    fun shouldTriggerLoadMore(
-        lastVisibleItemIndex: Int,
-        totalCount: Int,
-        hasMore: Boolean,
-        isLoadingMore: Boolean,
-    ): Boolean {
-        if (totalCount <= 0 || !hasMore || isLoadingMore) return false
-        return lastVisibleItemIndex >= totalCount - 3
-    }
-
     fun resolvePluginInitial(name: String): String = name.firstOrNull()?.uppercase() ?: "P"
 
     fun resolveInstallActionSpec(

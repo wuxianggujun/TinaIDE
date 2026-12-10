@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
@@ -42,7 +41,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -56,6 +54,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.wuxianggujun.tinaide.core.i18n.Strings
+import com.wuxianggujun.tinaide.plugin.marketplace.PluginCatalogBrowser
+import com.wuxianggujun.tinaide.plugin.marketplace.PluginCatalogState
+import com.wuxianggujun.tinaide.plugin.marketplace.PluginRegistryCatalogEntry
 import com.wuxianggujun.tinaide.plugin.marketplace.PluginMarketplaceSelectionSupport
 import com.wuxianggujun.tinaide.plugin.marketplace.PluginMarketplaceViewModel
 import com.wuxianggujun.tinaide.plugin.marketplace.PluginSortType
@@ -63,6 +64,9 @@ import com.wuxianggujun.tinaide.plugin.marketplace.PluginSummary
 import com.wuxianggujun.tinaide.ui.compose.components.DetailHeaderCard
 import com.wuxianggujun.tinaide.ui.compose.components.DetailIconPlaceholder
 import com.wuxianggujun.tinaide.ui.compose.components.DetailInfoCard
+import com.wuxianggujun.tinaide.ui.compose.components.PluginCatalogItem
+import com.wuxianggujun.tinaide.ui.compose.components.PluginCatalogRefreshNotice
+import com.wuxianggujun.tinaide.ui.compose.components.localizedMessage
 import com.wuxianggujun.tinaide.ui.compose.components.PluginPermissionDialog
 import com.wuxianggujun.tinaide.ui.compose.components.TinaBackHandlers
 import com.wuxianggujun.tinaide.ui.compose.components.TinaSearchField
@@ -80,10 +84,11 @@ fun PluginMarketplaceScreen(
     val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsState()
     val permissionDeniedText = stringResource(Strings.toast_plugins_permission_denied)
-    val selectedPlugin = PluginMarketplaceSelectionSupport.resolveSelectedPlugin(
-        selectedPluginId = uiState.selectedPluginId,
-        plugins = uiState.plugins,
-    )
+    val catalog by viewModel.catalog.state.collectAsState()
+    val selectedPlugin = catalog.ready(uiState.selectedPluginId)?.summary
+    val visible = remember(catalog.entries, uiState.searchQuery, uiState.selectedCategory, uiState.sortType) {
+        catalog.visibleEntries(uiState.searchQuery, uiState.selectedCategory, uiState.sortType)
+    }
 
     // 处理系统返回键：优先处理详情页面的返回
     TinaBackHandlers(
@@ -92,10 +97,10 @@ fun PluginMarketplaceScreen(
         }
     )
 
-    LaunchedEffect(uiState.error) {
-        uiState.error?.let { error ->
+    LaunchedEffect(uiState.installError) {
+        uiState.installError?.let { error ->
             Toast.makeText(context, error, Toast.LENGTH_SHORT).show()
-            viewModel.clearError()
+            viewModel.clearInstallError()
         }
     }
 
@@ -103,20 +108,6 @@ fun PluginMarketplaceScreen(
         if (PluginMarketplaceSelectionSupport.shouldClosePluginDetails(uiState.selectedPluginId, selectedPlugin)) {
             viewModel.closePluginDetails()
         }
-    }
-
-    // 如果选中了插件，显示详情页面
-    selectedPlugin?.let { plugin ->
-        PluginDetailScreen(
-            plugin = plugin,
-            isInstalled = plugin.pluginId in uiState.installedPlugins,
-            hasUpdate = plugin.pluginId in uiState.updatablePlugins,
-            downloadProgress = uiState.downloadingPlugins[plugin.pluginId],
-            onInstall = { viewModel.installPlugin(plugin) },
-            onCancel = { viewModel.cancelInstall(plugin.pluginId) },
-            onNavigateBack = { viewModel.closePluginDetails() }
-        )
-        return
     }
 
     uiState.pendingInstall?.let { pending ->
@@ -136,6 +127,20 @@ fun PluginMarketplaceScreen(
         )
     }
 
+    // 如果选中了插件，显示详情页面
+    selectedPlugin?.let { plugin ->
+        PluginDetailScreen(
+            plugin = plugin,
+            isInstalled = plugin.pluginId in uiState.installedPlugins,
+            hasUpdate = plugin.pluginId in uiState.updatablePlugins,
+            downloadProgress = uiState.downloadingPlugins[plugin.pluginId],
+            onInstall = { viewModel.installPlugin(plugin) },
+            onCancel = { viewModel.cancelInstall(plugin.pluginId) },
+            onNavigateBack = { viewModel.closePluginDetails() }
+        )
+        return
+    }
+
     Scaffold(
         topBar = {
             TinaTopBar(
@@ -143,7 +148,7 @@ fun PluginMarketplaceScreen(
                 onNavigateBack = onBack,
                 actions = {
                     IconButton(onClick = { viewModel.loadPlugins() }) {
-                        Icon(Icons.Default.Refresh, contentDescription = null)
+                        Icon(Icons.Default.Refresh, contentDescription = stringResource(Strings.btn_refresh))
                     }
                 }
             )
@@ -156,8 +161,7 @@ fun PluginMarketplaceScreen(
         ) {
             SearchBar(
                 query = uiState.searchQuery,
-                onQueryChange = { viewModel.setSearchQuery(it) },
-                onSearch = { viewModel.search() }
+                onQueryChange = viewModel::setSearchQuery,
             )
 
             CategoryFilter(
@@ -170,28 +174,31 @@ fun PluginMarketplaceScreen(
                 onSortSelected = { viewModel.setSortType(it) }
             )
 
+            val indexError = catalog.error?.localizedMessage()
+            if (indexError != null && catalog.entries.isNotEmpty()) {
+                PluginCatalogRefreshNotice(indexError, viewModel::loadPlugins)
+            }
             when {
-                uiState.isLoading && uiState.plugins.isEmpty() -> {
+                catalog.loading && catalog.entries.isEmpty() -> {
                     LoadingContent()
                 }
-                uiState.error != null && uiState.plugins.isEmpty() -> {
+                indexError != null && catalog.entries.isEmpty() -> {
                     ErrorContent(
-                        message = uiState.error ?: "",
+                        message = indexError,
                         onRetry = { viewModel.loadPlugins() }
                     )
                 }
-                uiState.plugins.isEmpty() -> {
+                visible.isEmpty() -> {
                     EmptyContent()
                 }
                 else -> {
                     PluginList(
-                        plugins = uiState.plugins,
+                        entries = visible,
+                        catalog = catalog,
+                        browser = viewModel.catalog,
                         installedPlugins = uiState.installedPlugins,
                         updatablePlugins = uiState.updatablePlugins,
                         downloadingPlugins = uiState.downloadingPlugins,
-                        isLoadingMore = uiState.isLoadingMore,
-                        hasMore = uiState.hasMorePages,
-                        onLoadMore = { viewModel.loadMore() },
                         onInstall = { viewModel.installPlugin(it) },
                         onCancel = { viewModel.cancelInstall(it.pluginId) },
                         onPluginClick = { viewModel.showPluginDetails(it) }
@@ -206,18 +213,12 @@ fun PluginMarketplaceScreen(
 private fun SearchBar(
     query: String,
     onQueryChange: (String) -> Unit,
-    onSearch: () -> Unit
 ) {
     TinaSearchField(
         value = query,
         onValueChange = onQueryChange,
         modifier = Modifier.padding(horizontal = TinaSpacing.pageHorizontal, vertical = TinaSpacing.xxs),
         placeholder = stringResource(Strings.plugin_marketplace_search),
-        onSearch = onSearch,
-        onClearClick = {
-            onQueryChange("")
-            onSearch()
-        },
     )
 }
 
@@ -346,69 +347,32 @@ private fun EmptyContent() {
 
 @Composable
 private fun PluginList(
-    plugins: List<PluginSummary>,
+    entries: List<PluginRegistryCatalogEntry>,
+    catalog: PluginCatalogState,
+    browser: PluginCatalogBrowser,
     installedPlugins: Set<String>,
     updatablePlugins: Set<String>,
     downloadingPlugins: Map<String, Float>,
-    isLoadingMore: Boolean,
-    hasMore: Boolean,
-    onLoadMore: () -> Unit,
     onInstall: (PluginSummary) -> Unit,
     onCancel: (PluginSummary) -> Unit,
     onPluginClick: (PluginSummary) -> Unit
 ) {
-    val listState = rememberLazyListState()
-
-    val shouldLoadMore by remember {
-        derivedStateOf {
-            val lastVisibleItem = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-            PluginMarketplaceSectionSupport.shouldTriggerLoadMore(
-                lastVisibleItemIndex = lastVisibleItem,
-                totalCount = plugins.size,
-                hasMore = hasMore,
-                isLoadingMore = isLoadingMore,
-            )
-        }
-    }
-
-    LaunchedEffect(shouldLoadMore) {
-        if (shouldLoadMore) {
-            onLoadMore()
-        }
-    }
-
     LazyColumn(
-        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(TinaSpacing.lg)
     ) {
-        items(plugins, key = { it.pluginId }) { plugin ->
-            val isInstalled = plugin.pluginId in installedPlugins
-            val hasUpdate = plugin.pluginId in updatablePlugins
-            val downloadProgress = downloadingPlugins[plugin.pluginId]
-
-            PluginCard(
-                plugin = plugin,
-                isInstalled = isInstalled,
-                hasUpdate = hasUpdate,
-                downloadProgress = downloadProgress,
-                onInstall = { onInstall(plugin) },
-                onCancel = { onCancel(plugin) },
-                onClick = { onPluginClick(plugin) }
-            )
-        }
-
-        if (isLoadingMore) {
-            item {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(TinaSpacing.xl),
-                    contentAlignment = Alignment.Center
-                ) {
-                    CircularProgressIndicator(modifier = Modifier.size(24.dp))
-                }
+        items(entries, key = { it.pluginId }) { entry ->
+            PluginCatalogItem(entry, catalog.details[entry.pluginId], browser, catalog.generation) { plugin ->
+                PluginCard(
+                    plugin = plugin,
+                    isInstalled = plugin.pluginId in installedPlugins,
+                    hasUpdate = plugin.pluginId in updatablePlugins,
+                    downloadProgress = downloadingPlugins[plugin.pluginId],
+                    onInstall = { onInstall(plugin) },
+                    onCancel = { onCancel(plugin) },
+                    onClick = { onPluginClick(plugin) },
+                )
             }
         }
     }

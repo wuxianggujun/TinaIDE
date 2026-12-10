@@ -4270,6 +4270,7 @@ kept=%3$d bytes
   <string name="plugin_marketplace_error_download_url_missing">Plugin download URL is not configured: %1$s</string>
   <string name="plugin_marketplace_error_integrity_metadata_invalid">The plugin is missing a valid file size or SHA-256 integrity value</string>
   <string name="plugin_marketplace_detail_loading">Loading plugin details...</string>
+  <string name="plugin_marketplace_detail_unavailable">Could not load details to check version compatibility.</string>
 
   <!-- Profile & Download History -->
   <string name="profile_load_failed">Failed to load</string>

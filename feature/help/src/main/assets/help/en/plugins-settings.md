@@ -2,6 +2,8 @@
 
 **Settings → Plugins** manages installed plugins. Browse new plugins from the Marketplace on the home screen.
 
+Search the whole catalog by name, plugin ID, description, or tag. If one plugin cannot load its details, tap **Retry** on that row; the other plugins remain available. Install actions appear only after a compatible version is confirmed. If the entire catalog fails to load, check your network or GitHub proxy and retry the page.
+
 ## Installed-plugin list
 
 The list can show:

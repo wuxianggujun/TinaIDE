@@ -4408,6 +4408,7 @@ kept=%3$d bytes
   <string name="plugin_marketplace_error_download_url_missing">插件未配置下载地址：%1$s</string>
   <string name="plugin_marketplace_error_integrity_metadata_invalid">插件缺少有效的文件大小或 SHA-256 完整性信息</string>
   <string name="plugin_marketplace_detail_loading">正在加载插件详情...</string>
+  <string name="plugin_marketplace_detail_unavailable">详情加载失败，暂时无法确认兼容版本。</string>
 
   <!-- Profile & Download History -->
   <string name="profile_load_failed">加载失败</string>

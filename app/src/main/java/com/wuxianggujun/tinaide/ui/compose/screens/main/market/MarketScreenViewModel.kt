@@ -6,7 +6,6 @@ import androidx.lifecycle.viewModelScope
 import com.wuxianggujun.tinaide.core.i18n.Strings
 import com.wuxianggujun.tinaide.core.i18n.str
 import com.wuxianggujun.tinaide.core.i18n.strOr
-import com.wuxianggujun.tinaide.core.network.ApiResult
 import com.wuxianggujun.tinaide.core.network.registry.GitHubRegistryProxyConfig
 import com.wuxianggujun.tinaide.core.packages.PackageInstallPlan
 import com.wuxianggujun.tinaide.core.packages.PackageManager
@@ -23,7 +22,7 @@ import com.wuxianggujun.tinaide.core.user.DownloadHistoryItem
 import com.wuxianggujun.tinaide.core.user.FavoritePlugin
 import com.wuxianggujun.tinaide.core.user.UserContentRepository
 import com.wuxianggujun.tinaide.plugin.marketplace.MarketplacePendingPluginInstall
-import com.wuxianggujun.tinaide.plugin.marketplace.PluginDetail
+import com.wuxianggujun.tinaide.plugin.marketplace.PluginCatalogBrowser
 import com.wuxianggujun.tinaide.plugin.marketplace.PluginMarketplaceRepository
 import com.wuxianggujun.tinaide.plugin.marketplace.PluginSummary
 import com.wuxianggujun.tinaide.ui.compose.screens.packages.PackageInstallUiStateSupport
@@ -51,6 +50,7 @@ class MarketScreenViewModel(
     private var networkSettings = GitHubRegistryProxyConfig.load(appContext)
     private var pluginRepository = PluginMarketplaceRepository(appContext)
     private var packageManager: PackageManager = createPackageManager()
+    val catalog = PluginCatalogBrowser(viewModelScope)
 
     private fun createPackageManager(): PackageManager {
         val apiClient = PackageApiClient.getInstance(appContext)
@@ -69,7 +69,6 @@ class MarketScreenViewModel(
     private val pluginDownloadJobs = mutableMapOf<String, Job>()
     private val packageInstallJobs = mutableMapOf<String, Job>()
     private var pendingDownloadHistoryPlugin: PluginSummary? = null
-    private var pluginLoadJob: Job? = null
     private var packageLoadJob: Job? = null
 
     init {
@@ -93,8 +92,10 @@ class MarketScreenViewModel(
 
     private fun observeInstalledPlugins() {
         viewModelScope.launch {
-            pluginRepository.pluginStateFlow.collect {
-                syncPluginInstallState()
+            pluginRepository.observeInstallState(catalog.state).collect { install ->
+                _pluginState.update { state ->
+                    MarketScreenPluginStateSupport.applyInstallState(state, install.installedPlugins, install.updatablePlugins)
+                }
             }
         }
     }
@@ -109,36 +110,8 @@ class MarketScreenViewModel(
     }
 
     private fun loadPlugins() {
-        pluginLoadJob?.cancel()
-        val repository = pluginRepository
-        pluginLoadJob = viewModelScope.launch {
-            _pluginState.update { it.copy(isLoading = true, error = null) }
-
-            when (val result = repository.listPlugins(page = 1)) {
-                is ApiResult.Success -> {
-                    val plugins = result.data.plugins
-                    val installState = repository.resolveInstallState(plugins)
-
-                    _pluginState.update { state ->
-                        MarketScreenPluginStateSupport.applyInstallState(
-                            state = state.copy(
-                                isLoading = false,
-                                plugins = plugins,
-                                error = null
-                            ),
-                            installedPlugins = installState.installedPlugins,
-                            updatablePlugins = installState.updatablePlugins,
-                        )
-                    }
-                }
-                is ApiResult.Error -> {
-                    _pluginState.update { it.copy(isLoading = false, error = result.message) }
-                }
-                is ApiResult.NetworkError -> {
-                    _pluginState.update { it.copy(isLoading = false, error = result.message) }
-                }
-            }
-        }
+        closePluginDetails()
+        catalog.refresh(pluginRepository)
     }
 
     private fun loadPackages(refreshCache: Boolean = false) {
@@ -185,11 +158,11 @@ class MarketScreenViewModel(
 
     fun installPlugin(plugin: PluginSummary) {
         val pluginId = plugin.pluginId
-        val installedVersion = pluginRepository.getInstalledVersion(pluginId)
+        if (catalog.state.value.ready(pluginId)?.summary != plugin) return
         if (_pluginState.value.downloadingPlugins.containsKey(pluginId)) return
         if (pluginDownloadJobs.isNotEmpty()) return
         if (_pluginState.value.pendingInstall != null) return
-        if (installedVersion != null && installedVersion == plugin.latestVersion) return
+        if (!pluginRepository.canInstall(plugin)) return
 
         val job = viewModelScope.launch {
             _pluginState.update {
@@ -310,67 +283,7 @@ class MarketScreenViewModel(
             )
         }
         if (result.isSuccess) {
-            (historyPlugin ?: _pluginState.value.plugins.find { it.pluginId == pluginId })
-                ?.let(::recordPluginDownload)
-            loadPlugins()
-        }
-    }
-
-    private fun loadPluginDetail(pluginId: String) {
-        viewModelScope.launch {
-            when (val result = pluginRepository.getPluginDetail(pluginId)) {
-                is ApiResult.Success -> {
-                    applyPluginDetail(result.data)
-                }
-                is ApiResult.Error -> {
-                    _pluginState.update { state ->
-                        if (state.selectedPluginId != pluginId) return@update state
-                        state.copy(
-                            isPluginDetailLoading = false,
-                            error = result.message
-                        )
-                    }
-                }
-                is ApiResult.NetworkError -> {
-                    _pluginState.update { state ->
-                        if (state.selectedPluginId != pluginId) return@update state
-                        state.copy(
-                            isPluginDetailLoading = false,
-                            error = result.message
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    private fun applyPluginDetail(detail: PluginDetail) {
-        _pluginState.update { state ->
-            if (state.selectedPluginId != detail.pluginId) return@update state
-            val newPlugins = state.plugins.map { plugin ->
-                if (plugin.pluginId == detail.pluginId) {
-                    plugin.merge(detail)
-                } else {
-                    plugin
-                }
-            }
-            state.copy(
-                plugins = newPlugins,
-                selectedPluginDetail = detail,
-                isPluginDetailLoading = false,
-                error = null
-            )
-        }
-    }
-
-    private fun syncPluginInstallState() {
-        _pluginState.update { state ->
-            val installState = pluginRepository.resolveInstallState(state.plugins)
-            MarketScreenPluginStateSupport.applyInstallState(
-                state = state,
-                installedPlugins = installState.installedPlugins,
-                updatablePlugins = installState.updatablePlugins,
-            )
+            (historyPlugin ?: catalog.state.value.ready(pluginId)?.summary)?.let(::recordPluginDownload)
         }
     }
 
@@ -401,16 +314,16 @@ class MarketScreenViewModel(
 
     private fun addPluginToFavorites(pluginId: String) {
         viewModelScope.launch {
-            val plugin = _pluginState.value.plugins.find { it.pluginId == pluginId }
+            val plugin = catalog.state.value.ready(pluginId)?.summary ?: return@launch
             val favorite = FavoritePlugin(
                 id = java.util.UUID.randomUUID().toString(),
                 pluginId = pluginId,
-                name = plugin?.name ?: pluginId,
-                description = plugin?.description,
-                iconUrl = plugin?.iconUrl,
-                category = plugin?.category,
-                tags = plugin?.tags,
-                latestVersion = plugin?.latestVersion,
+                name = plugin.name,
+                description = plugin.description,
+                iconUrl = plugin.iconUrl,
+                category = plugin.category,
+                tags = plugin.tags,
+                latestVersion = plugin.latestVersion,
                 addedAt = System.currentTimeMillis().toString()
             )
             userContentRepository.addFavorite(favorite).onFailure { error ->
@@ -634,24 +547,12 @@ class MarketScreenViewModel(
     }
 
     fun selectPlugin(plugin: PluginSummary) {
-        _pluginState.update {
-            it.copy(
-                selectedPluginId = plugin.pluginId,
-                selectedPluginDetail = null,
-                isPluginDetailLoading = true
-            )
-        }
-        loadPluginDetail(plugin.pluginId)
+        if (catalog.state.value.ready(plugin.pluginId) == null) return
+        _pluginState.update { it.copy(selectedPluginId = plugin.pluginId) }
     }
 
     fun closePluginDetails() {
-        _pluginState.update {
-            it.copy(
-                selectedPluginId = null,
-                selectedPluginDetail = null,
-                isPluginDetailLoading = false
-            )
-        }
+        _pluginState.update { it.copy(selectedPluginId = null) }
     }
 
     override fun onCleared() {
@@ -661,29 +562,13 @@ class MarketScreenViewModel(
     }
 }
 
-private fun PluginSummary.merge(detail: PluginDetail): PluginSummary = copy(
-    name = detail.name,
-    description = detail.description,
-    category = detail.category,
-    tags = detail.tags,
-    iconUrl = detail.iconUrl,
-    publisher = detail.publisher,
-    latestVersion = detail.versions.firstOrNull()?.version ?: latestVersion,
-    updatedAt = detail.updatedAt
-)
-
 data class PluginState(
-    val isLoading: Boolean = false,
-    val plugins: List<PluginSummary> = emptyList(),
     val installedPlugins: Set<String> = emptySet(),
     val updatablePlugins: Set<String> = emptySet(),
     val favoritedPlugins: Set<String> = emptySet(),
     val downloadingPlugins: Map<String, Float> = emptyMap(),
     val selectedPluginId: String? = null,
-    val selectedPluginDetail: PluginDetail? = null,
-    val isPluginDetailLoading: Boolean = false,
     val pendingInstall: MarketplacePendingPluginInstall? = null,
-    val error: String? = null,
     val message: String? = null
 )
 
