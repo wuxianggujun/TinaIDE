@@ -98,21 +98,6 @@ data class PluginDetail(
 }
 
 @Serializable
-data class Pagination(
-    val page: Int,
-    val limit: Int,
-    val total: Long,
-    @SerialName("total_pages")
-    val totalPages: Int
-)
-
-@Serializable
-data class PluginListData(
-    val plugins: List<PluginSummary>,
-    val pagination: Pagination
-)
-
-@Serializable
 data class CheckUpdateItem(
     @SerialName("plugin_id")
     val pluginId: String,
@@ -139,8 +124,7 @@ data class CheckUpdateData(
     val updates: List<PluginUpdateInfo>
 )
 
-@Serializable
-enum class PluginSortType(val value: String) {
-    NEWEST("newest"),
-    UPDATED("updated")
+enum class PluginSortType {
+    NEWEST,
+    UPDATED,
 }

@@ -6,19 +6,6 @@ import org.junit.Test
 class PluginMarketplaceSelectionSupportTest {
 
     @Test
-    fun `resolveSelectedPlugin should return plugin by selected id`() {
-        val selectedPlugin = PluginMarketplaceSelectionSupport.resolveSelectedPlugin(
-            selectedPluginId = "plugin.b",
-            plugins = listOf(
-                pluginSummary("plugin.a"),
-                pluginSummary("plugin.b"),
-            ),
-        )
-
-        assertThat(selectedPlugin?.pluginId).isEqualTo("plugin.b")
-    }
-
-    @Test
     fun `shouldClosePluginDetails should require selected id but missing plugin`() {
         assertThat(
             PluginMarketplaceSelectionSupport.shouldClosePluginDetails(
@@ -44,7 +31,7 @@ class PluginMarketplaceSelectionSupportTest {
     fun `applyInstallState should update install flags without touching selection`() {
         val updated = PluginMarketplaceSelectionSupport.applyInstallState(
             state = PluginMarketplaceUiState(
-                plugins = listOf(pluginSummary("plugin.a")),
+                searchQuery = "plugin.a",
                 selectedPluginId = "plugin.a",
             ),
             installedPlugins = setOf("plugin.a"),
@@ -54,7 +41,7 @@ class PluginMarketplaceSelectionSupportTest {
         assertThat(updated.installedPlugins).containsExactly("plugin.a")
         assertThat(updated.updatablePlugins).containsExactly("plugin.a")
         assertThat(updated.selectedPluginId).isEqualTo("plugin.a")
-        assertThat(updated.plugins).hasSize(1)
+        assertThat(updated.searchQuery).isEqualTo("plugin.a")
     }
 
     private fun pluginSummary(pluginId: String): PluginSummary = PluginSummary(

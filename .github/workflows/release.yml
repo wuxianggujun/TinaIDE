@@ -21,8 +21,6 @@ permissions:
 
 env:
   VERSION: ${{ github.ref_type == 'tag' && github.ref_name || format('dev-{0}', github.sha) }}
-  TINA_TOOLCHAIN_RELEASE_REPO: 'wuxianggujun/TinaIDE'
-  TINA_TOOLCHAIN_RELEASE_TAG: 'toolchain-v0.2.4'
   TS_CLI_BUILD_FROM_SOURCE: 'false'
   GRADLE_OPTS: "-Xmx8g -XX:MaxMetaspaceSize=1536m -XX:+HeapDumpOnOutOfMemoryError -Dfile.encoding=UTF-8 -XX:+UseG1GC -XX:-UseGCOverheadLimit"
 

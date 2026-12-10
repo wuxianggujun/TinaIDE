@@ -13,8 +13,10 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
 class RootfsProfileStoreTest {
     private lateinit var context: Context
     private lateinit var testDir: File
@@ -91,6 +93,28 @@ class RootfsProfileStoreTest {
         assertThrows(IllegalArgumentException::class.java) {
             store.setActiveProfileForDistro(profileId = debian.id, distroId = "ubuntu")
         }
+    }
+
+    @Test
+    fun isInstalled_shouldRequireSuccessfulBootstrapMarker() {
+        val rootfs = File(testDir, "ready-rootfs").apply { mkdirs() }
+        File(rootfs, "bin/sh").apply {
+            parentFile?.mkdirs()
+            writeText("shell", Charsets.UTF_8)
+        }
+        val installedProfile = profile(
+            id = "linux-distro:ready-rootfs",
+            distroId = "ubuntu",
+            packageManager = RootfsPackageManager.APT,
+        ).copy(rootfsPath = rootfs.absolutePath)
+
+        assertThat(store.isInstalled(installedProfile)).isFalse()
+
+        RootfsBootstrapStateStore.markComplete(rootfs)
+
+        assertThat(store.isInstalled(installedProfile)).isTrue()
+        RootfsBootstrapStateStore.clear(rootfs)
+        assertThat(store.isInstalled(installedProfile)).isFalse()
     }
 
     private fun profile(

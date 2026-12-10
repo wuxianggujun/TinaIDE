@@ -1,4 +1,4 @@
-﻿package com.wuxianggujun.tinaide.core.editorlsp
+package com.wuxianggujun.tinaide.core.editorlsp
 
 import com.google.common.truth.Truth.assertThat
 import java.io.File
@@ -11,6 +11,15 @@ class EditorLanguageIdResolverTest {
         assertThat(File("demo.hpp").resolveEditorLanguageId()).isEqualTo("cpp")
         assertThat(File("script.sh").resolveEditorLanguageId()).isEqualTo("bash")
         assertThat(File("config.yml").resolveEditorLanguageId()).isEqualTo("yaml")
+    }
+
+    @Test
+    fun cmakeSnippetsUseTheSameFileTypesAsTheBuiltInLanguageService() {
+        for (file in listOf(File("nested/CMakeLists.txt"), File("modules/FindSDL.cmake"))) {
+            assertThat(file.resolveEditorLanguageId()).isEqualTo("cmake")
+            assertThat(file.resolveLspLanguageId()).isEqualTo("cmake")
+        }
+        assertThat(File("notes.txt").resolveEditorLanguageId()).isEqualTo("txt")
     }
 
     @Test

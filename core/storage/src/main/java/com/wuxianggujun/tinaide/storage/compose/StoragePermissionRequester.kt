@@ -1,7 +1,9 @@
 package com.wuxianggujun.tinaide.storage.compose
 
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
@@ -13,6 +15,7 @@ import com.wuxianggujun.tinaide.storage.StorageManager
 import com.wuxianggujun.tinaide.storage.StoragePermissionRequest
 import java.io.File
 import org.koin.compose.koinInject
+import timber.log.Timber
 
 /**
  * 统一的存储权限请求器（Compose 端）。
@@ -44,11 +47,9 @@ fun rememberStoragePermissionRequester(
 
     val runtimeLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
-    ) { grants ->
-        val allGranted = grants.isNotEmpty() && grants.values.all { it }
-        currentOnResult.value(
-            allGranted && storageManager.refreshPermissionStatus() == PermissionStatus.GRANTED
-        )
+    ) {
+        // A partial/empty callback must refresh observers too; the system is the source of truth.
+        currentOnResult.value(storageManager.refreshPermissionStatus() == PermissionStatus.GRANTED)
     }
 
     return remember(storageManager) {
@@ -71,10 +72,29 @@ class StoragePermissionRequester internal constructor(
     fun request() {
         when (val next = storageManager.nextPermissionRequest()) {
             is StoragePermissionRequest.AlreadyGranted -> onResult(true)
-            is StoragePermissionRequest.OpenSettings -> launchSettings(next.intent)
+            is StoragePermissionRequest.OpenSettings -> {
+                // Some ROMs only provide the global all-files access list.
+                if (!tryLaunchSettings(next.intent) &&
+                    !tryLaunchSettings(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                ) {
+                    onResult(storageManager.refreshPermissionStatus() == PermissionStatus.GRANTED)
+                }
+            }
             is StoragePermissionRequest.RequestRuntime -> launchRuntime(next.permissions)
             is StoragePermissionRequest.NoActionNeeded -> onResult(true)
         }
+    }
+
+    private fun tryLaunchSettings(intent: Intent): Boolean {
+        try {
+            launchSettings(intent)
+            return true
+        } catch (error: ActivityNotFoundException) {
+            Timber.w(error, "Storage settings screen unavailable: %s", intent.action)
+        } catch (error: SecurityException) {
+            Timber.w(error, "Storage settings screen restricted: %s", intent.action)
+        }
+        return false
     }
 
     /**

@@ -4,6 +4,7 @@ import android.app.Application
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.wuxianggujun.tinaide.tutorial.data.CoursePracticeCheck
 import com.wuxianggujun.tinaide.tutorial.data.ProgressStatus
 import com.wuxianggujun.tinaide.tutorial.data.Tutorial
 import com.wuxianggujun.tinaide.tutorial.data.TutorialCategory
@@ -11,6 +12,7 @@ import com.wuxianggujun.tinaide.tutorial.data.TutorialCourseStep
 import com.wuxianggujun.tinaide.tutorial.data.TutorialStep
 import com.wuxianggujun.tinaide.tutorial.data.TutorialType
 import com.wuxianggujun.tinaide.tutorial.data.TutorialWithProgress
+import com.wuxianggujun.tinaide.tutorial.data.withPracticeCheck
 import com.wuxianggujun.tinaide.tutorial.repository.TutorialProgressStore
 import com.wuxianggujun.tinaide.tutorial.repository.TutorialRepository
 import com.wuxianggujun.tinaide.tutorial.project.TutorialProjectBlueprints
@@ -220,6 +222,21 @@ class TutorialViewModel internal constructor(
                 completedStepIds = progress.completedStepIds,
                 currentStepIndex = progress.currentStepIndex,
             )
+        }
+    }
+
+    fun setCoursePracticeCheck(tutorialId: String, stepId: String, check: CoursePracticeCheck, checked: Boolean) {
+        if (!isSelectedGuidedTutorial(tutorialId)) return
+        val state = _uiState.value
+        val step = state.selectedTutorial?.courseSteps?.getOrNull(state.currentCourseStepIndex) ?: return
+        if (step.id != stepId || check !in step.practiceChecks) return
+
+        val practiceItems = state.checkedPracticeItems.withPracticeCheck(stepId, check, checked)
+        if (practiceItems == state.checkedPracticeItems) return
+        courseProgressRevision += 1
+        _uiState.update { it.copy(checkedPracticeItems = practiceItems) }
+        launchProgressOperation {
+            progressStore.setPracticeCheck(tutorialId, stepId, check, checked)
         }
     }
 
@@ -547,6 +564,7 @@ class TutorialViewModel internal constructor(
                 showTutorialContent = false,
                 currentCourseStepIndex = 0,
                 completedCourseStepIds = emptySet(),
+                checkedPracticeItems = emptyMap(),
             )
         }
         return tutorialSessionId
@@ -586,7 +604,7 @@ class TutorialViewModel internal constructor(
         }
         if (isCurrentRequest()) {
             if (_uiState.value.currentCourseStepIndex != stepIndex) invalidateCourseProjectRequest()
-            openTutorial(tutorial, stepIndex, completedStepIds)
+            openTutorial(tutorial, stepIndex, completedStepIds, progress?.checkedPracticeItems.orEmpty())
         }
     }
 
@@ -594,6 +612,7 @@ class TutorialViewModel internal constructor(
         tutorial: Tutorial,
         stepIndex: Int,
         completedStepIds: Set<String>,
+        checkedPracticeItems: Map<String, Set<CoursePracticeCheck>>,
     ) {
         when (tutorial.type) {
             TutorialType.INTERACTIVE -> {
@@ -621,6 +640,7 @@ class TutorialViewModel internal constructor(
                         showTutorialContent = true,
                         currentCourseStepIndex = stepIndex,
                         completedCourseStepIds = completedStepIds,
+                        checkedPracticeItems = checkedPracticeItems,
                     )
                 }
             }
@@ -641,6 +661,7 @@ data class TutorialUiState(
     val showTutorialContent: Boolean = false,
     val currentCourseStepIndex: Int = 0,
     val completedCourseStepIds: Set<String> = emptySet(),
+    val checkedPracticeItems: Map<String, Set<CoursePracticeCheck>> = emptyMap(),
     val expandedCategories: Set<TutorialCategory> = TutorialCategory.entries.toSet(),
     val courseProject: TutorialProjectUiState = TutorialProjectUiState.Idle,
 )

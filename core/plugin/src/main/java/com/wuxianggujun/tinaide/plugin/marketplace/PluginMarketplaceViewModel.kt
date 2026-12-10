@@ -5,7 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.wuxianggujun.tinaide.core.i18n.Strings
 import com.wuxianggujun.tinaide.core.i18n.str
-import com.wuxianggujun.tinaide.core.network.ApiResult
+import com.wuxianggujun.tinaide.core.network.registry.GitHubRegistryProxyConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -16,15 +16,10 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 data class PluginMarketplaceUiState(
-    val isLoading: Boolean = false,
-    val isLoadingMore: Boolean = false,
-    val plugins: List<PluginSummary> = emptyList(),
     val selectedCategory: String? = null,
     val searchQuery: String = "",
     val sortType: PluginSortType = PluginSortType.UPDATED,
-    val currentPage: Int = 1,
-    val hasMorePages: Boolean = true,
-    val error: String? = null,
+    val installError: String? = null,
     val downloadingPlugins: Map<String, Float> = emptyMap(),
     val installedPlugins: Set<String> = emptySet(),
     val updatablePlugins: Set<String> = emptySet(),
@@ -33,7 +28,10 @@ data class PluginMarketplaceUiState(
 )
 
 class PluginMarketplaceViewModel(application: Application) : AndroidViewModel(application) {
-    private val repository = PluginMarketplaceRepository(application.applicationContext)
+    private val appContext = application.applicationContext
+    private var networkSettings = GitHubRegistryProxyConfig.load(appContext)
+    private var repository = PluginMarketplaceRepository(appContext)
+    val catalog = PluginCatalogBrowser(viewModelScope)
 
     private val _uiState = MutableStateFlow(PluginMarketplaceUiState())
     val uiState: StateFlow<PluginMarketplaceUiState> = _uiState.asStateFlow()
@@ -42,153 +40,49 @@ class PluginMarketplaceViewModel(application: Application) : AndroidViewModel(ap
     private val downloadJobs = mutableMapOf<String, Job>()
 
     init {
-        observeInstalledPlugins()
+        viewModelScope.launch {
+            repository.observeInstallState(catalog.state).collect { install ->
+                _uiState.update { state ->
+                    PluginMarketplaceSelectionSupport.applyInstallState(state, install.installedPlugins, install.updatablePlugins)
+                }
+            }
+        }
         loadPlugins()
-    }
-
-    private fun observeInstalledPlugins() {
         viewModelScope.launch {
-            repository.pluginStateFlow.collect {
-                syncInstalledPluginState()
-            }
-        }
-    }
-
-    fun loadPlugins(refresh: Boolean = true) {
-        if (_uiState.value.isLoading) return
-
-        viewModelScope.launch {
-            _uiState.update {
-                it.copy(
-                    isLoading = true,
-                    error = null,
-                    currentPage = if (refresh) 1 else it.currentPage
-                )
-            }
-
-            val state = _uiState.value
-            val result = repository.listPlugins(
-                page = if (refresh) 1 else state.currentPage,
-                category = state.selectedCategory,
-                search = state.searchQuery.takeIf { it.isNotBlank() },
-                sort = state.sortType.value
-            )
-
-            when (result) {
-                is ApiResult.Success -> {
-                    val data = result.data
-                    val newPlugins = if (refresh) {
-                        data.plugins
-                    } else {
-                        state.plugins + data.plugins
-                    }
-                    val installState = repository.resolveInstallState(newPlugins)
-
-                    _uiState.update {
-                        PluginMarketplaceSelectionSupport.applyInstallState(
-                            state = it.copy(
-                                isLoading = false,
-                                plugins = newPlugins,
-                                currentPage = data.pagination.page,
-                                hasMorePages = data.pagination.page < data.pagination.totalPages,
-                            ),
-                            installedPlugins = installState.installedPlugins,
-                            updatablePlugins = installState.updatablePlugins,
-                        )
-                    }
-                }
-                is ApiResult.Error -> {
-                    _uiState.update {
-                        it.copy(isLoading = false, error = result.message)
-                    }
-                }
-                is ApiResult.NetworkError -> {
-                    _uiState.update {
-                        it.copy(isLoading = false, error = result.message)
-                    }
+            GitHubRegistryProxyConfig.observe(appContext).collect { settings ->
+                if (settings != networkSettings) {
+                    networkSettings = settings
+                    repository = PluginMarketplaceRepository(appContext)
+                    loadPlugins()
                 }
             }
         }
     }
 
-    fun loadMore() {
-        val state = _uiState.value
-        if (state.isLoading || state.isLoadingMore || !state.hasMorePages) return
-
-        viewModelScope.launch {
-            _uiState.update { it.copy(isLoadingMore = true) }
-
-            val result = repository.listPlugins(
-                page = state.currentPage + 1,
-                category = state.selectedCategory,
-                search = state.searchQuery.takeIf { it.isNotBlank() },
-                sort = state.sortType.value
-            )
-
-            when (result) {
-                is ApiResult.Success -> {
-                    val data = result.data
-                    val newPlugins = state.plugins + data.plugins
-                    val installState = repository.resolveInstallState(newPlugins)
-
-                    _uiState.update {
-                        PluginMarketplaceSelectionSupport.applyInstallState(
-                            state = it.copy(
-                                isLoadingMore = false,
-                                plugins = newPlugins,
-                                currentPage = data.pagination.page,
-                                hasMorePages = data.pagination.page < data.pagination.totalPages,
-                            ),
-                            installedPlugins = installState.installedPlugins,
-                            updatablePlugins = installState.updatablePlugins,
-                        )
-                    }
-                }
-                is ApiResult.Error -> {
-                    _uiState.update { it.copy(isLoadingMore = false) }
-                }
-                is ApiResult.NetworkError -> {
-                    _uiState.update { it.copy(isLoadingMore = false) }
-                }
-            }
-        }
-    }
-
-    private fun syncInstalledPluginState() {
-        _uiState.update { state ->
-            val installState = repository.resolveInstallState(state.plugins)
-            PluginMarketplaceSelectionSupport.applyInstallState(
-                state = state,
-                installedPlugins = installState.installedPlugins,
-                updatablePlugins = installState.updatablePlugins,
-            )
-        }
+    fun loadPlugins() {
+        closePluginDetails()
+        catalog.refresh(repository)
     }
 
     fun setCategory(category: String?) {
         _uiState.update { it.copy(selectedCategory = category) }
-        loadPlugins()
     }
 
     fun setSearchQuery(query: String) {
         _uiState.update { it.copy(searchQuery = query) }
     }
 
-    fun search() {
-        loadPlugins()
-    }
-
     fun setSortType(sortType: PluginSortType) {
         _uiState.update { it.copy(sortType = sortType) }
-        loadPlugins()
     }
 
     fun installPlugin(plugin: PluginSummary) {
         val pluginId = plugin.pluginId
+        if (catalog.state.value.ready(pluginId)?.summary != plugin) return
         if (_uiState.value.downloadingPlugins.containsKey(pluginId)) return
         if (downloadJobs.isNotEmpty()) return
         if (_uiState.value.pendingInstall != null) return
-        if (repository.getInstalledVersion(pluginId) == plugin.latestVersion) return
+        if (!repository.canInstall(plugin)) return
 
         val job = viewModelScope.launch {
             _uiState.update {
@@ -288,10 +182,9 @@ class PluginMarketplaceViewModel(application: Application) : AndroidViewModel(ap
                 downloadingPlugins = it.downloadingPlugins - pluginId,
                 installedPlugins = if (result.isSuccess) it.installedPlugins + pluginId else it.installedPlugins,
                 updatablePlugins = if (result.isSuccess) it.updatablePlugins - pluginId else it.updatablePlugins,
-                error = reason?.let { message -> Strings.toast_plugins_install_failed.str(message) },
+                installError = reason?.let { message -> Strings.toast_plugins_install_failed.str(message) },
             )
         }
-        if (result.isSuccess) loadPlugins()
     }
 
     override fun onCleared() {
@@ -299,11 +192,12 @@ class PluginMarketplaceViewModel(application: Application) : AndroidViewModel(ap
         super.onCleared()
     }
 
-    fun clearError() {
-        _uiState.update { it.copy(error = null) }
+    fun clearInstallError() {
+        _uiState.update { it.copy(installError = null) }
     }
 
     fun showPluginDetails(plugin: PluginSummary) {
+        if (catalog.state.value.ready(plugin.pluginId) == null) return
         _uiState.update { it.copy(selectedPluginId = plugin.pluginId) }
     }
 

@@ -1,73 +1,12 @@
 package com.wuxianggujun.tinaide.ui.compose.screens.settings.sections
 
 import com.google.common.truth.Truth.assertThat
-import com.wuxianggujun.tinaide.plugin.marketplace.PluginSortType
 import org.junit.Test
 
 class PluginMarketplaceSectionSupportTest {
 
     @Test
-    fun categoryAndSortSpecs_shouldKeepStableOrder() {
-        assertThat(
-            PluginMarketplaceSectionSupport.buildCategorySpecs(
-                allLabel = "All",
-                themeLabel = "Themes",
-                snippetLabel = "Snippets",
-                toolLabel = "Tools",
-                languageLabel = "Languages",
-            )
-        ).containsExactly(
-            PluginMarketplaceCategorySpec(category = null, label = "All"),
-            PluginMarketplaceCategorySpec(category = "theme", label = "Themes"),
-            PluginMarketplaceCategorySpec(category = "snippet", label = "Snippets"),
-            PluginMarketplaceCategorySpec(category = "tool", label = "Tools"),
-            PluginMarketplaceCategorySpec(category = "language", label = "Languages"),
-        ).inOrder()
-
-        assertThat(
-            PluginMarketplaceSectionSupport.buildSortSpecs(
-                newestLabel = "Newest",
-                updatedLabel = "Updated",
-            )
-        ).containsExactly(
-            PluginMarketplaceSortSpec(
-                sortType = PluginSortType.NEWEST,
-                label = "Newest",
-            ),
-            PluginMarketplaceSortSpec(
-                sortType = PluginSortType.UPDATED,
-                label = "Updated",
-            ),
-        ).inOrder()
-    }
-
-    @Test
-    fun loadMoreAndFormattingHelpers_shouldBehaveDeterministically() {
-        assertThat(
-            PluginMarketplaceSectionSupport.shouldTriggerLoadMore(
-                lastVisibleItemIndex = 7,
-                totalCount = 10,
-                hasMore = true,
-                isLoadingMore = false,
-            )
-        ).isTrue()
-        assertThat(
-            PluginMarketplaceSectionSupport.shouldTriggerLoadMore(
-                lastVisibleItemIndex = 3,
-                totalCount = 10,
-                hasMore = true,
-                isLoadingMore = false,
-            )
-        ).isFalse()
-        assertThat(
-            PluginMarketplaceSectionSupport.shouldTriggerLoadMore(
-                lastVisibleItemIndex = 9,
-                totalCount = 10,
-                hasMore = false,
-                isLoadingMore = false,
-            )
-        ).isFalse()
-
+    fun formattingHelpers_shouldHandleEmptyNames() {
         assertThat(
             PluginMarketplaceSectionSupport.resolvePluginInitial("Marketplace")
         ).isEqualTo("M")

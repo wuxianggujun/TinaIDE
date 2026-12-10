@@ -1,6 +1,8 @@
 # Plugin Settings
 
-**Settings → Plugins** manages installed plugins. Browse new plugins from the Marketplace on the home screen.
+**Settings → Plugins** manages installed plugins. Browse new plugins from the home screen's Marketplace or **Settings → Plugins → More → Plugin Marketplace**. Tap Search to use the toolbar. In the settings marketplace, open **Catalog options** to refresh, sort, or filter by a category from the current index. For example, choose **Language Server** to find the Python plugin, or **All** to clear the category filter.
+
+Search the whole catalog by name, plugin ID, description, or tag. If one plugin cannot load its details, tap **Retry** on that row; the other plugins remain available. Install actions appear only after a compatible version is confirmed. If the entire catalog fails to load, check your network or GitHub proxy and retry the page.
 
 ## Installed-plugin list
 
@@ -14,6 +16,7 @@ The list can show:
 
 The overflow menu provides:
 
+- Plugin Marketplace
 - Manage plugins
 - Install plugin from file
 - Plugin logs
@@ -24,7 +27,7 @@ Details include the enable switch, description, ID, version, type, minimum app v
 
 Theme plugins expose a **Plugin theme** action. LSP plugins can expose dependency installation and readiness state.
 
-New plugins are installed disabled and never execute merely because the list refreshes. Enabling a script plugin requires its permissions. A quarantined plugin shows a sanitized fault phase and time; re-enabling requires an explicit risk confirmation, and another attributable failure quarantines it again.
+On first install from a file or the marketplace, declarative `config` plugins are enabled automatically. Script, hybrid, LSP, and system plugins start disabled. Updates preserve your previous choice. Enabling a script plugin requires its permissions. A quarantined plugin shows a sanitized fault phase and time; re-enabling requires an explicit risk confirmation, and another attributable failure quarantines it again.
 
 The marketplace only exposes versions supported by the current IDE. A newer release with a higher `minAppVersion` or unsupported Plugin API is not offered as an update until the IDE itself is upgraded. The downloaded manifest is checked again before install, enable, and execution.
 
@@ -36,7 +39,7 @@ When required permissions are missing, a script plugin remains **Waiting for per
 
 ## Install from file
 
-Select a .tinaplug package with the system picker. Imports over 64 MiB are stopped while copying. Script and hybrid plugins that request user-approved permissions display a confirmation before installation; low-risk required permissions are granted automatically in the same install transaction. Rejecting the request also removes the temporary import, and a failed installation restores the previous grants. A successful new installation remains disabled until you explicitly enable it.
+Select a .tinaplug package with the system picker. Imports over 64 MiB are stopped while copying. Script and hybrid plugins that request user-approved permissions display a confirmation before installation; low-risk required permissions are granted automatically in the same install transaction. Rejecting the request also removes the temporary import, and a failed installation restores the previous grants. Newly installed script and hybrid plugins remain disabled until you explicitly enable them.
 
 Marketplace installation uses the same permission confirmation. Downloads over 64 MiB are stopped, and a package whose declared ID or version differs from the marketplace request is rejected before installation.
 

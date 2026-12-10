@@ -26,7 +26,7 @@ Lua 不再运行在 TinaIDE 主进程。宿主通过 Binder 调用非导出的 `
 - 不依赖 `io`、`debug`、`loadfile/dofile`、native `loadlib`、Java/luajava 反射。
 - 多文件代码使用受限 `require("module.name")`；模块必须位于插件目录、扩展名为 `.lua`，不能使用绝对路径或 `..`。
 - 宿主对象和真实路径不会进入 Lua；所有文件、编辑器、UI、Clipboard、Network 与 Database 能力都通过 `tina.*` 和权限检查访问。
-- 新安装的 `script`、`hybrid`、`lsp`、`system` 插件默认禁用，需在详情页明确启用；纯 `config` 插件会自动启用，但不会获得或执行 Lua/LSP 运行时。权限等待、自动隔离和 runtime 不可用会显示为不同状态。
+- 从市场或文件首次安装的 `script`、`hybrid`、`lsp`、`system` 插件默认禁用，需在详情页明确启用；纯 `config` 插件会自动启用，但不会获得或执行 Lua/LSP 运行时。权限等待、自动隔离和 runtime 不可用会显示为不同状态。
 - 被自动隔离的插件必须由用户确认重新启用，或安装严格更高版本后再尝试运行。
 - 市场安装会在写入插件目录前绑定请求的 `pluginId` 与版本，并复用文件安装的权限确认；身份不一致的包会被拒绝。市场下载与系统文件选择器导入都执行 64 MiB 流式上限。
 - 只有 script/hybrid 的必需权限会在安装事务中授予；L0 权限自动授予，其他级别先确认，安装失败时恢复原授权。配置类插件不会被预授予脚本权限。
@@ -500,6 +500,11 @@ Lua 不再运行在 TinaIDE 主进程。宿主通过 Binder 调用非导出的 `
 
 ## 5. 权限清单
 
+以下是插件清单中的权限 ID，不是 Android 系统权限。受权限保护的 Lua API 只接受清单中声明过的权限：
+`permissions` 中的 L0 无需用户确认，L1/L2 需确认，L3 会提示高风险；
+放在 `optionalPermissions` 中的权限即使是 L0，也必须由用户显式授予后才能使用。
+例如，只读选区用 `editor.selection`，不需要申请任何剪贴板权限。
+
 ### 5.1 低风险
 
 - `editor.read`
@@ -526,9 +531,9 @@ Lua 不再运行在 TinaIDE 主进程。宿主通过 Binder 调用非导出的 `
 
 ### 5.4 高风险
 
-- `file.system`
-- `shell.execute`
-- `network.unrestricted`
+- `file.system`、`shell.execute`：宿主识别这些 ID，但 API v1 没有任意路径读写或执行 shell 的接口；
+  声明它们不会让 `tina.fs` 越过项目目录，也不会把 `tina.commands.execute` 变成系统命令执行器。
+- `network.unrestricted`：授权后可不受 `networkHosts` 白名单限制，网络请求仍受限流和大小限制。
 
 ---
 

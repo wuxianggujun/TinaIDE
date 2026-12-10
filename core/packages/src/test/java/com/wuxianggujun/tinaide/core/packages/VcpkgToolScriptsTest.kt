@@ -52,6 +52,22 @@ class VcpkgToolScriptsTest {
         assertThat(capture.readText()).isEmpty()
     }
 
+    @Test fun gitWrapperDisablesInaccessibleTermuxSystemConfig() {
+        val runtime = temporary.newFolder("runtime with spaces")
+        val capture = temporary.newFile()
+        File(runtime, "bin").mkdirs()
+        File(runtime, "bin/git").writeText("printf '%s\\n' \"\$GIT_CONFIG_NOSYSTEM\" > \"\$CAPTURE\"\n", Charsets.UTF_8)
+        val script = File(runtime, "git.sh").apply {
+            writeText(portable(VcpkgToolScripts.wrapper(runtime, "git"), runtime), Charsets.UTF_8)
+        }
+
+        assertThat(run(script, listOf("--version"), mapOf(
+            "CAPTURE" to capture.absolutePath.replace('\\', '/'),
+            "GIT_CONFIG_NOSYSTEM" to "0",
+        ))).isEqualTo(0)
+        assertThat(capture.readText(Charsets.UTF_8).trim()).isEqualTo("1")
+    }
+
     @Test fun gitWrapperFallsBackToOriginWhenMirrorFailsWithoutChangingArguments() {
         val runtime = temporary.newFolder("runtime")
         val capture = temporary.newFile()

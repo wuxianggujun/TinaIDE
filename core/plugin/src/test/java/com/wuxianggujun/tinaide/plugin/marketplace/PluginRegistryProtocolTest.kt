@@ -6,10 +6,20 @@ import com.wuxianggujun.tinaide.core.network.registry.GitHubRegistryConfig
 import com.wuxianggujun.tinaide.core.network.registry.RegistryEndpoint
 import com.wuxianggujun.tinaide.core.network.registry.RegistryUrl
 import com.wuxianggujun.tinaide.plugin.ZipUtils
+import java.io.IOException
 import java.io.RandomAccessFile
 import java.nio.file.Files
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import okhttp3.Call
+import okhttp3.EventListener
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -52,12 +62,13 @@ class PluginRegistryProtocolTest {
         )
 
         val entry = catalog.plugins.single()
-        val summary = entry.toSummary()
+        val summary = entry.toSummary(compatibleLatestVersion = "0.9.0")
 
         assertThat(catalog.schemaVersion).isEqualTo(3)
         assertThat(entry.detailUrl).isEqualTo("plugins/tinaide.plugin.example/plugin.v3.json")
         assertThat(summary.pluginId).isEqualTo("tinaide.plugin.example")
-        assertThat(summary.latestVersion).isEqualTo("1.0.0")
+        assertThat(entry.latestVersion).isEqualTo("1.0.0")
+        assertThat(summary.latestVersion).isEqualTo("0.9.0")
         assertThat(summary.publisher.displayName).isEqualTo("TinaIDE")
     }
 
@@ -192,7 +203,7 @@ class PluginRegistryProtocolTest {
         )
         val api = pluginApi(indexUrl, interceptor.client())
 
-        val result = api.listPlugins()
+        val result = api.fetchCatalog()
 
         assertThat(result).isInstanceOf(ApiResult.Error::class.java)
         assertThat(interceptor.requestedUrls).containsExactly(indexUrl.url)
@@ -227,10 +238,108 @@ class PluginRegistryProtocolTest {
         )
         val api = pluginApi(indexUrl, interceptor.client(), hostVersion = "0.18.11")
 
-        val result = api.listPlugins()
+        val catalog = api.fetchCatalog()
+        assertThat((catalog as ApiResult.Success).data.single().pluginId).isEqualTo("tinaide.plugin.example")
+        assertThat(interceptor.requestedUrls).containsExactly(indexUrl.url)
+        repeat(2) {
+            assertThat(api.getPluginDetail("tinaide.plugin.example").isError).isTrue()
+        }
+        assertThat(interceptor.requestedUrls.count { it == indexUrl.url }).isEqualTo(1)
+        assertThat(interceptor.requestedUrls.count { it == detailUrl }).isEqualTo(2)
+    }
 
-        assertThat(result).isInstanceOf(ApiResult.Error::class.java)
-        assertThat(interceptor.requestedUrls).containsAtLeast(indexUrl.url, detailUrl).inOrder()
+    @Test
+    fun cancelIndexOrDetailCancelsTheActiveCallWithoutTryingAnotherMirror(): Unit = runBlocking {
+        val first = registryUrl("https://first.test", "plugins/index.v3.json")
+        val backup = registryUrl("https://second.test", "plugins/index.v3.json")
+        // A relative GitHub detail URL normally has multiple mirror candidates.
+        val detailUrl = GitHubRegistryConfig.GITHUB_RAW_BASE_URL + "/plugins/sample/plugin.v3.json"
+        val entry = PluginRegistryCatalogEntry("sample", "sample", "Sample", publisher = PluginPublisher("p", "P"), detailUrl = detailUrl)
+        val jsonIndex = json.encodeToString(PluginRegistryCatalog(3, plugins = listOf(entry)))
+        for (blockIndex in listOf(true, false)) {
+            val entered = CompletableDeferred<Unit>()
+            val callCancelled = CountDownLatch(1)
+            val calls = CopyOnWriteArrayList<String>()
+            val client = OkHttpClient.Builder()
+                .eventListener(object : EventListener() {
+                    override fun canceled(call: Call) { callCancelled.countDown() }
+                })
+                .addInterceptor { chain ->
+                    val request = chain.request()
+                    calls += request.url.toString()
+                    if (!blockIndex && request.url.toString() == first.url) {
+                        Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                            .body(jsonIndex.toResponseBody("application/json".toMediaType())).build()
+                    } else {
+                        entered.complete(Unit)
+                        callCancelled.await(5, TimeUnit.SECONDS)
+                        throw IOException("interrupted read")
+                    }
+                }
+                .build()
+            val api = pluginApi(listOf(first, backup), client)
+            val read = launch { if (blockIndex) api.fetchCatalog() else api.getPluginDetail("sample") }
+            try {
+                withTimeout(5_000) { entered.await() }
+                read.cancel()
+                assertThat(callCancelled.await(2, TimeUnit.SECONDS)).isTrue()
+            } finally {
+                callCancelled.countDown()
+                read.cancel()
+                read.join()
+            }
+            assertThat(calls).containsExactlyElementsIn(if (blockIndex) listOf(first.url) else listOf(first.url, detailUrl)).inOrder()
+        }
+    }
+
+    @Test
+    fun ambiguousCatalogAliasesAreRejectedBeforeResolvingAnyDetails(): Unit = runBlocking {
+        val index = registryUrl("https://registry.test", "plugins/index.v3.json")
+        val original = PluginRegistryCatalogEntry("alias-a", "plugin.a", "A", publisher = PluginPublisher("p", "P"))
+        for (duplicate in listOf(original.copy(id = "alias-b"), original.copy(pluginId = "plugin.b"), original.copy(id = "plugin.a", pluginId = "plugin.b"))) {
+            val body = json.encodeToString(PluginRegistryCatalog(3, plugins = listOf(original, duplicate)))
+            val interceptor = FakeRegistryInterceptor(mapOf(index.url to RegistryResponse(body = body)))
+            assertThat(pluginApi(index, interceptor.client()).fetchCatalog().isError).isTrue()
+            assertThat(interceptor.requestedUrls).containsExactly(index.url)
+        }
+    }
+
+    @Test
+    fun refreshReplacesDetailCacheButSingleItemRetryPreservesOtherEntries(): Unit = runBlocking {
+        val root = "https://registry.test"
+        val index = registryUrl(root, "plugins/index.v3.json")
+        val publisher = PluginPublisher("p", "Publisher")
+        fun entry(id: String) = PluginRegistryCatalogEntry(
+            id = "alias-$id", pluginId = id, name = id, publisher = publisher, detailUrl = "plugins/$id.json",
+        )
+        fun response(id: String, version: String) = RegistryResponse(body = json.encodeToString(
+            PluginDetail(
+                id = "alias-$id", pluginId = id, name = id, publisher = publisher,
+                versions = listOf(PluginVersion(version, 1, 1, createdAt = "")), createdAt = "", updatedAt = "",
+            ),
+        ))
+        val goodUrl = "$root/plugins/good.json"
+        val brokenUrl = "$root/plugins/broken.json"
+        val responses = mutableMapOf(
+            index.url to RegistryResponse(body = json.encodeToString(PluginRegistryCatalog(3, plugins = listOf(entry("good"), entry("broken"))))),
+            goodUrl to response("good", "1"),
+            brokenUrl to RegistryResponse(body = "{invalid"),
+        )
+        val interceptor = FakeRegistryInterceptor(responses)
+        val api = pluginApi(index, interceptor.client())
+        assertThat(api.fetchCatalog().getOrNull()).hasSize(2)
+        assertThat(api.getPluginDetail("good").getOrNull()?.latestVersionEntry()?.version).isEqualTo("1")
+        assertThat(api.getPluginDetail("broken").isError).isTrue()
+        responses[brokenUrl] = response("good", "2")
+        assertThat(api.getPluginDetail("broken").isError).isTrue()
+        responses[brokenUrl] = response("broken", "2")
+        assertThat(api.getPluginDetail("broken").getOrNull()?.latestVersionEntry()?.version).isEqualTo("2")
+        responses[goodUrl] = response("good", "3")
+        assertThat(api.getPluginDetail("alias-good").getOrNull()?.latestVersionEntry()?.version).isEqualTo("1")
+        assertThat(interceptor.requestedUrls).containsExactly(index.url, goodUrl, brokenUrl, brokenUrl, brokenUrl).inOrder()
+        assertThat(api.fetchCatalog().isSuccess).isTrue()
+        assertThat(api.getPluginDetail("good").getOrNull()?.latestVersionEntry()?.version).isEqualTo("3")
+        assertThat(interceptor.requestedUrls.takeLast(2)).containsExactly(index.url, goodUrl).inOrder()
     }
 
     @Test
@@ -408,7 +517,7 @@ class PluginRegistryProtocolTest {
         val tempDir = Files.createTempDirectory("plugin-compatible-version-test").toFile()
 
         try {
-            val list = api.listPlugins()
+            val index = api.fetchCatalog()
             val detail = api.getPluginDetail("tinaide.plugin.example")
             val updates = api.checkUpdates(
                 listOf(CheckUpdateItem(pluginId = "tinaide.plugin.example", version = "1.0.0")),
@@ -418,7 +527,7 @@ class PluginRegistryProtocolTest {
                 targetFile = tempDir.resolve("example.tinaplug"),
             )
 
-            assertThat((list as ApiResult.Success).data.plugins.single().latestVersion).isEqualTo("1.5.0")
+            assertThat((index as ApiResult.Success).data.single().pluginId).isEqualTo("tinaide.plugin.example")
             assertThat((detail as ApiResult.Success).data.versions.map { it.version })
                 .containsExactly("1.5.0", "1.0.0")
                 .inOrder()
@@ -493,13 +602,13 @@ class PluginRegistryProtocolTest {
         )
         val api = pluginApi(indexUrl, interceptor.client(), hostVersion = "0.18.11")
 
-        val list = api.listPlugins()
+        val index = api.fetchCatalog()
         val updates = api.checkUpdates(
             listOf(CheckUpdateItem(pluginId = "tinaide.plugin.future", version = "0.9.0")),
         )
         val detail = api.getPluginDetail("tinaide.plugin.future")
 
-        assertThat((list as ApiResult.Success).data.plugins).isEmpty()
+        assertThat((index as ApiResult.Success).data.single().pluginId).isEqualTo("tinaide.plugin.future")
         assertThat((updates as ApiResult.Success).data.updates).isEmpty()
         assertThat((detail as ApiResult.Success).data.versions).isEmpty()
         assertThat(interceptor.requestedUrls).containsExactly(indexUrl.url, detailUrl).inOrder()
@@ -606,25 +715,7 @@ class PluginRegistryProtocolTest {
         indexUrls: List<RegistryUrl>,
         client: OkHttpClient,
         hostVersion: String? = null,
-    ): PluginMarketplaceApi {
-        val constructor = PluginMarketplaceApi::class.java.getDeclaredConstructor(
-            List::class.java,
-            OkHttpClient::class.java,
-            OkHttpClient::class.java,
-            String::class.java,
-        )
-        constructor.isAccessible = true
-        return (constructor.newInstance(
-            indexUrls,
-            client,
-            client,
-            null,
-        ) as PluginMarketplaceApi).also { api ->
-            val hostVersionField = PluginMarketplaceApi::class.java.getDeclaredField("currentHostVersion")
-            hostVersionField.isAccessible = true
-            hostVersionField.set(api, hostVersion)
-        }
-    }
+    ): PluginMarketplaceApi = PluginMarketplaceApi(indexUrls, client, client, currentHostVersion = hostVersion)
 
     private data class RegistryResponse(
         val code: Int = 200,
@@ -635,7 +726,7 @@ class PluginRegistryProtocolTest {
     private class FakeRegistryInterceptor(
         private val responses: Map<String, RegistryResponse>,
     ) : Interceptor {
-        val requestedUrls = mutableListOf<String>()
+        val requestedUrls = CopyOnWriteArrayList<String>()
 
         fun client(): OkHttpClient = OkHttpClient.Builder()
             .addInterceptor(this)

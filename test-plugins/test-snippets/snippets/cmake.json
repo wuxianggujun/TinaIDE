@@ -1,0 +1,25 @@
+{
+  "language": "cmake",
+  "snippets": [
+    {
+      "prefix": "cm_exe",
+      "name": "C++ executable target",
+      "description": "Declare an executable and its target-local C++ standard",
+      "body": [
+        "add_executable(${1:app} ${2:main.cpp})",
+        "target_compile_features(${1:app} PRIVATE cxx_std_${3:20})",
+        "$0"
+      ]
+    },
+    {
+      "prefix": "cm_test",
+      "name": "Register a CTest test",
+      "description": "Enable testing and run an existing executable target",
+      "body": [
+        "enable_testing()",
+        "add_test(NAME ${1:smoke} COMMAND ${2:app})",
+        "$0"
+      ]
+    }
+  ]
+}

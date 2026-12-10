@@ -4,11 +4,11 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.wuxianggujun.tinaide.core.compile.BuildLogEntry
-import com.wuxianggujun.tinaide.core.compile.BuildLogLevel
 import com.wuxianggujun.tinaide.core.lsp.Diagnostic
 import com.wuxianggujun.tinaide.output.IOutputManager
 import com.wuxianggujun.tinaide.ui.compose.components.BottomPanelTab
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * 底部面板 ViewModel
@@ -32,6 +33,7 @@ import kotlinx.coroutines.launch
 class BottomPanelViewModel(
     application: Application,
     private val outputManager: IOutputManager,
+    private val outputDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) : AndroidViewModel(application) {
 
     // ============ UI 状态 ============
@@ -58,6 +60,15 @@ class BottomPanelViewModel(
     private val pendingBuildOutput = StringBuilder()
     private val pendingRunOutput = StringBuilder()
     private val outputFlushScheduled = AtomicBoolean(false)
+    private var buildOutputGeneration = 0L
+    private var runOutputGeneration = 0L
+
+    private data class OutputBatch(
+        val buildText: String,
+        val runText: String,
+        val buildGeneration: Long,
+        val runGeneration: Long,
+    )
 
     // ============ 监听器 ============
 
@@ -65,10 +76,9 @@ class BottomPanelViewModel(
      * 构建日志监听器
      *
      * 逻辑：
-     * - 过滤 BUILD 通道
-     * - 移除末尾换行符
-     * - 检测日志级别（ERROR/WARN/SUCCESS/INFO/DEBUG）
-     * - 添加到构建日志列表
+     * - 分别累计 BUILD / RUN 通道的有界待刷新文本
+     * - 后台解析后批量更新对应日志与计数
+     * - 清空时使该通道仍在解析的旧批次失效
      */
     private val buildLogListener = object : IOutputManager.OutputListener {
         override fun onOutputAppended(text: String, channel: IOutputManager.OutputChannel) {
@@ -82,16 +92,20 @@ class BottomPanelViewModel(
         }
 
         override fun onOutputCleared(channel: IOutputManager.OutputChannel) {
-            when (channel) {
-                IOutputManager.OutputChannel.BUILD -> {
-                    synchronized(pendingOutputLock) { pendingBuildOutput.setLength(0) }
-                    _buildLogs.value = emptyList()
-                    _buildLogCount.value = 0
-                }
-                IOutputManager.OutputChannel.RUN -> {
-                    synchronized(pendingOutputLock) { pendingRunOutput.setLength(0) }
-                    _runOutputLogs.value = emptyList()
-                    _runOutputCount.value = 0
+            synchronized(pendingOutputLock) {
+                when (channel) {
+                    IOutputManager.OutputChannel.BUILD -> {
+                        buildOutputGeneration++
+                        pendingBuildOutput.setLength(0)
+                        _buildLogs.value = emptyList()
+                        _buildLogCount.value = 0
+                    }
+                    IOutputManager.OutputChannel.RUN -> {
+                        runOutputGeneration++
+                        pendingRunOutput.setLength(0)
+                        _runOutputLogs.value = emptyList()
+                        _runOutputCount.value = 0
+                    }
                 }
             }
         }
@@ -173,29 +187,34 @@ class BottomPanelViewModel(
         if (!outputFlushScheduled.compareAndSet(false, true)) return
         viewModelScope.launch(Dispatchers.Main.immediate) {
             delay(OUTPUT_FLUSH_INTERVAL_MS)
-            val (buildText, runText) = synchronized(pendingOutputLock) {
-                val pending = pendingBuildOutput.toString() to pendingRunOutput.toString()
+            val batch = synchronized(pendingOutputLock) {
+                val pending = OutputBatch(
+                    pendingBuildOutput.toString(), pendingRunOutput.toString(),
+                    buildOutputGeneration, runOutputGeneration,
+                )
                 pendingBuildOutput.setLength(0)
                 pendingRunOutput.setLength(0)
-                outputFlushScheduled.set(false)
                 pending
             }
-            appendParsedOutput(buildText, IOutputManager.OutputChannel.BUILD)
-            appendParsedOutput(runText, IOutputManager.OutputChannel.RUN)
+            val (buildEntries, runEntries) = withContext(outputDispatcher) {
+                parseLatestOutputEntries(batch.buildText) to parseLatestOutputEntries(batch.runText)
+            }
+            val hasPendingOutput = synchronized(pendingOutputLock) {
+                // A clear can arrive while this batch is being parsed in the background.
+                if (batch.buildGeneration == buildOutputGeneration) {
+                    appendParsedOutput(buildEntries, IOutputManager.OutputChannel.BUILD)
+                }
+                if (batch.runGeneration == runOutputGeneration) {
+                    appendParsedOutput(runEntries, IOutputManager.OutputChannel.RUN)
+                }
+                outputFlushScheduled.set(false)
+                pendingBuildOutput.isNotEmpty() || pendingRunOutput.isNotEmpty()
+            }
+            if (hasPendingOutput) scheduleOutputFlush()
         }
     }
 
-    private fun appendPendingOutput(buffer: StringBuilder, text: String) {
-        buffer.append(text)
-        if (buffer.length > MAX_PENDING_OUTPUT_CHARS) {
-            // 仅限制尚未渲染的 UI 队列；OutputManager 的完整有界缓冲不受影响。
-            buffer.delete(0, buffer.length - MAX_PENDING_OUTPUT_CHARS / 2)
-        }
-    }
-
-    private fun appendParsedOutput(text: String, channel: IOutputManager.OutputChannel) {
-        if (text.isBlank()) return
-        val entries = parseOutputEntries(text)
+    private fun appendParsedOutput(entries: List<BuildLogEntry>, channel: IOutputManager.OutputChannel) {
         if (entries.isEmpty()) return
         when (channel) {
             IOutputManager.OutputChannel.BUILD -> _buildLogs.update { current ->
@@ -213,43 +232,21 @@ class BottomPanelViewModel(
 
     private fun restoreBuildLogsFromBuffer() {
         val buffered = outputManager.getOutput(IOutputManager.OutputChannel.BUILD)
-        if (buffered.isBlank()) return
-        val entries = retainLatestLogs(emptyList(), parseOutputEntries(buffered), MAX_UI_LOG_ENTRIES)
+        if (buffered.isEmpty()) return
+        val entries = parseLatestOutputEntries(buffered)
         _buildLogs.value = entries
         _buildLogCount.value = entries.size
     }
 
     private fun restoreRunOutputFromBuffer() {
         val buffered = outputManager.getOutput(IOutputManager.OutputChannel.RUN)
-        if (buffered.isBlank()) return
-        val entries = retainLatestLogs(emptyList(), parseOutputEntries(buffered), MAX_UI_LOG_ENTRIES)
+        if (buffered.isEmpty()) return
+        val entries = parseLatestOutputEntries(buffered)
         _runOutputLogs.value = entries
         _runOutputCount.value = entries.size
     }
 
-    private fun parseOutputEntries(text: String): List<BuildLogEntry> = text
-        .lineSequence()
-        .map { it.trimEnd('\r') }
-        .filter { it.isNotBlank() }
-        .map { line ->
-            val level = BuildLogLevel.detect(line)
-            BuildLogEntry.create(level, line)
-        }
-        .toList()
-
     private companion object {
         private const val OUTPUT_FLUSH_INTERVAL_MS = 32L
-        private const val MAX_UI_LOG_ENTRIES = 3_000
-        private const val MAX_PENDING_OUTPUT_CHARS = 512 * 1_024
-    }
-}
-
-internal fun <T> retainLatestLogs(current: List<T>, incoming: List<T>, limit: Int): List<T> {
-    require(limit > 0) { "limit must be positive" }
-    if (incoming.size >= limit) return incoming.takeLast(limit)
-    val keepFromCurrent = (limit - incoming.size).coerceAtMost(current.size)
-    return buildList(keepFromCurrent + incoming.size) {
-        addAll(current.takeLast(keepFromCurrent))
-        addAll(incoming)
     }
 }

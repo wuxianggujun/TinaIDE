@@ -16,9 +16,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Favorite
@@ -39,6 +40,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,8 +49,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
@@ -58,12 +58,17 @@ import androidx.compose.ui.unit.dp
 import com.wuxianggujun.tinaide.core.i18n.Strings
 import com.wuxianggujun.tinaide.core.packages.model.GUIPackage
 import com.wuxianggujun.tinaide.core.packages.model.Platform
+import com.wuxianggujun.tinaide.plugin.marketplace.PluginCatalogBrowser
+import com.wuxianggujun.tinaide.plugin.marketplace.PluginCatalogState
 import com.wuxianggujun.tinaide.plugin.marketplace.PluginDetail
 import com.wuxianggujun.tinaide.plugin.marketplace.PluginMarketplaceSelectionSupport
 import com.wuxianggujun.tinaide.plugin.marketplace.PluginSummary
-import com.wuxianggujun.tinaide.plugin.marketplace.PluginVersion
 import com.wuxianggujun.tinaide.ui.compose.components.BadgeStatus
 import com.wuxianggujun.tinaide.ui.compose.components.PluginCardSkeleton
+import com.wuxianggujun.tinaide.ui.compose.components.PluginCatalogItem
+import com.wuxianggujun.tinaide.ui.compose.components.PluginCatalogRefreshNotice
+import com.wuxianggujun.tinaide.ui.compose.components.pluginCategoryLabel
+import com.wuxianggujun.tinaide.ui.compose.components.localizedMessage
 import com.wuxianggujun.tinaide.ui.compose.components.PluginPermissionDialog
 import com.wuxianggujun.tinaide.ui.compose.components.TinaAlertDialog
 import com.wuxianggujun.tinaide.ui.compose.components.TinaBackHandlers
@@ -76,12 +81,12 @@ import com.wuxianggujun.tinaide.ui.compose.components.TinaEmptyState
 import com.wuxianggujun.tinaide.ui.compose.components.TinaErrorState
 import com.wuxianggujun.tinaide.ui.compose.components.TinaOutlinedButton
 import com.wuxianggujun.tinaide.ui.compose.components.TinaPrimaryButton
-import com.wuxianggujun.tinaide.ui.compose.components.TinaInlineSearchField
 import com.wuxianggujun.tinaide.ui.compose.components.TinaPullToRefreshBox
 import com.wuxianggujun.tinaide.ui.compose.components.TinaStatusBadge
 import com.wuxianggujun.tinaide.ui.compose.components.TinaTextButton
 import com.wuxianggujun.tinaide.ui.compose.components.TinaTopBar
 import com.wuxianggujun.tinaide.ui.compose.components.tinaBackAction
+import com.wuxianggujun.tinaide.ui.compose.components.TinaSearchTopBar
 import com.wuxianggujun.tinaide.ui.compose.screens.settings.sections.GitHubRegistryProxyDialog
 import org.koin.androidx.compose.koinViewModel
 
@@ -113,9 +118,9 @@ fun MarketScreen(
     // 搜索由顶栏统一持有：三个 Tab 共用一份关键词，切换 Tab 不丢
     var searchExpanded by rememberSaveable { mutableStateOf(false) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
+    // Keep the browsing position when the detail screen replaces the list, but start a new query at the top.
+    val pluginListState = key(searchQuery.trim()) { rememberLazyListState() }
     val searchActive = searchExpanded || searchQuery.isNotBlank()
-    var searchFocusPending by remember { mutableStateOf(false) }
-    val searchFocusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
     val collapseSearch: () -> Unit = {
         searchQuery = ""
@@ -126,17 +131,14 @@ fun MarketScreen(
     val pluginState by viewModel.pluginState.collectAsStateWithLifecycle()
     val packageState by viewModel.packageState.collectAsStateWithLifecycle()
     val closePluginDetails = viewModel::closePluginDetails
-    val selectedPlugin = PluginMarketplaceSelectionSupport.resolveSelectedPlugin(
-        selectedPluginId = pluginState.selectedPluginId,
-        plugins = pluginState.plugins,
-    )
+    val catalog by viewModel.catalog.state.collectAsStateWithLifecycle()
+    val selectedPlugin = catalog.ready(pluginState.selectedPluginId)
 
     LaunchedEffect(requestedTab) {
         requestedTab?.let { requested ->
             // Course navigation starts at the requested catalogue, including after plugin browsing.
             viewModel.closePluginDetails()
             selectedTab = requested.index
-            searchFocusPending = false
             collapseSearch()
             showProxyDialog = false
             onTabRequestHandled()
@@ -167,7 +169,7 @@ fun MarketScreen(
     )
 
     LaunchedEffect(pluginState.selectedPluginId, selectedPlugin) {
-        if (PluginMarketplaceSelectionSupport.shouldClosePluginDetails(pluginState.selectedPluginId, selectedPlugin)) {
+        if (PluginMarketplaceSelectionSupport.shouldClosePluginDetails(pluginState.selectedPluginId, selectedPlugin?.summary)) {
             viewModel.closePluginDetails()
         }
     }
@@ -197,11 +199,9 @@ fun MarketScreen(
     }
 
     // 如果选中了插件，显示详情页面；拦截返回手势，防止直接退出 APP
-    selectedPlugin?.let { plugin ->
-        val detail = pluginState.selectedPluginDetail ?: plugin.toPluginDetailFallback()
+    selectedPlugin?.let { (plugin, detail) ->
         PluginDetailScreen(
             plugin = detail,
-            isPluginDetailLoading = pluginState.isPluginDetailLoading,
             isInstalled = plugin.pluginId in pluginState.installedPlugins,
             isUpdatable = plugin.pluginId in pluginState.updatablePlugins,
             isFavorited = plugin.pluginId in pluginState.favoritedPlugins,
@@ -214,43 +214,20 @@ fun MarketScreen(
         return
     }
 
-    // 只在用户主动点开搜索时请求焦点；从插件详情返回时不弹键盘。
-    LaunchedEffect(searchActive, searchFocusPending) {
-        if (searchFocusPending && searchActive) {
-            searchFocusPending = false
-            searchFocusRequester.requestFocus()
-            keyboardController?.show()
-        }
-    }
-
     Scaffold(
         topBar = {
-            // 搜索态与标题态同高（64dp）：展开搜索不额外占用列表空间
-            if (searchActive) {
-                MarketSearchTopBar(
-                    query = searchQuery,
-                    onQueryChange = { searchQuery = it },
-                    onCollapse = collapseSearch,
-                    focusRequester = searchFocusRequester,
-                )
-            } else {
-                TinaTopBar(
-                    title = stringResource(Strings.market_title),
-                    actions = {
-                        IconButton(onClick = {
-                            searchFocusPending = true
-                            searchExpanded = true
-                        }) {
-                            Icon(
-                                Icons.Default.Search,
-                                contentDescription = stringResource(Strings.market_search_action)
-                            )
-                        }
-                        IconButton(onClick = { showProxyDialog = true }) {
-                            Icon(Icons.Default.Language, contentDescription = stringResource(Strings.market_github_proxy))
-                        }
-                    },
-                )
+            TinaSearchTopBar(
+                title = stringResource(Strings.market_title),
+                placeholder = stringResource(Strings.market_search_all_hint),
+                expanded = searchActive,
+                query = searchQuery,
+                onQueryChange = { searchQuery = it },
+                onExpand = { searchExpanded = true },
+                onCollapse = collapseSearch,
+            ) {
+                IconButton(onClick = { showProxyDialog = true }) {
+                    Icon(Icons.Default.Language, contentDescription = stringResource(Strings.market_github_proxy))
+                }
             }
         }
     ) { padding ->
@@ -268,14 +245,14 @@ fun MarketScreen(
             ) {
                 when (selectedTab) {
                     0 -> PluginsMarketContent(
+                        listState = pluginListState,
                         query = searchQuery,
-                        plugins = pluginState.plugins,
+                        catalog = catalog,
+                        browser = viewModel.catalog,
                         installedPlugins = pluginState.installedPlugins,
                         updatablePlugins = pluginState.updatablePlugins,
                         favoritedPlugins = pluginState.favoritedPlugins,
                         downloadingPlugins = pluginState.downloadingPlugins,
-                        isLoading = pluginState.isLoading,
-                        error = pluginState.error,
                         onInstall = viewModel::installPlugin,
                         onCancel = viewModel::cancelPluginInstall,
                         onToggleFavorite = viewModel::togglePluginFavorite,
@@ -311,14 +288,14 @@ fun MarketScreen(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PluginsMarketContent(
+    listState: LazyListState,
     query: String,
-    plugins: List<PluginSummary>,
+    catalog: PluginCatalogState,
+    browser: PluginCatalogBrowser,
     installedPlugins: Set<String>,
     updatablePlugins: Set<String>,
     favoritedPlugins: Set<String>,
     downloadingPlugins: Map<String, Float>,
-    isLoading: Boolean,
-    error: String?,
     onInstall: (PluginSummary) -> Unit,
     onCancel: (String) -> Unit,
     onToggleFavorite: (String) -> Unit,
@@ -326,59 +303,64 @@ private fun PluginsMarketContent(
     onRefresh: () -> Unit
 ) {
     // 分类不再做成筛选条：插件卡片上直接显示分类标签，省下一整行高度。
-    val visiblePlugins = remember(plugins, query) {
-        filterPlugins(plugins = plugins, query = query)
-    }
+    val visiblePlugins = remember(catalog.entries, query) { catalog.visibleEntries(query) }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        when {
-            isLoading && plugins.isEmpty() -> {
-                LazyColumn(
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.fillMaxSize()
-                ) { items(5) { PluginCardSkeleton() } }
-            }
-            error != null && plugins.isEmpty() -> {
-                TinaErrorState(icon = Icons.Default.Extension, errorMessage = error, onRetry = onRefresh)
-            }
-            plugins.isEmpty() -> {
-                TinaEmptyState(
-                    icon = Icons.Default.Extension,
-                    title = stringResource(Strings.market_empty_plugins_title),
-                    description = stringResource(Strings.market_empty_plugins_desc)
-                )
-            }
-            visiblePlugins.isEmpty() -> {
-                TinaEmptyState(
-                    icon = Icons.Default.Search,
-                    title = stringResource(Strings.market_empty_search_title),
-                    description = stringResource(Strings.market_empty_search_desc)
-                )
-            }
-            else -> {
-                TinaPullToRefreshBox(
-                    isRefreshing = isLoading,
-                    onRefresh = onRefresh,
-                    enableHapticFeedback = true,
-                    modifier = Modifier.fillMaxSize()
-                ) {
+    val indexError = catalog.error?.localizedMessage()
+    Column(Modifier.fillMaxSize()) {
+        if (indexError != null && catalog.entries.isNotEmpty()) {
+            PluginCatalogRefreshNotice(indexError, onRefresh)
+        }
+        TinaPullToRefreshBox(
+            isRefreshing = catalog.loading,
+            onRefresh = onRefresh,
+            enableHapticFeedback = true,
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            when {
+                catalog.loading && catalog.entries.isEmpty() -> {
                     LazyColumn(
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) { items(5) { PluginCardSkeleton() } }
+                }
+                indexError != null && catalog.entries.isEmpty() -> {
+                    TinaErrorState(icon = Icons.Default.Extension, errorMessage = indexError, onRetry = onRefresh)
+                }
+                catalog.entries.isEmpty() -> {
+                    TinaEmptyState(
+                        icon = Icons.Default.Extension,
+                        title = stringResource(Strings.market_empty_plugins_title),
+                        description = stringResource(Strings.market_empty_plugins_desc)
+                    )
+                }
+                visiblePlugins.isEmpty() -> {
+                    TinaEmptyState(
+                        icon = Icons.Default.Search,
+                        title = stringResource(Strings.market_empty_search_title),
+                        description = stringResource(Strings.market_empty_search_desc)
+                    )
+                }
+                else -> {
+                    LazyColumn(
+                        state = listState,
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        items(visiblePlugins) { plugin ->
-                            PluginCard(
-                                plugin = plugin,
-                                isInstalled = plugin.pluginId in installedPlugins,
-                                isUpdatable = plugin.pluginId in updatablePlugins,
-                                isFavorited = plugin.pluginId in favoritedPlugins,
-                                downloadProgress = downloadingPlugins[plugin.pluginId],
-                                onInstall = { onInstall(plugin) },
-                                onCancel = { onCancel(plugin.pluginId) },
-                                onToggleFavorite = { onToggleFavorite(plugin.pluginId) },
-                                onClick = { onPluginClick(plugin) }
-                            )
+                        items(visiblePlugins, key = { it.pluginId }) { entry ->
+                            PluginCatalogItem(entry, catalog.details[entry.pluginId], browser, catalog.generation) { plugin ->
+                                PluginCard(
+                                    plugin = plugin,
+                                    isInstalled = plugin.pluginId in installedPlugins,
+                                    isUpdatable = plugin.pluginId in updatablePlugins,
+                                    isFavorited = plugin.pluginId in favoritedPlugins,
+                                    downloadProgress = downloadingPlugins[plugin.pluginId],
+                                    onInstall = { onInstall(plugin) },
+                                    onCancel = { onCancel(plugin.pluginId) },
+                                    onToggleFavorite = { onToggleFavorite(plugin.pluginId) },
+                                    onClick = { onPluginClick(plugin) }
+                                )
+                            }
                         }
                     }
                 }
@@ -657,42 +639,10 @@ private fun DownloadProgressButton(
     }
 }
 
-/**
- * 搜索态顶栏：标题让位给输入框，高度与普通顶栏一致，不额外挤压列表。
- */
-@Composable
-private fun MarketSearchTopBar(
-    query: String,
-    onQueryChange: (String) -> Unit,
-    onCollapse: () -> Unit,
-    focusRequester: FocusRequester,
-) {
-    TinaTopBar(
-        title = {
-            TinaInlineSearchField(
-                value = query,
-                onValueChange = onQueryChange,
-                placeholder = stringResource(Strings.market_search_all_hint),
-                onClearClick = { onQueryChange("") },
-                modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
-            )
-        },
-        navigationIcon = {
-            IconButton(onClick = onCollapse) {
-                Icon(
-                    Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = stringResource(Strings.content_desc_navigate_back),
-                )
-            }
-        },
-    )
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PluginDetailScreen(
     plugin: PluginDetail,
-    isPluginDetailLoading: Boolean,
     isInstalled: Boolean,
     isUpdatable: Boolean,
     isFavorited: Boolean,
@@ -748,7 +698,7 @@ private fun PluginDetailScreen(
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                                plugin.category?.let { cat ->
+                                pluginCategoryLabel(plugin.category)?.let { cat ->
                                     Spacer(Modifier.height(4.dp))
                                     Text(
                                         stringResource(Strings.plugin_marketplace_category_value, cat),
@@ -757,17 +707,6 @@ private fun PluginDetailScreen(
                                     )
                                 }
                             }
-                        }
-
-                        if (isPluginDetailLoading) {
-                            Spacer(Modifier.height(12.dp))
-                            Text(
-                                stringResource(Strings.plugin_marketplace_detail_loading),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Spacer(Modifier.height(8.dp))
-                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                         }
 
                         Spacer(Modifier.height(16.dp))
@@ -967,63 +906,6 @@ private fun PluginDetailScreen(
     }
 }
 private fun PluginDetail.latestVersionLabel(): String = versions.firstOrNull()?.version ?: "-"
-
-private fun PluginSummary.toPluginDetailFallback(): PluginDetail {
-    val fallbackVersions = latestVersion?.let { version ->
-        listOf(
-            PluginVersion(
-                version = version,
-                versionCode = 0,
-                fileSize = 0,
-                fileHash = "",
-                minAppVersion = null,
-                changelog = null,
-                createdAt = updatedAt
-            )
-        )
-    } ?: emptyList()
-
-    return PluginDetail(
-        id = id,
-        pluginId = pluginId,
-        name = name,
-        description = description,
-        category = category,
-        tags = tags,
-        iconUrl = iconUrl,
-        repositoryUrl = null,
-        homepageUrl = null,
-        license = null,
-        publisher = publisher,
-        versions = fallbackVersions,
-        createdAt = updatedAt,
-        updatedAt = updatedAt
-    )
-}
-
-/**
- * 插件分类只作为卡片上的信息标签展示，不再提供筛选入口；未知分类不显示，避免露出英文原文。
- */
-@Composable
-private fun pluginCategoryLabel(category: String?): String? = when (category?.trim()?.lowercase()) {
-    "theme" -> stringResource(Strings.market_category_theme)
-    "tool" -> stringResource(Strings.market_category_tool)
-    "language" -> stringResource(Strings.market_category_language)
-    else -> null
-}
-
-private fun filterPlugins(
-    plugins: List<PluginSummary>,
-    query: String,
-): List<PluginSummary> {
-    val normalizedQuery = query.trim()
-    if (normalizedQuery.isBlank()) return plugins
-    return plugins.filter { plugin ->
-        plugin.name.contains(normalizedQuery, ignoreCase = true) ||
-            plugin.description?.contains(normalizedQuery, ignoreCase = true) == true ||
-            plugin.tags.any { tag -> tag.contains(normalizedQuery, ignoreCase = true) }
-    }
-}
 
 private fun filterPackages(
     packages: List<GUIPackage>,

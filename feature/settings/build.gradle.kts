@@ -7,6 +7,7 @@ plugins {
 android {
     namespace = "com.wuxianggujun.tinaide.feature.settings"
     buildFeatures {
+        aidl = true
         compose = true
     }
 
@@ -16,6 +17,8 @@ android {
 }
 
 dependencies {
+    implementation(libs.shizuku.api)
+    implementation(libs.shizuku.provider)
     implementation(libs.kotlinx.serialization.json)
     implementation(project.dependencies.project(":core:common"))
     implementation(project.dependencies.project(":core:compile"))

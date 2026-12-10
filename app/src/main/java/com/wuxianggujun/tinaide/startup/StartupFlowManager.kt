@@ -98,9 +98,9 @@ class StartupFlowManager(
      * 用于 Application.onCreate() 中判断是否需要启动后台 PRoot bootstrap。
      * 不再自动修复 WorkspaceSetupCompleted 标记，避免误判。
      *
-     * @return true 如果 PRoot 环境已就绪（可以启动后台 bootstrap）
+     * @return true 如果 PRoot rootfs 已存在（可以启动后台 bootstrap 或修复）
      */
-    fun isPRootEnvironmentReady(): Boolean = PRootBootstrap.isEnvironmentReady(context.applicationContext)
+    fun hasPRootRootfs(): Boolean = PRootBootstrap.hasInstalledRootfs(context.applicationContext)
 
     private fun isBuiltinRuntimeReady(): Boolean = runCatching {
         val appContext = context.applicationContext

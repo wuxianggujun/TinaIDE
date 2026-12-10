@@ -32,6 +32,7 @@ class TutorialProgressDefaultsTest {
 
         assertThat(progress.currentStepIndex).isEqualTo(4)
         assertThat(progress.completedStepIds).isEmpty()
+        assertThat(progress.checkedPracticeItems).isEmpty()
     }
 
     @Test

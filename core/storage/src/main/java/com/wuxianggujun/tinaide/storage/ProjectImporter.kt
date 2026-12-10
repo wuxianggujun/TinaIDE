@@ -1,15 +1,14 @@
 package com.wuxianggujun.tinaide.storage
 
+import android.content.ContentResolver
 import android.content.Context
-import android.content.Intent
 import android.net.Uri
-import android.os.Environment
-import android.provider.DocumentsContract
 import android.provider.OpenableColumns
-import com.wuxianggujun.tinaide.core.common.io.TarExtractor
 import com.wuxianggujun.tinaide.core.common.io.ArchiveExtractionBudget
 import com.wuxianggujun.tinaide.core.common.io.ArchiveExtractionLimits
+import com.wuxianggujun.tinaide.core.common.io.ArchiveLimitException
 import com.wuxianggujun.tinaide.core.common.io.ArchivePathSafety
+import com.wuxianggujun.tinaide.core.common.io.TarExtractor
 import com.wuxianggujun.tinaide.core.common.io.ZipArchiveValidator
 import com.wuxianggujun.tinaide.core.i18n.Strings
 import com.wuxianggujun.tinaide.core.i18n.strOr
@@ -17,10 +16,15 @@ import com.wuxianggujun.tinaide.project.ProjectIdentity
 import com.wuxianggujun.tinaide.project.ProjectMetadata
 import com.wuxianggujun.tinaide.project.ProjectMetadataStore
 import java.io.File
-import java.nio.file.Files
+import java.io.FileNotFoundException
+import java.io.IOException
 import java.util.UUID
 import java.util.zip.ZipFile
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import timber.log.Timber
 
@@ -55,41 +59,19 @@ object ProjectImporter {
         projectLocationManager: ProjectLocationManager,
         storageManager: StorageManager
     ): Result<File> = withContext(Dispatchers.IO) {
-        runCatching {
-            takePersistablePermission(
-                context = context,
-                uri = uri,
-                flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-            )
+        importResult(context) {
+            ensureImportDestination(context, storageManager, projectsRoot)
+            val source = ProjectDocumentTree(context, uri)
 
-            val projectDir = resolveDirectoryFromTreeUri(context, uri)
-                ?.takeIf { it.exists() && it.isDirectory }
-                ?: throw IllegalArgumentException(Strings.error_import_directory_not_supported.strOr(context))
-
-            if (!storageManager.canAccessProjectDir(projectDir)) {
-                throw IllegalArgumentException(Strings.permission_storage_settings.strOr(context))
-            }
-
-            if ((!projectsRoot.exists() && !projectsRoot.mkdirs()) || !projectsRoot.isDirectory) {
-                throw IllegalStateException(Strings.error_create_project_dir.strOr(context))
-            }
-
-            val targetName = ProjectImportNamePolicy.projectName(projectDir.name)
+            val targetName = ProjectImportNamePolicy.projectName(source.displayName())
             val targetDir = File(projectsRoot, targetName)
-            val sourcePath = runCatching { projectDir.canonicalPath }.getOrElse { projectDir.absolutePath }
-            val targetPath = runCatching { targetDir.canonicalPath }.getOrElse { targetDir.absolutePath }
-            val projectsRootPath = projectsRoot.canonicalPath
-
-            if (sourcePath == targetPath) {
-                projectLocationManager.registerProjectAndAwait(projectDir)
-                return@runCatching projectDir
-            }
-            if (projectsRootPath == sourcePath ||
-                projectsRootPath.startsWith(sourcePath.trimEnd(File.separatorChar) + File.separator)
-            ) {
+            if (source.containsDestination(projectsRoot)) {
                 throw IllegalArgumentException(Strings.error_project_import_recursive_source.strOr(context))
             }
-
+            if (targetDir.isDirectory && source.isSameDirectory(targetDir)) {
+                projectLocationManager.registerProjectAndAwait(targetDir)
+                return@importResult targetDir
+            }
             if (targetDir.exists()) {
                 throw IllegalArgumentException(Strings.error_project_name_exists.strOr(context))
             }
@@ -103,7 +85,9 @@ object ProjectImporter {
             var publishedProjectDir: File? = null
             var importedMetadata: ProjectMetadata? = null
             try {
-                copyDirectoryWithBudget(context, projectDir, copiedProjectDir)
+                val jobContext = currentCoroutineContext()
+                source.copyTo(copiedProjectDir, archiveLimits) { jobContext.ensureActive() }
+                jobContext.ensureActive()
 
                 if (!copiedProjectDir.renameTo(targetDir)) {
                     throw IllegalStateException(Strings.toast_import_failed.strOr(context))
@@ -140,110 +124,50 @@ object ProjectImporter {
         }
     }
 
-    private fun copyDirectoryWithBudget(context: Context, sourceRoot: File, targetRoot: File) {
-        if (Files.isSymbolicLink(sourceRoot.toPath())) {
-            throw IllegalArgumentException(Strings.error_project_import_symlink.strOr(context))
+    private fun ensureImportDestination(context: Context, storageManager: StorageManager, projectsRoot: File) {
+        check(storageManager.hasProjectStoragePermission(projectsRoot)) {
+            Strings.public_projects_access_denied.strOr(context)
         }
-        val canonicalSourceRoot = sourceRoot.canonicalFile
-        val canonicalTargetRoot = targetRoot.canonicalFile
-        if (!targetRoot.mkdirs()) {
-            throw IllegalStateException(Strings.toast_import_failed.strOr(context))
-        }
-
-        var entryCount = 0
-        var copiedBytes = 0L
-        val pendingDirectories = ArrayDeque<DirectoryCopyEntry>()
-        pendingDirectories.add(DirectoryCopyEntry(canonicalSourceRoot, canonicalTargetRoot, depth = 0))
-
-        while (pendingDirectories.isNotEmpty()) {
-            val current = pendingDirectories.removeLast()
-            val children = current.source.listFiles()
-                ?: throw IllegalStateException(Strings.toast_import_failed.strOr(context))
-            for (child in children) {
-                entryCount++
-                if (entryCount > archiveLimits.maxEntryCount) {
-                    throw IllegalArgumentException(Strings.error_project_import_too_large.strOr(context))
-                }
-                if (Files.isSymbolicLink(child.toPath())) {
-                    throw IllegalArgumentException(Strings.error_project_import_symlink.strOr(context))
-                }
-
-                val canonicalChild = child.canonicalFile
-                requireContainedPath(context, canonicalSourceRoot, canonicalChild)
-                val destination = File(current.target, child.name).canonicalFile
-                requireContainedPath(context, canonicalTargetRoot, destination)
-
-                when {
-                    canonicalChild.isDirectory -> {
-                        val childDepth = current.depth + 1
-                        if (childDepth > MAX_DIRECTORY_DEPTH) {
-                            throw IllegalArgumentException(Strings.error_project_import_too_large.strOr(context))
-                        }
-                        if (!destination.mkdir()) {
-                            throw IllegalStateException(Strings.toast_import_failed.strOr(context))
-                        }
-                        pendingDirectories.add(DirectoryCopyEntry(canonicalChild, destination, childDepth))
-                    }
-                    canonicalChild.isFile -> {
-                        val declaredSize = canonicalChild.length()
-                        if (declaredSize > archiveLimits.maxEntryBytes) {
-                            throw IllegalArgumentException(Strings.error_project_import_too_large.strOr(context))
-                        }
-                        canonicalChild.inputStream().use { input ->
-                            destination.outputStream().use { output ->
-                                val buffer = ByteArray(COPY_BUFFER_SIZE)
-                                var fileBytes = 0L
-                                while (true) {
-                                    val read = input.read(buffer)
-                                    if (read < 0) break
-                                    fileBytes += read.toLong()
-                                    copiedBytes += read.toLong()
-                                    if (fileBytes > archiveLimits.maxEntryBytes ||
-                                        copiedBytes > archiveLimits.maxExpandedBytes
-                                    ) {
-                                        throw IllegalArgumentException(
-                                            Strings.error_project_import_too_large.strOr(context)
-                                        )
-                                    }
-                                    output.write(buffer, 0, read)
-                                }
-                            }
-                        }
-                    }
-                    else -> throw IllegalArgumentException(Strings.error_project_import_symlink.strOr(context))
-                }
-            }
+        if ((!projectsRoot.exists() && !projectsRoot.mkdirs()) || !projectsRoot.isDirectory) {
+            throw IllegalStateException(Strings.error_create_project_dir.strOr(context))
         }
     }
 
-    private fun requireContainedPath(context: Context, root: File, candidate: File) {
-        val rootPath = root.path.trimEnd(File.separatorChar)
-        require(candidate.path == rootPath || candidate.path.startsWith(rootPath + File.separator)) {
-            Strings.error_project_import_symlink.strOr(context)
-        }
+    /** Cancellation is control flow, never an import failure for the UI to toast. */
+    private inline fun importResult(context: Context, importProject: () -> File): Result<File> = try {
+        Result.success(importProject())
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (denied: SecurityException) {
+        Result.failure(IOException(Strings.project_import_access_lost.strOr(context), denied))
+    } catch (missing: FileNotFoundException) {
+        Result.failure(IOException(Strings.project_import_source_unavailable.strOr(context), missing))
+    } catch (limit: ArchiveLimitException) {
+        Result.failure(IllegalArgumentException(Strings.error_project_import_too_large.strOr(context), limit))
+    } catch (failure: IOException) {
+        Result.failure(IOException(Strings.project_import_io_failed.strOr(context), failure))
+    } catch (failure: Exception) {
+        Result.failure(failure)
     }
 
     suspend fun importArchive(
         context: Context,
         uri: Uri,
         projectsRoot: File,
-        projectLocationManager: ProjectLocationManager
+        projectLocationManager: ProjectLocationManager,
+        storageManager: StorageManager,
     ): Result<File> = withContext(Dispatchers.IO) {
-        runCatching {
-            takePersistablePermission(
-                context = context,
-                uri = uri,
-                flags = Intent.FLAG_GRANT_READ_URI_PERMISSION
-            )
-
-            if ((!projectsRoot.exists() && !projectsRoot.mkdirs()) || !projectsRoot.isDirectory) {
-                throw IllegalStateException(Strings.error_create_project_dir.strOr(context))
+        importResult(context) {
+            require(uri.scheme == ContentResolver.SCHEME_CONTENT) {
+                Strings.project_import_source_unavailable.strOr(context)
             }
+            ensureImportDestination(context, storageManager, projectsRoot)
 
             val displayName = queryDisplayName(context, uri)
                 ?.takeIf { it.isNotBlank() }
                 ?: "imported_project.zip"
-            val tempArchive = copyArchiveToCache(context, uri, displayName)
+            val jobContext = currentCoroutineContext()
+            val tempArchive = copyArchiveToCache(context, uri, displayName) { jobContext.ensureActive() }
             val stagingDir = File(projectsRoot, ".import-${UUID.randomUUID()}")
             var importedProjectDir: File? = null
             var importedMetadata: ProjectMetadata? = null
@@ -254,7 +178,9 @@ object ProjectImporter {
             }
 
             try {
-                extractArchive(context, tempArchive, stagingDir, displayName)
+                jobContext.ensureActive()
+                extractArchive(context, tempArchive, stagingDir, displayName) { jobContext.ensureActive() }
+                jobContext.ensureActive()
                 importedProjectDir = finalizeImportedProject(context, stagingDir, projectsRoot, displayName)
                 importedMetadata = ensureUniqueImportedProjectIdentity(
                     projectDir = importedProjectDir,
@@ -289,7 +215,7 @@ object ProjectImporter {
         }
     }
 
-    private fun copyArchiveToCache(context: Context, uri: Uri, displayName: String): File {
+    private fun copyArchiveToCache(context: Context, uri: Uri, displayName: String, ensureActive: () -> Unit): File {
         val cacheDir = File(context.cacheDir, "project-imports").apply { mkdirs() }
         val tempArchive = File(
             cacheDir,
@@ -302,6 +228,7 @@ object ProjectImporter {
                     val buffer = ByteArray(COPY_BUFFER_SIZE)
                     var copiedBytes = 0L
                     while (true) {
+                        ensureActive()
                         val read = input.read(buffer)
                         if (read < 0) break
                         copiedBytes += read.toLong()
@@ -311,7 +238,7 @@ object ProjectImporter {
                         output.write(buffer, 0, read)
                     }
                 }
-            } ?: throw IllegalArgumentException(Strings.error_invalid_project_archive.strOr(context))
+            } ?: throw IllegalStateException(Strings.project_import_source_unavailable.strOr(context))
         } catch (error: Throwable) {
             runCatching { tempArchive.delete() }.onFailure(error::addSuppressed)
             throw error
@@ -324,14 +251,16 @@ object ProjectImporter {
         context: Context,
         archiveFile: File,
         targetDir: File,
-        displayName: String
+        displayName: String,
+        ensureActive: () -> Unit,
     ) {
         when (detectArchiveKind(archiveFile, displayName)) {
-            ArchiveKind.ZIP -> extractZip(context, archiveFile, targetDir)
+            ArchiveKind.ZIP -> extractZip(context, archiveFile, targetDir, ensureActive)
             ArchiveKind.TAR -> TarExtractor.extract(
                 archiveFile,
                 targetDir,
                 symlinkPolicy = TarExtractor.SymlinkPolicy.REJECT_LINKS,
+                ensureActive = ensureActive,
                 limits = archiveLimits,
             )
             null -> throw IllegalArgumentException(Strings.error_invalid_project_archive.strOr(context))
@@ -375,12 +304,13 @@ object ProjectImporter {
         return targetDir
     }
 
-    private fun extractZip(context: Context, archiveFile: File, targetDir: File) {
-        ZipArchiveValidator.validate(archiveFile, archiveLimits)
+    private fun extractZip(context: Context, archiveFile: File, targetDir: File, ensureActive: () -> Unit) {
+        ZipArchiveValidator.validate(archiveFile, archiveLimits, ensureActive)
         val budget = ArchiveExtractionBudget(archiveLimits, archiveFile.length())
         ZipFile(archiveFile).use { zip ->
             val entries = zip.entries()
             while (entries.hasMoreElements()) {
+                ensureActive()
                 val entry = entries.nextElement()
                 val safeName = ArchivePathSafety.sanitizeRelativePath(entry.name)
                 if (safeName.isBlank()) throw IllegalArgumentException("Invalid archive path: ${entry.name}")
@@ -393,7 +323,7 @@ object ProjectImporter {
                     entryFile.parentFile?.let { ensureDirectory(context, it) }
                     zip.getInputStream(entry).use { input ->
                         entryFile.outputStream().use { output ->
-                            budget.copyEntry(input, output, safeName)
+                            budget.copyEntry(input, output, safeName, ensureActive)
                         }
                     }
                 }
@@ -446,8 +376,11 @@ object ProjectImporter {
             ?.sourceRootPath == expectedPath
         if (!mappedToImportedProject) return
 
+        // A cancelled import must still undo its registration before deleting the published files.
         runCatching {
-            projectLocationManager.unregisterProjectAndAwait(projectId, deleteWorkspace = false)
+            withContext(NonCancellable) {
+                projectLocationManager.unregisterProjectAndAwait(projectId, deleteWorkspace = false)
+            }
         }.onFailure(error::addSuppressed)
     }
 
@@ -487,7 +420,7 @@ object ProjectImporter {
     }
 
     private fun queryDisplayName(context: Context, uri: Uri): String? {
-        return runCatching {
+        return try {
             context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
                 ?.use { cursor ->
                     if (!cursor.moveToFirst()) return@use null
@@ -495,77 +428,10 @@ object ProjectImporter {
                     if (columnIndex < 0) return@use null
                     cursor.getString(columnIndex)
                 }
-        }.getOrNull()
-    }
-
-    private fun resolveDirectoryFromTreeUri(context: Context, uri: Uri): File? {
-        val documentId = runCatching { DocumentsContract.getTreeDocumentId(uri) }
-            .onFailure { error ->
-                Timber.tag(TAG).w(
-                    "Failed to resolve tree document id: provider=%s, error=%s",
-                    uri.authority.orEmpty().ifBlank { "<unknown>" },
-                    error::class.java.simpleName,
-                )
-            }
-            .getOrNull()
-            ?: return null
-
-        val resolved = resolveDocumentIdToFile(context, documentId)
-        Timber.tag(TAG).d(
-            "Tree document resolution completed: provider=%s, resolved=%s",
-            uri.authority.orEmpty().ifBlank { "<unknown>" },
-            resolved != null,
-        )
-        return resolved
-    }
-
-    private fun resolveDocumentIdToFile(context: Context, documentId: String): File? {
-        if (documentId.startsWith("raw:")) {
-            return File(documentId.removePrefix("raw:"))
-        }
-
-        val parts = documentId.split(':', limit = 2)
-        val volumeId = parts.firstOrNull().orEmpty()
-        val relativePath = parts.getOrElse(1) { "" }
-        val root = when (volumeId.lowercase()) {
-            "primary" -> Environment.getExternalStorageDirectory()
-            "home" -> Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS)
-            else -> resolveSecondaryStorageRoot(context, volumeId)
-        } ?: return null
-
-        return if (relativePath.isBlank()) {
-            root
-        } else {
-            File(root, relativePath)
-        }
-    }
-
-    private fun resolveSecondaryStorageRoot(context: Context, volumeId: String): File? = context.getExternalFilesDirs(null)
-        .asSequence()
-        .filterNotNull()
-        .mapNotNull(::deriveStorageRoot)
-        .firstOrNull { root ->
-            root.name.equals(volumeId, ignoreCase = true) ||
-                root.absolutePath.contains("/$volumeId/")
-        }
-
-    private fun deriveStorageRoot(appSpecificDir: File): File? {
-        val marker = "${File.separator}Android${File.separator}data${File.separator}"
-        val absolutePath = appSpecificDir.absolutePath
-        val index = absolutePath.indexOf(marker)
-        if (index <= 0) return null
-        return File(absolutePath.substring(0, index))
-    }
-
-    private fun takePersistablePermission(context: Context, uri: Uri, flags: Int) {
-        runCatching {
-            context.contentResolver.takePersistableUriPermission(uri, flags)
-        }.onFailure { error ->
-            Timber.tag(TAG).d(
-                "Persistable permission not granted: provider=%s, error=%s",
-                uri.authority.orEmpty().ifBlank { "<unknown>" },
-                error::class.java.simpleName,
-            )
+        } catch (unsupported: UnsupportedOperationException) {
+            // A display name is optional; access denial and cancellation, on the other hand, are not.
+            Timber.tag(TAG).d("Document provider does not support querying the archive name")
+            null
         }
     }
 
@@ -573,12 +439,6 @@ object ProjectImporter {
         ZIP,
         TAR
     }
-
-    private data class DirectoryCopyEntry(
-        val source: File,
-        val target: File,
-        val depth: Int,
-    )
 
     private fun File.canonicalOrAbsolutePath(): String = runCatching { canonicalPath }.getOrElse { absolutePath }
 }

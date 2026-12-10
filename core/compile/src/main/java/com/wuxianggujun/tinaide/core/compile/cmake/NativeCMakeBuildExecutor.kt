@@ -3,6 +3,7 @@ package com.wuxianggujun.tinaide.core.compile.cmake
 import android.content.Context
 import android.os.Build
 import com.wuxianggujun.tinaide.core.compile.AndroidLinkerCompatibilityFlags
+import com.wuxianggujun.tinaide.core.compile.BoundedBuildOutput
 import com.wuxianggujun.tinaide.core.compile.BuildDiagnosticParser
 import com.wuxianggujun.tinaide.core.compile.BuildProcessRunner
 import com.wuxianggujun.tinaide.core.compile.BuildResourceCleaner
@@ -1152,7 +1153,7 @@ class NativeCMakeBuildExecutor(
                     val gitResult = executeNativeCommand(gitCommand, managed.root, TimeUnit.MINUTES.toMillis(5),
                         toolchainId = options.toolchainId, extraEnvironment = managed.environment +
                             mapOf("TINA_PREFIX" to "/system", "GIT_TERMINAL_PROMPT" to "0"),
-                        onOutputLine = options.onProgress, maxOutputChars = 64 * 1024, terminateProcessGroup = true)
+                        onOutputLine = options.onProgress, maxOutputChars = 64 * 1024)
                     if (gitResult.exitCode != 0) throw com.wuxianggujun.tinaide.core.packages.VcpkgException(
                         Strings.vcpkg_git_failed, messageArguments = listOf(gitResult.exitCode))
                 }
@@ -1180,7 +1181,6 @@ class NativeCMakeBuildExecutor(
                 useToolchainShimEnvironment = true,
                 useRecommendedTinaExec = true,
                 maxOutputChars = 256 * 1024,
-                terminateProcessGroup = true,
             )
             if (installed.exitCode != 0) {
                 return ConfigureResult.Error(Strings.vcpkg_install_failed.str(installed.output.takeLast(MAX_CMAKE_DIAGNOSTIC_CHARS)))
@@ -1632,8 +1632,7 @@ class NativeCMakeBuildExecutor(
         onOutputLine: ((String) -> Unit)? = null,
         useToolchainShimEnvironment: Boolean = true,
         useRecommendedTinaExec: Boolean = true,
-        maxOutputChars: Int = Int.MAX_VALUE,
-        terminateProcessGroup: Boolean = false,
+        maxOutputChars: Int = BoundedBuildOutput.DEFAULT_MAX_CHARS,
     ): CommandResult {
         val commandTempDir = BuildResourceCleaner.createCommandTempDir(appContext.cacheDir, "native-cmake")
         return try {
@@ -1645,8 +1644,8 @@ class NativeCMakeBuildExecutor(
             args = args
         )
 
-        val processGroup = if (terminateProcessGroup) NativeBuildProcessGroup(fullCommand, commandTempDir) else null
-        val processBuilder = ProcessBuilder(processGroup?.command ?: fullCommand).apply {
+        val processGroup = NativeBuildProcessGroup(fullCommand, commandTempDir)
+        val processBuilder = ProcessBuilder(processGroup.command).apply {
             directory(workingDir)
             com.wuxianggujun.tinaide.core.util.NativeExecutableRunner.configureEnvironment(
                 this,
@@ -1698,7 +1697,7 @@ class NativeCMakeBuildExecutor(
             commandLabel = "native-cmake:${File(executable).name}",
             timeoutMs = timeout,
             maxOutputChars = maxOutputChars,
-            onTerminate = processGroup?.let { group -> { group.terminate() } },
+            onTerminate = processGroup::terminate,
             onOutputLine = { line ->
                 onOutputLine?.invoke(line)
                 Timber.tag(TAG).v(line)

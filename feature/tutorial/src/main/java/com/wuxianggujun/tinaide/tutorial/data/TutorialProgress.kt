@@ -17,7 +17,20 @@ data class TutorialProgress(
     val lastAccessedAt: Long = System.currentTimeMillis(),
     /** 已确认完成的课程章节 ID；旧进度缺少该字段时默认为空。 */
     val completedStepIds: Set<String> = emptySet(),
+    val checkedPracticeItems: Map<String, Set<CoursePracticeCheck>> = emptyMap(),
 )
+
+/** Update one chapter without replacing checks saved for other chapters. */
+internal fun Map<String, Set<CoursePracticeCheck>>.withPracticeCheck(
+    stepId: String,
+    check: CoursePracticeCheck,
+    checked: Boolean,
+): Map<String, Set<CoursePracticeCheck>> {
+    val previous = this[stepId].orEmpty()
+    val updated = if (checked) previous + check else previous - check
+    if (updated == previous) return this
+    return if (updated.isEmpty()) this - stepId else this + (stepId to updated)
+}
 
 /**
  * 进度状态

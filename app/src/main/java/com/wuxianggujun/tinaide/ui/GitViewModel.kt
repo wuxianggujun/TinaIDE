@@ -215,7 +215,7 @@ class GitViewModel(
                 when (
                     val result = withContext(Dispatchers.IO) {
                         safeGitCall(Strings.git_error_load_failed.str()) {
-                            GitResult.Success(gitService.getStatus(path))
+                            gitService.getStatus(path)
                         }
                     }
                 ) {

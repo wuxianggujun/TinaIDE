@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="public_projects_access_title">显示公共目录中的项目</string>
+    <string name="public_projects_access_explanation">要浏览和编辑 Documents/TinaIDE 中的项目，需要授予存储访问权限。只使用私有目录时无需授权。</string>
+    <string name="public_projects_access_denied">未获得公共目录访问权限。你仍可使用私有目录，也可以稍后在系统设置中授权。</string>
+    <string name="project_private_fallback_title">改用私有目录？</string>
+    <string name="project_private_fallback_message">未获得公共目录访问权限。可以将这个项目保存到应用私有目录，无需额外授权。卸载 TinaIDE 会删除私有项目，请在卸载前导出。</string>
+    <string name="project_private_fallback_confirm">使用私有目录</string>
+    <string name="project_import_access_lost">导入时已失去文件访问权限。请在系统文件选择器中重新选择文件或文件夹；如果保存到公共目录，也请确认仍有写入权限。</string>
+    <string name="project_import_source_unavailable">无法读取所选文件或文件夹。请确认内容仍然存在、已下载完成，然后重新选择。</string>
+    <string name="project_import_io_failed">导入未完成。请确认源文件可读、目标目录可写，并检查剩余存储空间。</string>
+    <string name="project_import_invalid_document">所选文件夹包含无效或重复的文件项，无法导入。</string>
+</resources>

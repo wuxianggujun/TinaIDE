@@ -10,6 +10,8 @@ Diagnose terminal problems by separating backend, shell, guest tools, Locale, an
 
 If PROOT cannot start, verify that the optional Linux environment is installed before repeatedly switching modes.
 
+If the terminal starts but exits during a parallel build, save the last output and exit code before considering a PRoot reinstall. On Android 12 or later, [Compiler settings](compiler-settings.md) can check the child process setting using Shizuku, a compatible Stellar service, or manual ADB.
+
 ## Shell
 
 Use bash as a stable baseline. Select zsh only after its status is ready. If zsh prevents startup, switch back to bash and verify the environment.

@@ -1,4 +1,4 @@
-"""Regression checks for restoring a cached base and a versioned tools layer."""
+"""Regression checks for restoring both pinned toolchain layers from Git LFS."""
 from __future__ import annotations
 
 import hashlib
@@ -41,14 +41,20 @@ class RestoreAssetsTest(unittest.TestCase):
             "base=base.tar.xz\ntools=tools.tar.xz\nsha256=SHA256.txt\n", encoding="utf-8"
         )
         (self.root / "fixture-tools").write_bytes(self.tools)
+        (self.root / "fixture-base").write_bytes(self.base)
         self.bin = self.root / "bin"
         self.bin.mkdir()
         fake_git = self.bin / "git"
         fake_git.write_text(
             '#!/usr/bin/env bash\nset -eu\n'
             'test "$1 $2" = "lfs pull"\n'
-            'echo "LFS_PULL_CALLED"\n'
-            'cp fixture-tools app/src/arm64/assets/tina-toolchain/tools.tar.xz\n',
+            'echo "LFS_PULL_CALLED $3"\n'
+            'target="${3#--include=}"\n'
+            'case "$target" in\n'
+            '  */base.tar.xz) cp fixture-base "$target" ;;\n'
+            '  */tools.tar.xz) cp fixture-tools "$target" ;;\n'
+            '  *) exit 99 ;;\n'
+            'esac\n',
             encoding="utf-8", newline="\n",
         )
         fake_git.chmod(0o755)
@@ -79,7 +85,31 @@ class RestoreAssetsTest(unittest.TestCase):
         (self.root / "fixture-tools").write_bytes(b"corrupt download")
         result = self.restore()
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("sha256 mismatch for LFS tools layer", result.stderr)
+        self.assertIn("sha256 mismatch for LFS archive", result.stderr)
+
+    def test_missing_base_restores_both_layers(self) -> None:
+        (self.assets / "base.tar.xz").unlink()
+        result = self.restore()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout.count("LFS_PULL_CALLED"), 2)
+        self.assertEqual((self.assets / "base.tar.xz").read_bytes(), self.base)
+        self.assertEqual((self.assets / "tools.tar.xz").read_bytes(), self.tools)
+
+    def test_corrupt_restored_base_fails_before_restoring_tools(self) -> None:
+        (self.assets / "base.tar.xz").write_bytes(b"LFS pointer")
+        (self.root / "fixture-base").write_bytes(b"corrupt base")
+        result = self.restore()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("sha256 mismatch for LFS archive", result.stderr)
+        self.assertEqual(result.stdout.count("LFS_PULL_CALLED"), 1)
+        self.assertFalse((self.assets / "tools.tar.xz").exists())
+
+    def test_missing_base_checksum_does_not_fetch_anything(self) -> None:
+        (self.assets / "SHA256.txt").write_text("", encoding="utf-8")
+        result = self.restore()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("no sha256 entry", result.stderr)
+        self.assertNotIn("LFS_PULL_CALLED", result.stdout)
 
     def test_full_archive_keeps_ignoring_tools(self) -> None:
         spec = self.assets / "current.properties"

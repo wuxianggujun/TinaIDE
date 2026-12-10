@@ -33,6 +33,21 @@ class PluginMarketplaceInstallStateResolverTest {
         assertThat(state.updatablePlugins).containsExactly("installed.update")
     }
 
+    @Test
+    fun installAndUpdateActionsRequireAnActualUpgrade() {
+        with(PluginMarketplaceInstallStateResolver) {
+            assertThat(canInstallVersion(null, null)).isFalse()
+            assertThat(canInstallVersion("", null)).isFalse()
+            assertThat(canInstallVersion("1.0", null)).isTrue()
+            assertThat(canInstallVersion("1.0", "1.0.0")).isFalse()
+            assertThat(canInstallVersion("2.0+build.2", "2.0+build.1")).isFalse()
+            assertThat(canInstallVersion("2.0-rc.2", "2.0")).isFalse()
+            assertThat(canInstallVersion("2.0", "2.0-rc.2")).isTrue()
+            assertThat(canInstallVersion("2.0-rc.10", "2.0-rc.2")).isTrue()
+            assertThat(canInstallVersion("custom", "1.0")).isFalse()
+        }
+    }
+
     private fun pluginSummary(pluginId: String, latestVersion: String?): PluginSummary = PluginSummary(
         id = "id.$pluginId",
         pluginId = pluginId,

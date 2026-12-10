@@ -110,6 +110,7 @@ resolve_path() {
 # - WORK_DIR: 工作目录（guest 路径，如 /workspace）
 # - WORKSPACE_HOST_DIR: workspace 的 host 路径（可选）
 # - PROJECTS_HOST_DIR: projects 的 host 路径（可选）
+# - PUBLIC_PROJECTS_HOST_DIR: 公有 Documents/TinaIDE 项目的 host 路径（可选）
 
 # 检查必要的环境变量
 if [ -z "$NATIVE_LIB_DIR" ]; then
@@ -259,9 +260,9 @@ setup_hosts
 add_bind() {
     # $1: host path, $2: guest path (optional)
     if [ -n "$2" ]; then
-        ARGS="$ARGS -b $1:$2"
+        ARGS+=(-b "$1:$2")
     else
-        ARGS="$ARGS -b $1"
+        ARGS+=(-b "$1")
     fi
 }
 
@@ -291,20 +292,20 @@ bind_storage_dir() {
     fi
 }
 
-ARGS="-w ${WORK_DIR:-/}"
-ARGS="$ARGS -r $ROOTFS_PATH"
-ARGS="$ARGS -0"
+# Android's /system/bin/sh is mksh. Preserve each path as one argv element,
+# including spaces and glob characters in user-selected project directories.
+ARGS=(-w "${WORK_DIR:-/}" -r "$ROOTFS_PATH" -0)
 
 # --link2symlink: 将硬链接转换为符号链接（Android 文件系统限制）
-ARGS="$ARGS --link2symlink"
+ARGS+=(--link2symlink)
 
 # --kill-on-exit: 退出时杀死所有子进程
-ARGS="$ARGS --kill-on-exit"
+ARGS+=(--kill-on-exit)
 
 # --sysvipc: 在 proot 内部实现 System V IPC（shmget/semget/msgget）。
 # Android 内核不暴露这些 syscall，而 dbus 与 X11 客户端库会用到；
 # 缺少时表现为桌面组件启动即失败。注意：每个 proot 实例是独立 IPC namespace。
-ARGS="$ARGS --sysvipc"
+ARGS+=(--sysvipc)
 
 # 绑定设备与进程目录
 bind_dir_if_accessible "/dev"
@@ -348,6 +349,11 @@ if [ -n "$PROJECTS_HOST_DIR" ] && [ -d "$PROJECTS_HOST_DIR" ]; then
     bind_dir_if_accessible "$PROJECTS_HOST_DIR" "/projects"
 fi
 
+# 绑定公有项目目录。只暴露 Documents/TinaIDE，不把整个外部存储作为项目根。
+if [ -n "$PUBLIC_PROJECTS_HOST_DIR" ] && [ -d "$PUBLIC_PROJECTS_HOST_DIR" ]; then
+    bind_storage_dir "$PUBLIC_PROJECTS_HOST_DIR" "/external-projects"
+fi
+
 # 绑定 /proc/self/fd 到 /dev/fd
 # 注意：只绑定目录，不单独绑定 stdin/stdout/stderr
 if [ -d "/proc/self/fd" ]; then
@@ -357,10 +363,10 @@ fi
 # 设置 kernel release（用于兼容性，欺骗检测内核版本的程序）
 # 使用短选项 `-k`，避免 linker 误解析
 if [ -n "$KERNEL_RELEASE" ]; then
-    ARGS="$ARGS -k $KERNEL_RELEASE"
+    ARGS+=(-k "$KERNEL_RELEASE")
 else
     # 默认使用 5.4.0，这是一个常见的稳定版本
-    ARGS="$ARGS -k 5.4.0"
+    ARGS+=(-k 5.4.0)
 fi
 
 # 调试日志（仅当 PROOT_DEBUG=1 时输出）
@@ -378,7 +384,7 @@ if [ "$PROOT_DEBUG" = "1" ]; then
     debug "PROOT_LOADER32=${PROOT_LOADER32:-<unset>}"
     debug "TINA_PROOT__LD_PRELOAD_DIRECT=${TINA_PROOT__LD_PRELOAD_DIRECT:-<unset>}"
     debug "TINA_PROOT__LD_PRELOAD_LINKER=${TINA_PROOT__LD_PRELOAD_LINKER:-<unset>}"
-    debug "ARGS=$ARGS"
+    debug "ARGS=${ARGS[*]}"
     debug "Command: $*"
 fi
 
@@ -488,18 +494,18 @@ fi
 case "$LAUNCH_MODE" in
     direct)
         apply_tina_exec_ld_preload_for_mode "direct"
-        log_cmd "$PROOT_BIN $ARGS $*"
-        debug "Launching (direct): $PROOT_BIN $ARGS $*"
-        exec "$PROOT_BIN" $ARGS "$@"
+        log_cmd "$PROOT_BIN ${ARGS[*]} $*"
+        debug "Launching (direct): $PROOT_BIN ${ARGS[*]} $*"
+        exec "$PROOT_BIN" "${ARGS[@]}" "$@"
         ;;
     linker)
         apply_tina_exec_ld_preload_for_mode "linker"
-        log_cmd "$LINKER $PROOT_BIN $ARGS $*"
-        debug "Launching (linker): $LINKER $PROOT_BIN $ARGS $*"
+        log_cmd "$LINKER $PROOT_BIN ${ARGS[*]} $*"
+        debug "Launching (linker): $LINKER $PROOT_BIN ${ARGS[*]} $*"
         if [ -z "$LINKER" ] || [ ! -x "$LINKER" ]; then
             die "LINKER not set or not executable: $LINKER"
         fi
-        exec "$LINKER" "$PROOT_BIN" $ARGS "$@"
+        exec "$LINKER" "$PROOT_BIN" "${ARGS[@]}" "$@"
         ;;
     *)
         die "invalid PROOT_LAUNCH_MODE=$LAUNCH_MODE (expected: direct|linker|auto)"
