@@ -31,7 +31,9 @@ py -X utf8 tools/i18n/check_all.py --java-root feature/settings/src/main/java
 | 优先级 | 已有证据 | 建议及验收方法 |
 | --- | --- | --- |
 | P1：让反馈包能解释最近一次构建 | [OutputManager](../../feature/output/src/main/java/com/wuxianggujun/tinaide/output/OutputManager.kt) 保存有界内存历史；[LogExportUtils](../../core/logging/src/main/java/com/wuxianggujun/tinaide/core/logging/LogExportUtils.kt) 收集 `filesDir/build_logs/*.log`。未在 app、core、feature 的生产 Kotlin 源码找到该目录对应的写入端。其他日志源可能有片段，不等于构建输出一定已导出。 | 优先复用 [BuildProcessRunner](../../core/compile/src/main/java/com/wuxianggujun/tinaide/core/compile/BuildProcessRunner.kt) 的退出码、耗时和超时信息，区分主动取消；通过既有脱敏和大小限制导出最近摘要。分别制造语法错误、取消和超时，从导出的包判断三者，不默认记录源码或完整命令行。 |
-| P1：导入大工具链或 sysroot 时界面有阻塞风险 | [CompilerSettingsSection](../../feature/settings/src/main/java/com/wuxianggujun/tinaide/ui/compose/screens/settings/sections/CompilerSettingsSection.kt) 的两个文件选择回调在界面协程里查询 URI 并同步 `copyTo`；临时归档未在 `finally` 中清理。 | 参考同模块 [LogArchiveUpload](../../feature/settings/src/main/java/com/wuxianggujun/tinaide/ui/compose/screens/settings/sections/LogArchiveUpload.kt) 的 IO 和取消处理。用慢速文件提供器验证界面继续响应；模拟读流中断、校验失败和取消，确认没有残留本次导入的临时文件。 |
-| P2：Sysroot 状态看起来可操作 | 同一编译器设置页使用带箭头的 `SettingsClickableItem`，但 `onClick` 为空。 | 改用已有的 `SettingsDisplayItem`。检查此行没有点击语义，且上方真正用于切换 NDK Runtime 的入口仍可用。 |
+
+**2026-12-10 已处理的设置页问题**：[归档读取](../../feature/settings/src/main/java/com/wuxianggujun/tinaide/ui/compose/screens/settings/sections/PickedArchive.kt)在 IO 线程查询元数据、复制并关闭输入；只将完整的临时归档交给安装器，通过 `finally` 清理，不删除源文件。设置页不再允许同时发起第二次导入。Sysroot 状态现在复用只读展示行，切换仍走 NDK Runtime 选择器。
+
+回归：运行 `:feature:settings:testDebugUnitTest --tests '*CompilerArchiveStagingTest'`，覆盖完整多块复制、读到一半失败、校验失败、取消阻塞读取；厂商文档提供器若不响应线程中断，须等本次读取返回后才能结束复制。这不是对编译中断或整机性能的验收。
 
 [Issue #23](https://github.com/wuxianggujun/TinaIDE/issues/23) 的 [PRoot 记录](2026-12-08_proot-bootstrap-recovery.md) 和 [Git/Python 记录](2026-12-08_git-python-toolchain-recovery.md) 已区分修复与待复验项。原反馈缺少构建命令、退出码和同时段的系统终止记录；上述分析不能证明此次卡顿或编译中断由 Android 子进程限制造成。

@@ -39,8 +39,9 @@ import com.wuxianggujun.tinaide.ui.compose.screens.settings.ToolchainImportState
 import com.wuxianggujun.tinaide.ui.compose.screens.settings.components.SettingsCard
 import com.wuxianggujun.tinaide.ui.compose.screens.settings.components.SettingsCategoryTitle
 import com.wuxianggujun.tinaide.ui.compose.screens.settings.components.SettingsClickableItem
-import java.io.File
+import com.wuxianggujun.tinaide.ui.compose.screens.settings.components.SettingsDisplayItem
 import java.util.Locale
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
 
@@ -64,9 +65,6 @@ internal fun CompilerSettingsSection(viewModel: SettingsViewModel) {
     val toastRedeploying = stringResource(Strings.toast_redeploying)
     val toastDeployComplete = stringResource(Strings.toast_deploy_complete)
     val toastDeployFailedTemplate = stringResource(Strings.toast_deploy_failed)
-    val toastToolchainImporting = stringResource(Strings.toolchain_import_in_progress)
-    val toastToolchainImportSuccess = stringResource(Strings.toolchain_import_success)
-    val toastToolchainImportFailedTemplate = stringResource(Strings.toolchain_import_failed)
     val toastSysrootImporting = stringResource(Strings.sysroot_import_in_progress)
     val toastSysrootImportSuccessTemplate = stringResource(Strings.sysroot_import_success_with_profile)
     val toastSysrootImportFailedTemplate = stringResource(Strings.sysroot_import_failed)
@@ -86,12 +84,14 @@ internal fun CompilerSettingsSection(viewModel: SettingsViewModel) {
 
     // 工具链导入状态
     var toolchainImportState by remember { mutableStateOf<ToolchainImportState>(ToolchainImportState.Idle) }
+    var importingArchive by remember { mutableStateOf(false) }
 
     // 工具链导入文件选择器
     val toolchainImportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { uri ->
-        uri?.let {
+        if (uri != null && !importingArchive) {
+            importingArchive = true
             scope.launch {
                 val logs = mutableListOf<String>()
                 val logErrorTemplate = context.getString(Strings.toolchain_import_log_error)
@@ -102,22 +102,12 @@ internal fun CompilerSettingsSection(viewModel: SettingsViewModel) {
                     val logInstallStart = context.getString(Strings.toolchain_import_log_install_start)
                     val logInstallDone = context.getString(Strings.toolchain_import_log_install_done)
 
-                    // 获取文件信息
-                    val (fileName, fileSize) = context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-                        val nameIndex = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
-                        val sizeIndex = cursor.getColumnIndex(android.provider.OpenableColumns.SIZE)
-                        if (cursor.moveToFirst()) {
-                            val name = if (nameIndex >= 0) cursor.getString(nameIndex) else "toolchain-import.tar.gz"
-                            val size = if (sizeIndex >= 0) cursor.getLong(sizeIndex) else 0L
-                            name to size
-                        } else {
-                            "toolchain-import.tar.gz" to 0L
-                        }
-                    } ?: ("toolchain-import.tar.gz" to 0L)
+                    val metadata = queryArchiveMetadata(context, uri)
+                    val fileName = metadata.displayName ?: "toolchain-import.tar.gz"
+                    val fileSize = metadata.sizeBytes ?: 0L
 
                     // 确定文件类型
                     val fileType = CompilerSettingsSectionSupport.resolveArchiveFileType(fileName)
-                    val extension = CompilerSettingsSectionSupport.resolveArchiveExtension(fileName)
 
                     val timeLabel = java.text.SimpleDateFormat("HH:mm:ss", Locale.getDefault())
                         .format(java.util.Date())
@@ -128,7 +118,6 @@ internal fun CompilerSettingsSection(viewModel: SettingsViewModel) {
 
                     // 复制文件到临时目录
                     logs.add(context.getString(Strings.toolchain_import_log_copying))
-                    val tempFile = File(context.cacheDir, "toolchain-import-${System.currentTimeMillis()}$extension")
                     val targetPath = context.filesDir.absolutePath + "/toolchains"
 
                     toolchainImportState = ToolchainImportState.Importing(
@@ -137,23 +126,14 @@ internal fun CompilerSettingsSection(viewModel: SettingsViewModel) {
                         fileType = fileType,
                         targetPath = targetPath,
                         progress = 0.05f,
-                        currentStep = context.getString(Strings.toolchain_import_step_extracting),
+                        currentStep = context.getString(Strings.toolchain_import_log_copying),
                         logs = logs.toList()
                     )
 
-                    val inputStream = context.contentResolver.openInputStream(uri)
-                    inputStream?.use { input ->
-                        tempFile.outputStream().use { output ->
-                            input.copyTo(output)
-                        }
-                    }
-                    logs.add(context.getString(Strings.toolchain_import_log_copy_done, tempFile.absolutePath))
-
-                    // 开始导入
                     val toolchainManager = AndroidNativeToolchainManager(context)
-                    val toolchainId = toolchainManager.importFromFile(
-                        archiveFile = tempFile,
-                        onProgress = { progress ->
+                    val toolchainId = withStagedCompilerArchive(context.cacheDir, fileName, { context.openPickedArchive(uri) }) { archive ->
+                        logs.add(context.getString(Strings.toolchain_import_log_copy_done, archive.name))
+                        toolchainManager.importFromFile(archive) { progress ->
                             val currentStep = when {
                                 progress < 0.7f -> context.getString(Strings.toolchain_import_step_extracting)
                                 progress < 0.8f -> context.getString(Strings.toolchain_import_step_validating)
@@ -184,11 +164,8 @@ internal fun CompilerSettingsSection(viewModel: SettingsViewModel) {
                                 currentStep = currentStep,
                                 logs = newLogs
                             )
-                        }
-                    ).getOrThrow()
-
-                    tempFile.delete()
-                    logs.add(context.getString(Strings.toolchain_import_log_temp_cleanup))
+                        }.getOrThrow()
+                    }
 
                     // 切换到新导入的工具链
                     logs.add(context.getString(Strings.toolchain_import_log_switching))
@@ -205,6 +182,8 @@ internal fun CompilerSettingsSection(viewModel: SettingsViewModel) {
                         toolchainName = toolchainInfo?.name ?: context.getString(Strings.toolchain_unknown_name),
                         logs = logs
                     )
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
                 } catch (e: Exception) {
                     val rawMessage = e.message?.trim().orEmpty()
                     val errorMessage = when {
@@ -220,6 +199,8 @@ internal fun CompilerSettingsSection(viewModel: SettingsViewModel) {
                         error = errorMessage,
                         logs = logs
                     )
+                } finally {
+                    importingArchive = false
                 }
             }
         }
@@ -229,34 +210,21 @@ internal fun CompilerSettingsSection(viewModel: SettingsViewModel) {
     val sysrootImportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { uri ->
-        uri?.let {
+        if (uri != null && !importingArchive) {
+            importingArchive = true
             scope.launch {
                 try {
                     Toast.makeText(context, toastSysrootImporting, Toast.LENGTH_SHORT).show()
 
-                    // 获取文件名以确定扩展名
-                    val fileName = context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-                        val nameIndex = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
-                        if (cursor.moveToFirst() && nameIndex >= 0) cursor.getString(nameIndex) else null
-                    } ?: "sysroot-import.tar.gz"
-
-                    // 根据文件名确定扩展名
-                    val extension = CompilerSettingsSectionSupport.resolveArchiveExtension(fileName)
-
-                    val inputStream = context.contentResolver.openInputStream(uri)
-                    val tempFile = File(context.cacheDir, "sysroot-import-${System.currentTimeMillis()}$extension")
-                    inputStream?.use { input ->
-                        tempFile.outputStream().use { output ->
-                            input.copyTo(output)
-                        }
-                    }
+                    val fileName = queryArchiveMetadata(context, uri).displayName ?: "sysroot-import.tar.gz"
                     val sysrootManager = AndroidSysrootManager(context)
-                    val profileId = sysrootManager.importFromFile(
-                        archiveFile = tempFile,
-                        profileName = CompilerSettingsSectionSupport.resolveArchiveBaseName(fileName)
-                    ).getOrThrow()
+                    val profileId = withStagedCompilerArchive(context.cacheDir, fileName, { context.openPickedArchive(uri) }) { archive ->
+                        sysrootManager.importFromFile(
+                            archiveFile = archive,
+                            profileName = CompilerSettingsSectionSupport.resolveArchiveBaseName(fileName),
+                        ).getOrThrow()
+                    }
                     val activeProfile = sysrootManager.getActiveProfile()
-                    tempFile.delete()
                     Toast.makeText(
                         context,
                         String.format(
@@ -267,6 +235,8 @@ internal fun CompilerSettingsSection(viewModel: SettingsViewModel) {
                         Toast.LENGTH_LONG
                     ).show()
                     nativeEnvironmentRefreshKey++
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
                 } catch (e: Exception) {
                     val errorMessage = when {
                         e.message?.contains("invalid", ignoreCase = true) == true ->
@@ -278,6 +248,8 @@ internal fun CompilerSettingsSection(viewModel: SettingsViewModel) {
                         String.format(Locale.getDefault(), toastSysrootImportFailedTemplate, errorMessage),
                         Toast.LENGTH_LONG
                     ).show()
+                } finally {
+                    importingArchive = false
                 }
             }
         }
@@ -448,14 +420,13 @@ internal fun CompilerSettingsSection(viewModel: SettingsViewModel) {
         )
 
         // Sysroot 状态
-        SettingsClickableItem(
+        SettingsDisplayItem(
             title = stringResource(Strings.settings_sysroot_status),
             value = if (sysrootInstalled) {
                 stringResource(Strings.sysroot_status_installed)
             } else {
                 stringResource(Strings.sysroot_status_not_installed)
             },
-            onClick = { },
             showDivider = true
         )
 
@@ -463,6 +434,7 @@ internal fun CompilerSettingsSection(viewModel: SettingsViewModel) {
             title = stringResource(Strings.settings_import_toolchain),
             subtitle = stringResource(Strings.settings_import_toolchain_desc),
             onClick = { toolchainImportLauncher.launch("*/*") },
+            enabled = !importingArchive,
             showDivider = true
         )
 
@@ -470,6 +442,7 @@ internal fun CompilerSettingsSection(viewModel: SettingsViewModel) {
             title = stringResource(Strings.settings_import_sysroot),
             subtitle = stringResource(Strings.settings_import_sysroot_desc),
             onClick = { sysrootImportLauncher.launch("*/*") },
+            enabled = !importingArchive,
             showDivider = false
         )
     }

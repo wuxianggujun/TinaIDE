@@ -47,6 +47,7 @@ The page shows:
 The NDK Runtime selects the compiler sysroot and C++ headers, the libc++ version statically linked into command-line C++ executables, the `libc++_shared.so` used by NativeActivity/SDL shared libraries and APK export, and the headers visible to clangd.
 
 Toolchain archives can use tar.gz, tar.xz, or tar. Import extracts, validates, installs, registers, and activates the toolchain. Sysroots are imported separately.
+Both imports read the selected document in the background; neither needs all-files access. Import one archive at a time. If the document cannot be read, check access and select it again. If validation fails after copying, check the archive layout. The original file is not deleted.
 An imported sysroot must include `libc++_shared.so`, `libc++_static.a`, `libc++abi.a`, and the `libc++.a` linker script in every API directory.
 
 Changing the NDK Runtime does not change the selected run target. An NDK shared-library template may still run its test executable until you select the library target or SDL mode.

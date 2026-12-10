@@ -116,6 +116,8 @@ jobs:
             :core:apk-builder:testDebugUnitTest \
             :core:security:testDebugUnitTest :core:storage:testDebugUnitTest :core:git:testDebugUnitTest \
             :core:plugin:testDebugUnitTest :feature:help:testDebugUnitTest :feature:tutorial:testDebugUnitTest \
+            :feature:settings:testDebugUnitTest --tests "*CompilerArchiveStagingTest" --tests "*LogArchiveUploadTest" \
+            --tests "*PluginMarketplaceSectionSupportTest" --tests "*SettingsScreenSupportTest" \
             --no-daemon --configure-on-demand \
             -Dorg.gradle.internal.http.connectionTimeout=120000 \
             -Dorg.gradle.internal.http.socketTimeout=120000 \
