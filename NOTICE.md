@@ -55,6 +55,14 @@ TinaIDE 自有代码以 **GPL-3.0-or-later** 分发（见 `LICENSE` 与 `COPYRIG
 | ByteHook (com.bytedance:bytehook) | MIT；SDL 图形运行进程内 PLT/GOT hook，与 GPL-3.0 兼容 |
 | ARSCLib (io.github.reandroid:ARSCLib:1.3.8) | Apache-2.0；2026-11-01 核对 Maven POM。`core:apk-builder` 构建时移除其 Android/XML 平台桩类，保留资源解析实现 |
 
+### JVM 测试依赖
+
+RikkaHub embedded 的布局回归复用项目已有的 JUnit 4.13.2（EPL-1.0）、
+[Robolectric 4.13](https://github.com/robolectric/robolectric/blob/robolectric-4.13/LICENSE)
+（MIT；部分 Android 来源文件为 Apache-2.0）和 AndroidX Compose UI Test（Apache-2.0）。
+这些依赖仅通过 `testImplementation` 使用，不进入 APK 或 Release 运行时，
+无需为其增加 R8 keep 规则。JUnit 的 EPL-1.0 仅用于独立执行的测试工具。
+
 ## 三、随 APK 分发的 Android CMake
 
 arm64 与 x86_64 工具链通过独立 tools 层内置 **CMake / CTest / CPack 4.5.1**。

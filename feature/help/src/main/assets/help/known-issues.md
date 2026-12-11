@@ -111,6 +111,8 @@ TinaIDE 0.18.22 及更早版本在部分 Redmi / HyperOS 设备上部署 Android
 
 TinaIDE 已移除自研 AI。AI 聊天、模型和渠道配置由内嵌 RikkaHub 提供，请从编辑器侧边栏打开 RikkaHub 后在 RikkaHub 内完成配置。
 
+聊天布局按侧栏实际可用尺寸适配。横屏或分屏时，窄聊天面板通过聊天页左上角菜单打开历史记录，按返回键关闭历史记录后继续输入。输入法展开时可使用聊天面板右上角的收起键盘按钮。
+
 开发者本地编译时，如果 Gradle Problems report 中出现 `Using a Project object as a dependency notation has been deprecated`，需要先用 `--warning-mode all` 或 deprecation trace 确认来源。若调用栈指向 AGP `VariantDependenciesBuilder.createTestComponents`，这是 Android Gradle Plugin 内部告警，不影响 RikkaHub embedded Kotlin 编译结果。
 
 ### 插件市场
