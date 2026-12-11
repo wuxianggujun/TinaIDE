@@ -38,6 +38,8 @@ The public app retains plugin and package downloads, favorites, download history
 
 TinaIDE no longer implements a separate AI stack. Open embedded RikkaHub from the editor sidebar and configure providers, models, MCP, assistants, and API keys inside RikkaHub.
 
+The chat layout follows the space available to its sidebar pane. In landscape or split-screen mode, use the chat page's top-left menu to open history in a narrow pane, then press Back to close history and continue typing. When the keyboard is open, the pane's top-right button dismisses it.
+
 ## NDK shared-library output looks like the old template
 
 The template includes a shared library and a test executable. The default run configuration may execute the test target. Save the file, inspect the selected target, and choose SDL mode or the shared-library target when appropriate.

@@ -147,6 +147,18 @@ jobs:
             -Dorg.gradle.internal.http.socketTimeout=120000 \
             -Dorg.gradle.internal.repository.max.retries=4
 
+      - name: Run embedded chat pane layout regression tests
+        if: steps.scope.outputs.run_regression != 'false'
+        run: |
+          ./gradlew -Ptina.devAbi=arm64 -Ptina.buildProotFromSource=false \
+            :rikkahub:embedded:testDebugUnitTest \
+            --tests "me.rerere.rikkahub.ui.pages.chat.ChatNavigationLayoutTest" \
+            -I tools/testing/single-worker-tests.init.gradle \
+            --no-daemon --configure-on-demand --console=plain \
+            -Dorg.gradle.internal.http.connectionTimeout=120000 \
+            -Dorg.gradle.internal.http.socketTimeout=120000 \
+            -Dorg.gradle.internal.repository.max.retries=4
+
       - name: Upload regression failure reports
         if: ${{ failure() }}
         uses: actions/upload-artifact@v7
@@ -169,6 +181,8 @@ jobs:
             feature/tutorial/build/reports/tests/testDebugUnitTest/
             app/build/test-results/testArm64DebugUnitTest/
             app/build/reports/tests/testArm64DebugUnitTest/
+            external/rikkahub/embedded/build/test-results/testDebugUnitTest/
+            external/rikkahub/embedded/build/reports/tests/testDebugUnitTest/
           if-no-files-found: ignore
           retention-days: 14
 
