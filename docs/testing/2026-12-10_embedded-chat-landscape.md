@@ -40,3 +40,19 @@ RikkaHub 的 `ChatPage` 原先通过 `LocalWindowInfo.current.containerSize` 判
 本次验证真实的 Material 3 抽屉测量和交互；夹具用轻量输入组件隔离 RikkaHub 的数据库、服务和网络。它不代表完整聊天发送、IME 系统动画或所有设备的横屏交互已经验收。
 
 本地仅连接到模拟器，未安装本修复到真机，未执行完整 AI 会话端到端测试。后续设备验收应覆盖：侧栏进入聊天、竖横屏切换、输入法展开／收起、历史列表进入与返回、模型选择，以及已有草稿和会话保持。
+
+## 远端回归与完整 APK 验证补充
+
+- [PR #34](https://github.com/wuxianggujun/TinaIDE/pull/34) 的源码候选为 `cc19dda2d6563a590a7b6715bdeb392efd9b385f`，RikkaHub 子模块为 `b7953395e6155334737f27f55ae639389896ae28`，子模块提交已在远端分支可达。
+- [Core Regression Checks 48776742734](https://github.com/wuxianggujun/TinaIDE/actions/runs/48776742734) 的第二次运行全部成功，包括核心回归、宿主集成回归和新增的 embedded 聊天布局回归。第一次运行在测试开始前解析不到 `kotlin-dsl 6.6.4`；核对官方插件 marker 与实现 POM 均返回 HTTP 200 后，重跑同一提交通过。此结果不等于依赖服务的偶发解析故障已经修复。
+- 通过 `tools/cmake/install_host.py` 校验仓库内 CMake 4.5.1，并仅为当前构建进程补入 PATH 后，完整 `:app:assembleX86_64Debug` 构建成功；未修改系统 PATH、版本号或正式发布产物。
+
+```powershell
+py -X utf8 tools/cmake/install_host.py
+$env:PATH = "$PWD\build\cmake\host\cmake-4.5.1-windows-x86_64\bin;$env:PATH"
+.\gradlew.bat '-Ptina.devAbi=x86_64' :app:assembleX86_64Debug --no-daemon --console=plain
+```
+
+本地 APK 位于 `app/build/outputs/apk/x86_64/debug/TinaIDE-0.19.15-x86_64-debug.apk`，SHA-256 为 `864b9920c01b8def2fc85402979809a97c2328a292384ae64931f6d9e3c6341e`。版本字段仍为 `0.19.15 / 19171`，用于本次开发验证，不是公开 Release 中的 APK。构建日志保留在本地忽略目录 `build/test-verification/landscape-chat/assemble-x86_64-debug-cmake451.txt`。
+
+安装到 `emulator-5584`（x86_64）返回 `Success`，冷启动返回 `Status: ok`，进入首次依赖安装页，并观察到安装流程推进至内置 Clang 工具链阶段。随后模拟器前台被另一项正在运行的测试占用，本轮未继续操作其前台页面；因此仅确认完整 APK 安装、启动和初始化推进，尚未验收模拟器中的完整聊天页面、系统 IME 或真机交互。
