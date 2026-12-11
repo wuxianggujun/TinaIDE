@@ -55,4 +55,23 @@ $env:PATH = "$PWD\build\cmake\host\cmake-4.5.1-windows-x86_64\bin;$env:PATH"
 
 本地 APK 位于 `app/build/outputs/apk/x86_64/debug/TinaIDE-0.19.15-x86_64-debug.apk`，SHA-256 为 `864b9920c01b8def2fc85402979809a97c2328a292384ae64931f6d9e3c6341e`。版本字段仍为 `0.19.15 / 19171`，用于本次开发验证，不是公开 Release 中的 APK。构建日志保留在本地忽略目录 `build/test-verification/landscape-chat/assemble-x86_64-debug-cmake451.txt`。
 
-安装到 `emulator-5584`（x86_64）返回 `Success`，冷启动返回 `Status: ok`，进入首次依赖安装页，并观察到安装流程推进至内置 Clang 工具链阶段。随后模拟器前台被另一项正在运行的测试占用，本轮未继续操作其前台页面；因此仅确认完整 APK 安装、启动和初始化推进，尚未验收模拟器中的完整聊天页面、系统 IME 或真机交互。
+安装到 `emulator-5584`（x86_64）返回 `Success`，冷启动返回 `Status: ok`。依赖初始化完成后，在独立测试项目 `LandscapeChatCheck` 中验证：960×540px、240dpi 横屏下，聊天输入区与历史菜单可见，历史列表可打开，Back 后返回聊天。测试没有配置 AI 凭证或发送网络请求。
+
+## 2026-12-11：横屏刘海与小窗口的宿主安全区
+
+完整页面在 2700×1800px、240dpi 横屏下暴露出第二处问题：聊天内容宽度已恢复，但历史菜单和标题仍被挤出侧栏。宿主 `SwipeableDrawer` 只处理 `systemBars`，没有处理 `displayCutout`；Material 3 顶栏随后在 300dp 内容内部避让整块横向刘海。此时输入区正常、菜单却只剩几像素甚至消失。
+
+修复落在宿主 `SwipeableDrawer`：先用 `systemBars.union(displayCutout)` 建立安全区域，再在其中约束侧栏内容宽度；关闭时裁剪安全区域之外的残留，并将遮罩点击边界计入侧栏的水平安全偏移。复用 Compose 的 inset 消费机制，未清零 IME，也未改 RikkaHub 独立页面的顶栏默认值。本次不修改子模块指针。
+
+新增 `SwipeableDrawerInsetsTest`，向真实 Compose View 分发 `WindowInsetsCompat`，使用 Material 3 顶栏与文本输入夹具。旧代码下三项测试中一项失败，断言安全区起点 `expected 240px / actual 0px`；修复后四项测试与既有三项抽屉状态测试均通过，**7 tests / 0 failures / 0 errors / 0 skipped**。覆盖：
+
+1. 横屏左侧 240dp 刘海时，300dp 内容保持完整宽度，历史按钮处于内容内且可点击。
+2. IME 展开／收起保留避让和中文草稿，导航栏与键盘不重复留白。
+3. 刘海从左侧变为右侧后重新定位，关闭侧栏后内容完全不可见。
+4. 220dp 窄窗口中按安全区域收窄，历史入口与输入框仍可用。
+
+```powershell
+.\gradlew.bat :app:testArm64DebugUnitTest --tests "com.wuxianggujun.tinaide.ui.compose.components.SwipeableDrawerInsetsTest" --tests "com.wuxianggujun.tinaide.ui.compose.components.SwipeableDrawerStateTest" -I tools/testing/single-worker-tests.init.gradle --no-daemon --console=plain
+```
+
+本地失败／通过日志分别为 `build/test-verification/landscape-chat/host-insets-before.txt`、`host-insets-after.txt`，CI 增加同一组定向回归。单测输入夹具不等同于实际聊天发送或系统 IME 动画验收。

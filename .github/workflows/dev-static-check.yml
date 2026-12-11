@@ -147,6 +147,18 @@ jobs:
             -Dorg.gradle.internal.http.socketTimeout=120000 \
             -Dorg.gradle.internal.repository.max.retries=4
 
+      - name: Run drawer safe area and keyboard regression tests
+        if: steps.scope.outputs.run_regression != 'false'
+        run: |
+          ./gradlew -Ptina.devAbi=arm64 -Ptina.buildProotFromSource=false \
+            :app:testArm64DebugUnitTest \
+            --tests "*SwipeableDrawerInsetsTest" --tests "*SwipeableDrawerStateTest" \
+            -I tools/testing/single-worker-tests.init.gradle \
+            --no-daemon --configure-on-demand --console=plain \
+            -Dorg.gradle.internal.http.connectionTimeout=120000 \
+            -Dorg.gradle.internal.http.socketTimeout=120000 \
+            -Dorg.gradle.internal.repository.max.retries=4
+
       - name: Run embedded chat pane layout regression tests
         if: steps.scope.outputs.run_regression != 'false'
         run: |
