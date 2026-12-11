@@ -8,10 +8,12 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.MaterialTheme
@@ -27,11 +29,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -292,6 +296,9 @@ fun SwipeableDrawer(
 ) {
     val density = LocalDensity.current
     val edgeWidthPx = with(density) { edgeWidth.toPx() }
+    // The host owns system/cutout avoidance; descendants still receive IME insets.
+    val drawerInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
+    val drawerStartInsetPx = drawerInsets.getLeft(density, LocalLayoutDirection.current).toFloat()
     // 从 state 获取当前宽度，转换为 Dp
     val currentDrawerWidth = with(density) { state.drawerWidthPx.toDp() }
 
@@ -360,7 +367,7 @@ fun SwipeableDrawer(
                             }
                         )
                     }
-                    .pointerInput(state) {
+                    .pointerInput(state, drawerStartInsetPx) {
                         // 点击遮罩关闭
                         awaitPointerEventScope {
                             while (true) {
@@ -368,7 +375,7 @@ fun SwipeableDrawer(
                                 if (event.changes.any { it.pressed }) {
                                     val change = event.changes.first()
                                     // 如果点击在侧滑栏外部，关闭侧滑栏
-                                    if (change.position.x > state.offsetX) {
+                                    if (change.position.x > drawerStartInsetPx + state.offsetX) {
                                         change.consume()
                                         state.close()
                                     }
@@ -379,20 +386,25 @@ fun SwipeableDrawer(
             )
         }
 
-        // 侧滑栏
-        // 使用 systemBars 来同时处理状态栏和导航栏的安全区域
-        // 这样可以避免底部标签栏与系统小白条重叠
+        // Apply safe insets before constraining the pane to its content width. Otherwise a
+        // landscape cutout can consume most of the 300dp pane inside a nested TopAppBar.
         Box(
             modifier = Modifier
-                .offset { IntOffset((state.offsetX - state.drawerWidthPx).roundToInt(), 0) }
-                .width(currentDrawerWidth)
-                .fillMaxHeight()
-                .shadow(if (state.progress > 0f) 16.dp else 0.dp)
-                .background(MaterialTheme.colorScheme.surface)
-                .windowInsetsPadding(WindowInsets.systemBars)
-                .drawerDragGesture(state)
+                .fillMaxSize()
+                .windowInsetsPadding(drawerInsets)
+                .clipToBounds()
         ) {
-            drawerContent()
+            Box(
+                modifier = Modifier
+                    .offset { IntOffset((state.offsetX - state.drawerWidthPx).roundToInt(), 0) }
+                    .width(currentDrawerWidth)
+                    .fillMaxHeight()
+                    .shadow(if (state.progress > 0f) 16.dp else 0.dp)
+                    .background(MaterialTheme.colorScheme.surface)
+                    .drawerDragGesture(state)
+            ) {
+                drawerContent()
+            }
         }
     }
 }

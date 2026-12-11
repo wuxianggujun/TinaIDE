@@ -39,7 +39,7 @@ RikkaHub 的 `ChatPage` 原先通过 `LocalWindowInfo.current.containerSize` 判
 
 本次验证真实的 Material 3 抽屉测量和交互；夹具用轻量输入组件隔离 RikkaHub 的数据库、服务和网络。它不代表完整聊天发送、IME 系统动画或所有设备的横屏交互已经验收。
 
-本地仅连接到模拟器，未安装本修复到真机，未执行完整 AI 会话端到端测试。后续设备验收应覆盖：侧栏进入聊天、竖横屏切换、输入法展开／收起、历史列表进入与返回、模型选择，以及已有草稿和会话保持。
+首轮回归时本地仅连接到模拟器，未安装本修复到真机，未执行完整 AI 会话端到端测试。后续设备验收应覆盖：侧栏进入聊天、竖横屏切换、输入法展开／收起、历史列表进入与返回、模型选择，以及已有草稿和会话保持。完整页面与后续真机连接情况见下方补充记录。
 
 ## 远端回归与完整 APK 验证补充
 
@@ -55,4 +55,40 @@ $env:PATH = "$PWD\build\cmake\host\cmake-4.5.1-windows-x86_64\bin;$env:PATH"
 
 本地 APK 位于 `app/build/outputs/apk/x86_64/debug/TinaIDE-0.19.15-x86_64-debug.apk`，SHA-256 为 `864b9920c01b8def2fc85402979809a97c2328a292384ae64931f6d9e3c6341e`。版本字段仍为 `0.19.15 / 19171`，用于本次开发验证，不是公开 Release 中的 APK。构建日志保留在本地忽略目录 `build/test-verification/landscape-chat/assemble-x86_64-debug-cmake451.txt`。
 
-安装到 `emulator-5584`（x86_64）返回 `Success`，冷启动返回 `Status: ok`，进入首次依赖安装页，并观察到安装流程推进至内置 Clang 工具链阶段。随后模拟器前台被另一项正在运行的测试占用，本轮未继续操作其前台页面；因此仅确认完整 APK 安装、启动和初始化推进，尚未验收模拟器中的完整聊天页面、系统 IME 或真机交互。
+安装到 `emulator-5584`（x86_64）返回 `Success`，冷启动返回 `Status: ok`。依赖初始化完成后，在独立测试项目 `LandscapeChatCheck` 中验证：960×540px、240dpi 横屏下，聊天输入区与历史菜单可见，历史列表可打开，Back 后返回聊天。测试没有配置 AI 凭证或发送网络请求。
+
+## 2026-12-11：横屏刘海与小窗口的宿主安全区
+
+完整页面在 2700×1800px、240dpi 横屏下暴露出第二处问题：聊天内容宽度已恢复，但历史菜单和标题仍被挤出侧栏。宿主 `SwipeableDrawer` 只处理 `systemBars`，没有处理 `displayCutout`；Material 3 顶栏随后在 300dp 内容内部避让整块横向刘海。此时输入区正常、菜单却只剩几像素甚至消失。
+
+修复落在宿主 `SwipeableDrawer`：先用 `systemBars.union(displayCutout)` 建立安全区域，再在其中约束侧栏内容宽度；关闭时裁剪安全区域之外的残留，并将遮罩点击边界计入侧栏的水平安全偏移。复用 Compose 的 inset 消费机制，未清零 IME，也未改 RikkaHub 独立页面的顶栏默认值。本次不修改子模块指针。
+
+新增 `SwipeableDrawerInsetsTest`，向真实 Compose View 分发 `WindowInsetsCompat`，使用 Material 3 顶栏与文本输入夹具。旧代码下三项测试中一项失败，断言安全区起点 `expected 240px / actual 0px`；修复后四项测试与既有三项抽屉状态测试均通过，**7 tests / 0 failures / 0 errors / 0 skipped**。覆盖：
+
+1. 横屏左侧 240dp 刘海时，300dp 内容保持完整宽度，历史按钮处于内容内且可点击。
+2. IME 展开／收起保留避让和中文草稿，导航栏与键盘不重复留白。
+3. 刘海从左侧变为右侧后重新定位，关闭侧栏后内容完全不可见。
+4. 220dp 窄窗口中按安全区域收窄，历史入口与输入框仍可用。
+
+```powershell
+.\gradlew.bat :app:testArm64DebugUnitTest --tests "com.wuxianggujun.tinaide.ui.compose.components.SwipeableDrawerInsetsTest" --tests "com.wuxianggujun.tinaide.ui.compose.components.SwipeableDrawerStateTest" -I tools/testing/single-worker-tests.init.gradle --no-daemon --console=plain
+```
+
+本地失败／通过日志分别为 `build/test-verification/landscape-chat/host-insets-before.txt`、`host-insets-after.txt`，CI 增加同一组定向回归。单测输入夹具不等同于实际聊天发送或系统 IME 动画验收。
+
+### 完整 APK 与实际页面回归
+
+- 源码修复提交为 `88431a970`，见 [PR #35](https://github.com/wuxianggujun/TinaIDE/pull/35)。完整 x86_64 Debug 构建成功，APK SHA-256 为 `fd920d0ac810033186c95b8650baa5cf840ee3099300faa69fd03e7de5cf6212`，安装到模拟器返回 `Success`。
+- 在 2700×1800px、240dpi 横屏下，真实聊天页的 `Messages`、`New Chat`、`Chat Options`、`New Message` 和输入区均可见。历史图标边界恢复为 `[384,66][420,102]`；打开历史后 `Search Chats`、`Chat History` 可见，Back 后恢复聊天页。
+- 恢复 960×540px 手机横屏后，同样验证菜单、输入区、历史与 Back 返回。随后执行 `wm size reset` 并恢复 `user_rotation=0`、`accelerometer_rotation=1`。未变更模拟器 density。
+- 页面证据保存在忽略目录：`tablet-safe-insets.xml/.png`、`tablet-safe-history.xml`、`tablet-safe-after-back.xml`、`phone-safe-insets.xml`、`phone-safe-history.xml`、`phone-safe-after-back.xml`。未配置 AI 凭证或发送会话请求，实际系统 IME 动画仍未验收。
+- 维护检查、i18n 检查、5 项 CI 分类器测试、`git diff --check` 通过；新增源文件和文档使用 UTF-8 无 BOM。
+- 源码修复提交 `88431a970` 的 [Core Regression Checks 48807427210](https://github.com/wuxianggujun/TinaIDE/actions/runs/48807427210) 全部通过，耗时约 13 分 15 秒。此后补充的是验收记录，未继续修改生产源码。
+
+### 真机保护与验证边界
+
+真机曾通过无线 ADB 连接，设备为 PMS110、Android 17、ARM64。只读核验确认其他应用正在使用，为保护用户小窗口，未启动主显示屏上的测试 Activity，未修改真机分辨率、density、旋转或现有 TinaIDE 的数据／启用状态。
+
+通过忽略目录中的临时 Gradle init script，将本地测试包的 `applicationId` 单独设为 `com.wuxianggujun.tinaide.landscapetest`，完整 ARM64 Debug 构建成功，版本字段为 `0.19.15 / 19172`，SHA-256 为 `0064a8fe227862d2b3c1a6565ddf86da4c14325bb7c2401b1e1d0cca2d63fd40`。隔离只作用于本地验证包，不修改产品构建配置或正式发布资产。
+
+计划将该包运行在独立虚拟显示屏。安装传输期间无线 ADB 连接断开，随后设备列表及 mDNS 均无真机，安装未获得 `Success`；因此不能确认安装完成，也未执行真机界面测试。重新连接后应先检查该独立包的安装状态，并保持小窗口与主显示屏不变，再完成隔离显示屏验证。
