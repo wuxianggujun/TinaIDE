@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="debug_error_native_archive_invalid">Bundled debugger verification failed. Reinstall TinaIDE using a complete APK.</string>
+    <string name="debug_error_native_install_failed">Could not install the bundled debugger. Check available app storage and try again.</string>
+</resources>

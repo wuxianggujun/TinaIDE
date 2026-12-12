@@ -59,6 +59,26 @@ class LldbDebuggerTest {
         } finally { debugger.close() }
     }
 
+    @Test fun nativeSetupCommandsRunBeforeTheSessionIsReady() = runBlocking {
+        val process = FakeProcess()
+        val debugger = LldbDebugger("lldb", setupCommands = listOf("settings set target.disable-aslr false")) { _, _, _ -> process }
+        try {
+            debugger.start("main", workingDirectory = "/").getOrThrow()
+            assertThat(process.receivedCommands.last()).isEqualTo("settings set target.disable-aslr false")
+        } finally { debugger.close() }
+    }
+
+    @Test fun rejectedSetupCommandFailsStartupAndClosesTheProcess() = runBlocking {
+        val process = FakeProcess()
+        val debugger = LldbDebugger("lldb", setupCommands = listOf("invalid setup")) { _, _, _ -> process }
+        try {
+            val result = debugger.start("main", workingDirectory = "/")
+            assertThat(result.exceptionOrNull()).hasMessageThat().contains("error: unsupported setting")
+            assertThat(process.isRunning()).isFalse()
+            assertThat(debugger.sendCommand("run").isFailure).isTrue()
+        } finally { debugger.close() }
+    }
+
     private class ByteStream : InputStream() {
         private val bytes = LinkedBlockingQueue<Int>()
         fun offer(text: String) { text.toByteArray(Charsets.UTF_8).forEach { bytes.put(it.toInt() and 255) } }
@@ -79,10 +99,12 @@ class LldbDebuggerTest {
         private var prompt = "(lldb) "
         @Volatile private var running = true
         val hanging = CompletableDeferred<Unit>()
+        val receivedCommands = mutableListOf<String>()
         override val stdin: OutputStream = object : ByteArrayOutputStream() {
             override fun flush() {
                 val command = toString("UTF-8").trimEnd('\n')
                 reset()
+                receivedCommands += command
                 when {
                     command.startsWith("settings set prompt ") -> {
                         prompt = command.substringAfter("settings set prompt ").trim('"')
@@ -91,6 +113,7 @@ class LldbDebuggerTest {
                     command == "unicode" -> stdout.offer("中文🙂 (lldb) is target output\n$prompt")
                     command == "hang" -> hanging.complete(Unit)
                     command == "exit" -> stdout.close()
+                    command == "invalid setup" -> stdout.offer("error: unsupported setting\n$prompt")
                     else -> stdout.offer(prompt)
                 }
             }

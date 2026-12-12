@@ -51,7 +51,9 @@ PRoot 的 Linux 库不能直接链接进 Android/Bionic 程序。启用本集成
 
 ## 自动准备本机工具
 
-Android 原生 CLI 和辅助工具快照随对应 ABI APK 分发。维护时从 Termux 官方 HTTPS 仓库固定 git、curl、zip、unzip、pkg-config 及其依赖的版本、大小和 SHA-256，打包为 `helpers.tar`；手机首次准备会校验归档和各个 Debian 包后解压，不访问可能下架旧版本的滚动仓库，也不执行安装脚本。工具快照每个 ABI 约 21 MB，保留包内许可。应用管理 `files/vcpkg` 下的工具、ports 快照和缓存，用户无需填写这些路径；库源码与 ports 更新仍按需联网。
+Android 原生 CLI、辅助工具和固定版本的完整 ports 源码归档随 APK 分发。维护时从 Termux 官方 HTTPS 仓库固定 git、curl、zip、unzip、pkg-config 及其依赖的版本、大小和 SHA-256，打包为 `helpers.tar`；手机首次准备会校验归档和各个 Debian 包后解压，不访问可能下架旧版本的滚动仓库，也不执行安装脚本。工具快照每个 ABI 约 21 MB，保留包内许可；两个 ABI 共用约 5.5 MB 的 `vcpkg/sources.tar_gz`，其 revision 和 SHA-256 与 `catalog.json` 一致。应用管理 `files/vcpkg` 下的工具、ports 快照和缓存，用户无需填写这些路径。
+
+首次使用内置版本只校验并解压，不联网下载 vcpkg 本体，也不在手机重新编译或 bootstrap vcpkg CLI。再次使用会复用已就绪的源码和工具。用户主动更新目录后，新版本仍按需下载并缓存；各依赖库的源码、缺失的 Git 对象或特定 baseline 不在 ports 归档内，缺少缓存时仍需网络，随后由当前工具链编译依赖库。
 
 目录更新直接从归档读取元数据，校验全部条目的大小、路径和类型后发布索引，不提前展开完整仓库；取消或失败保留旧列表和工具。安装阶段复用已校验的归档，再准备完整源码。应用内置目录可离线浏览；更新目录不会改写项目已有 `builtin-baseline`、features 或 overrides。
 
@@ -73,7 +75,7 @@ python tools/vcpkg/build_android_tool.py \
   --build-dir tools/vcpkg/build/arm64 --output-dir tools/vcpkg/build/arm64-package
 ```
 
-通过 `tools/vcpkg/sync_runtime.py` 将产物、许可和构建信息同步到对应 ABI assets，同时生成必需的辅助工具快照；已有 CLI 仅刷新辅助工具时使用 `--refresh-helpers`。使用 `verify_runtime.py` 校验快照、包哈希与 ELF 依赖闭包。`sync_catalog.py` 同步离线目录。
+通过 `tools/vcpkg/sync_runtime.py` 将产物、许可和构建信息同步到对应 ABI assets，同时生成必需的辅助工具快照；已有 CLI 仅刷新辅助工具时使用 `--refresh-helpers`。使用 `verify_runtime.py` 校验快照、包哈希与 ELF 依赖闭包。`sync_catalog.py` 同步离线目录、MIT 许可和对应的 `sources.tar_gz`；须一起提交，避免目录 revision 与归档不一致。扩展名使用 `.tar_gz`，防止 AAPT 预处理 `.gz` 改变字节或资源名。
 CMake、Ninja、clang 复用当前工具链。本集成设置 `VCPKG_FORCE_SYSTEM_BINARIES=1`，避免下载 Linux/glibc 宿主程序。
 编译并发沿用运行配置；原生子进程直接使用 Android 系统 shell，不需要手工创建 `/bin/sh` 映射。
 

@@ -7,7 +7,7 @@ TinaIDE 自有代码以 **GPL-3.0-or-later** 分发（见 `LICENSE` 与 `COPYRIG
 分发 TinaIDE 或其衍生作品时，必须保留本文件、`LICENSE`、
 `docs/third-party-notices/` 下的许可证文本，以及各组件源码内的原始版权声明。
 
-最后定点核验：2026-12-03（CMake 4.5.1；RikkaHub 许可、预览资源及 ARSCLib 保留 2026-11-01 的核验记录；非全依赖重新审计）
+最后定点核验：2026-12-12（新增独立 Android LLDB 21.1.8；CMake 4.5.1 保留 2026-12-03 记录；RikkaHub 许可、预览资源及 ARSCLib 保留 2026-11-01 的记录；非全依赖重新审计）
 
 ## 一、仓库内嵌源码（external/、libs/）
 
@@ -73,6 +73,16 @@ CMake 采用 **BSD-3-Clause**，与 GPL-3.0 兼容；原文见
 源码版本、下载校验与 Android 适配记录见
 [`docs/licensing/cmake-runtime-review.md`](docs/licensing/cmake-runtime-review.md)。
 
+### 独立 Android LLDB 21.1.8
+
+arm64 与 x86_64 APK 还包含按需解压的 **LLDB / lldb-server / liblldb** 和 Clang resource headers。
+它们来自 LLVM 21.1.8，采用 **Apache-2.0 with LLVM Exception**，与 GPL-3.0 兼容。
+归档保留 `share/licenses/llvm/{llvm,clang,lldb}/LICENSE.TXT` 和静态链接的 NDK 运行库声明
+`share/licenses/ndk/{NOTICE,NOTICE.toolchain}`；不包含 Python 运行库。
+固定源码哈希、Android 适配与重建方法见
+[`docs/licensing/native-debugger-runtime-review.md`](docs/licensing/native-debugger-runtime-review.md) 和
+[`tools/debugger/README.md`](tools/debugger/README.md)。
+
 ## 四、运行时下载的组件（不随 APK 分发）
 
 下列内容由用户在运行时按需下载，不属于本程序的分发范围，各自适用其原始许可证：
@@ -122,7 +132,7 @@ Release 页附精确提交与递归检出命令；GitHub 自动 source ZIP 不�
 
 ## 可选 vcpkg 工具
 
-APK 包含按 ABI 编译的 Android 原生 vcpkg CLI 和可离线浏览的 ports 元数据目录；完整 ports 源码和配套工具按需下载。
+APK 包含按 ABI 编译的 Android 原生 vcpkg CLI、配套工具、可离线浏览的 ports 元数据以及对应版本的完整 ports 源码归档。首次使用校验并解压内置版本；主动更新 ports 或下载缺失的依赖库源码时才需要网络。
 [vcpkg](https://github.com/microsoft/vcpkg) 与 [vcpkg-tool](https://github.com/microsoft/vcpkg-tool)
 采用 MIT 许可，与 GPL-3.0 兼容；构建脚本随输出保留上游 LICENSE.txt、NOTICE.txt 与对应源码提交。
 Termux 辅助工具从官方仓库按固定 SHA-256 获取，并以校验后的 Debian 数据包快照随对应 ABI APK 分发，保留包内许可；来源和范围见 [vcpkg 运行时许可记录](docs/licensing/vcpkg-runtime-review.md)。用户通过 ports 安装的库各有许可证，

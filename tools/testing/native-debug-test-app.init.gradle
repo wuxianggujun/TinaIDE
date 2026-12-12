@@ -1,0 +1,10 @@
+// Keep debugger device checks separate from the user's installed TinaIDE.
+allprojects { candidate ->
+    candidate.plugins.withId('com.android.application') {
+        if (candidate.path == ':app') {
+            candidate.android.buildTypes.named('debug') {
+                applicationIdSuffix = '.nativedebugtest'
+            }
+        }
+    }
+}

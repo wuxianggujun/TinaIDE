@@ -5,6 +5,7 @@ import argparse
 import hashlib
 import json
 import re
+import shutil
 import tarfile
 import urllib.request
 from pathlib import Path
@@ -54,6 +55,8 @@ def main() -> None:
     args.output.write_text(json.dumps({"revision": revision, "archiveSha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
                                        "ports": sorted(ports, key=lambda port: port["name"])}, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")
     args.output.with_name("ports-LICENSE.txt").write_bytes(license_file)
+    # Avoid AAPT treating .gz as a preprocessed resource and changing its bytes.
+    shutil.copyfile(archive, args.output.with_name("sources.tar_gz"))
     print(json.dumps({"revision": revision, "ports": len(ports), "bytes": args.output.stat().st_size}))
 
 
