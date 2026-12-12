@@ -81,7 +81,10 @@ def main() -> None:
         "version": VERSION, "abi": args.abi, "androidApi": 28,
         "source": f"https://github.com/llvm/llvm-project/releases/tag/llvmorg-{VERSION}",
         "sourceSha256": SOURCE_SHA256, "python": False, "stl": "c++_static", "pageSize": 16384,
-        "androidAdaptations": ["app-private PIE launch through system linker before ptrace exec"],
+        "androidAdaptations": [
+            "app-private PIE launch through system linker before ptrace exec",
+            "direct linker auxv detection and main PIE rebasing from linker rendezvous",
+        ],
         "sha256": {str(p.relative_to(install)).replace('\\', '/'): hashlib.sha256(p.read_bytes()).hexdigest()
                    for p in install.rglob('*') if p.is_file()},
     }

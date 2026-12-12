@@ -144,7 +144,7 @@ def patch_linker_symbols(source: Path) -> None:
       if (!symbol)
         symbol = module->FindFirstSymbolWithNameAndType(ConstString("_r_debug"));
       if (symbol) {
-        addr_t address = symbol->GetAddress().GetLoadAddress(target);
+        addr_t address = symbol->GetAddress().GetLoadAddress(&target);
         if (address != LLDB_INVALID_ADDRESS)
           return address;
       }

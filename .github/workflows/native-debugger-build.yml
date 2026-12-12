@@ -43,12 +43,25 @@ jobs:
         run: python3 -m unittest discover -s tools/debugger -p 'test_*.py'
       - name: Prepare verified LLVM sources
         run: python3 tools/debugger/download_sources.py
+      - name: Restore pinned host TableGen
+        id: host-tools
+        uses: actions/cache/restore@v4
+        with:
+          path: build/debugger/host/bin
+          key: ${{ runner.os }}-${{ runner.arch }}-lldb-tablegen-21.1.8-${{ hashFiles('tools/debugger/build_host_tools.py') }}
       - name: Build host TableGen
+        if: steps.host-tools.outputs.cache-hit != 'true'
         run: |
           python3 tools/debugger/build_host_tools.py \
             --source build/debugger/source/llvm-project-21.1.8.src \
             --build-dir build/debugger/host --ninja /usr/bin/ninja \
             --cc /usr/bin/gcc --cxx /usr/bin/g++ --jobs 3
+      - name: Cache pinned host TableGen
+        if: steps.host-tools.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: build/debugger/host/bin
+          key: ${{ steps.host-tools.outputs.cache-primary-key }}
       - name: Cross compile Android LLDB and server
         run: |
           python3 tools/debugger/build_android.py \
