@@ -31,6 +31,7 @@ def main() -> None:
     parser.add_argument("--cmake", default="cmake")
     parser.add_argument("--ninja", type=Path, required=True)
     parser.add_argument("--jobs", type=int, default=2)
+    parser.add_argument("--compiler-launcher", help="Optional compiler cache executable, for example ccache")
     args = parser.parse_args()
     source, build, install = args.source.resolve(), args.build_dir.resolve(), args.install_dir.resolve()
     prepare_sources(source)
@@ -63,6 +64,9 @@ def main() -> None:
         f"-DLLDB_TABLEGEN={(args.host_tools.resolve() / ('lldb-tblgen.exe' if os.name == 'nt' else 'lldb-tblgen')).as_posix()}",
         f"-DCMAKE_INSTALL_PREFIX={install.as_posix()}",
     ]
+    if args.compiler_launcher:
+        options += [f"-DCMAKE_C_COMPILER_LAUNCHER={args.compiler_launcher}",
+                    f"-DCMAKE_CXX_COMPILER_LAUNCHER={args.compiler_launcher}"]
     run([args.cmake, "-S", str(source / "llvm"), "-B", str(build), "-G", "Ninja", *options])
     run([args.cmake, "--build", str(build), "--target", "lldb", "lldb-server", "--parallel", str(args.jobs)])
     install.mkdir(parents=True, exist_ok=True)
@@ -83,7 +87,7 @@ def main() -> None:
         "sourceSha256": SOURCE_SHA256, "python": False, "stl": "c++_static", "pageSize": 16384,
         "androidAdaptations": [
             "app-private PIE launch through system linker before ptrace exec",
-            "direct linker auxv detection and main PIE rebasing from linker rendezvous",
+            "direct linker auxv detection and main PIE rebasing from ELF mappings at linker rendezvous",
             "explicit command completion prompt on App pipes without changing inferior stdio",
         ],
         "sha256": {str(p.relative_to(install)).replace('\\', '/'): hashlib.sha256(p.read_bytes()).hexdigest()

@@ -5,7 +5,84 @@ from pathlib import Path
 def prepare_sources(source: Path) -> None:
     patch_launcher(source)
     patch_linker_symbols(source)
+    patch_linker_mappings(source)
     patch_pipe_prompt(source)
+
+
+def patch_linker_mappings(source: Path) -> None:
+    """Rebase from the actual ELF mapping even when linker private symbols are stripped."""
+    directory = source / "lldb/source/Plugins/DynamicLoader/POSIX-DYLD"
+    header = directory / "DynamicLoaderPOSIXDYLD.h"
+    text = header.read_text(encoding="utf-8")
+    if "RebaseAndroidExecutable" not in text:
+        text = text.replace("  bool m_android_linker_launch = false;",
+                            "  bool m_android_linker_launch = false;\n  void RebaseAndroidExecutable();", 1)
+        header.write_text(text, encoding="utf-8", newline="\n")
+    path = directory / "DynamicLoaderPOSIXDYLD.cpp"
+    text = path.read_text(encoding="utf-8")
+    if "void DynamicLoaderPOSIXDYLD::RebaseAndroidExecutable" in text:
+        return
+    helper = """void DynamicLoaderPOSIXDYLD::RebaseAndroidExecutable() {
+#if defined(__ANDROID__)
+  if (!m_android_linker_launch || m_load_offset != LLDB_INVALID_ADDRESS)
+    return;
+  ModuleSP executable = GetTargetExecutable();
+  ObjectFile *object = executable ? executable->GetObjectFile() : nullptr;
+  Address file_base = object ? object->GetBaseAddress() : Address();
+  if (!file_base.IsValid())
+    return;
+  MemoryRegionInfos regions;
+  if (m_process->GetMemoryRegions(regions).Fail())
+    return;
+  const std::string executable_path = executable->GetFileSpec().GetPath();
+  for (const MemoryRegionInfo &region : regions) {
+    if (region.GetName().IsEmpty() ||
+        FileSpec(region.GetName().GetCString()).GetFilename() !=
+            executable->GetFileSpec().GetFilename() ||
+        !llvm::sys::fs::equivalent(executable_path, region.GetName().GetCString()))
+      continue;
+    const addr_t base = region.GetRange().GetRangeBase();
+    char magic[4];
+    Status error;
+    if (m_process->ReadMemory(base, magic, sizeof(magic), error) != sizeof(magic) ||
+        std::memcmp(magic, "\\177ELF", sizeof(magic)) != 0)
+      continue;
+    // Resolve the real executable before reading its DT_DEBUG entry. This also
+    // works on production devices without the linker's private r_debug symbol.
+    m_load_offset = base - file_base.GetFileAddress();
+    UpdateLoadedSections(executable, LLDB_INVALID_ADDRESS, m_load_offset, true);
+    ModuleList modules;
+    modules.Append(executable);
+    m_process->GetTarget().ModulesDidLoad(modules);
+    return;
+  }
+#endif
+}
+
+"""
+    text = text.replace("void DynamicLoaderPOSIXDYLD::RefreshModules() {",
+                        helper + "void DynamicLoaderPOSIXDYLD::RefreshModules() {\n  RebaseAndroidExecutable();", 1)
+    text = text.replace("void DynamicLoaderPOSIXDYLD::LoadAllCurrentModules() {",
+                        "void DynamicLoaderPOSIXDYLD::LoadAllCurrentModules() {\n  RebaseAndroidExecutable();", 1)
+    old = """  if (m_android_linker_launch && executable) {
+    Status error;
+    addr_t bias = m_process->ReadPointerFromMemory(
+        m_rendezvous.GetLinkMapAddress(), error);
+    if (error.Success()) {
+      m_load_offset = bias;
+      UpdateLoadedSections(executable, m_rendezvous.GetLinkMapAddress(),
+                           bias, true);
+      ModuleList modules;
+      modules.Append(executable);
+      m_process->GetTarget().ModulesDidLoad(modules);
+    }
+  }
+"""
+    if text.count(old) != 2:
+        raise ValueError("Unexpected LLDB main module rebasing source")
+    text = text.replace(old, "")
+    text = text.replace('#include <cstdlib>', '#include <cstdlib>\n#include <cstring>\n#include "llvm/Support/FileSystem.h"', 1)
+    path.write_text(text, encoding="utf-8", newline="\n")
 
 
 def patch_pipe_prompt(source: Path) -> None:

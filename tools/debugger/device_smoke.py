@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import io
 import json
 import os
@@ -124,9 +125,13 @@ def main() -> None:
     adb = [args.adb, "-s", args.serial]
 
     def shell(command: list[str], payload: bytes | None = None) -> str:
-        return subprocess.run(adb + ["shell", shlex.join(command)], input=payload,
-                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True,
-                              timeout=30).stdout.decode("utf-8")
+        completed = subprocess.run(adb + ["shell", "-T", shlex.join(command)], input=payload,
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                   timeout=60 if payload is not None else 30)
+        if completed.returncode:
+            raise RuntimeError(f"Device command failed ({completed.returncode}): {shlex.join(command)}\n"
+                               + completed.stderr.decode("utf-8", errors="replace"))
+        return completed.stdout.decode("utf-8")
 
     shell(["run-as", args.package, "id"])
     abi = shell(["getprop", "ro.product.cpu.abi"]).strip()
@@ -148,13 +153,15 @@ def main() -> None:
                     "-Wl,-z,max-page-size=16384", str(source), "-o", str(local / "inferior")],
                    check=True, timeout=30)
     payload = io.BytesIO()
-    with tarfile.open(fileobj=payload, mode="w") as archive:
+    with tarfile.open(fileobj=payload, mode="w:gz", compresslevel=1) as archive:
         for directory in ("bin", "lib"):
             archive.add(install / directory, arcname=directory)
         archive.add(source, arcname="project with spaces/sample.c")
         archive.add(local / "inferior", arcname="project with spaces/inferior")
-    setup = f"mkdir -p {shlex.quote(remote)} && cd {shlex.quote(remote)} && tar -xf -"
-    shell(["run-as", args.package, "sh", "-c", setup], payload.getvalue())
+    # Some Windows adb builds read stdin in text mode and truncate at byte 0x1a.
+    # An ASCII transport preserves ELF bytes without writing shared device files.
+    setup = f"mkdir -p {shlex.quote(remote)} && cd {shlex.quote(remote)} && base64 -d | tar -xzf -"
+    shell(["run-as", args.package, "sh", "-c", setup], base64.b64encode(payload.getvalue()))
 
     environment = {"LD_LIBRARY_PATH": remote + "/lib", "LLDB_DEBUGSERVER_PATH": remote + "/bin/lldb-server",
                    "TINAIDE_LLDB_LINKER64": "1", "TINAIDE_LLDB_PIPE_MODE": "1",
@@ -174,7 +181,7 @@ def main() -> None:
     arguments = ["/system/bin/linker64", remote + "/bin/lldb", "--no-use-colors", "--no-lldbinit",
                  "--file", program, "--", "argument with spaces", "--wait"]
     launch = f"cd {shlex.quote(remote)} && exec " + shlex.join(["env"] + [f"{k}={v}" for k, v in environment.items()] + arguments)
-    session = Dialogue(adb + ["shell", shlex.join(["run-as", args.package, "sh", "-c", launch])], local / "lldb.txt")
+    session = Dialogue(adb + ["shell", "-T", shlex.join(["run-as", args.package, "sh", "-c", launch])], local / "lldb.txt")
     try:
         session.wait_prompt()
         token = f"__tina_smoke_{uuid.uuid4().hex}__"
@@ -207,7 +214,8 @@ def main() -> None:
         paused = session.wait_prompt()
         if "SIGINT" not in paused or "sum=12 arg=argument with spaces env=environment with spaces 中文🙂" not in paused:
             raise AssertionError(paused)
-        session.command("process kill", r"exited")
+        session.command("process kill")
+        session.command("process status", r"exited")
         session.command('settings set target.run-args "argument with spaces"')
         session.command("run", r"stop reason = breakpoint")
         session.command("breakpoint disable")
@@ -223,7 +231,7 @@ def main() -> None:
         if session.inferior_pid is not None:
             try:
                 shell(["run-as", args.package, "kill", "-9", session.inferior_pid])
-            except subprocess.CalledProcessError:
+            except RuntimeError:
                 pass  # The debugger may already have reaped this specific child.
         session.close()
 
