@@ -132,7 +132,7 @@ Release 页附精确提交与递归检出命令；GitHub 自动 source ZIP 不�
 
 ## 可选 vcpkg 工具
 
-APK 包含按 ABI 编译的 Android 原生 vcpkg CLI 和可离线浏览的 ports 元数据目录；完整 ports 源码和配套工具按需下载。
+APK 包含按 ABI 编译的 Android 原生 vcpkg CLI、配套工具、可离线浏览的 ports 元数据以及对应版本的完整 ports 源码归档。首次使用校验并解压内置版本；主动更新 ports 或下载缺失的依赖库源码时才需要网络。
 [vcpkg](https://github.com/microsoft/vcpkg) 与 [vcpkg-tool](https://github.com/microsoft/vcpkg-tool)
 采用 MIT 许可，与 GPL-3.0 兼容；构建脚本随输出保留上游 LICENSE.txt、NOTICE.txt 与对应源码提交。
 Termux 辅助工具从官方仓库按固定 SHA-256 获取，并以校验后的 Debian 数据包快照随对应 ABI APK 分发，保留包内许可；来源和范围见 [vcpkg 运行时许可记录](docs/licensing/vcpkg-runtime-review.md)。用户通过 ports 安装的库各有许可证，

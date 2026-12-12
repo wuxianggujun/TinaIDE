@@ -71,7 +71,7 @@ jobs:
 
       - name: Restore tina-toolchain assets
         if: steps.scope.outputs.run_regression != 'false'
-        run: bash tools/ci/restore-tina-toolchain-assets.sh arm64
+        run: bash tools/ci/restore-tina-toolchain-assets.sh arm64 x86_64
 
       - name: Set up JDK 17
         if: steps.scope.outputs.run_regression != 'false'

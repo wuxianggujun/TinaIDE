@@ -31,8 +31,9 @@ class NativeDebugSessionSmokeTest {
         assumeTrue("Pass nativeDebugDirectory from device_smoke.py", directory != null)
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         assertTrue("Use the disposable native debug test package", context.packageName.endsWith(".nativedebugtest"))
-        val fixture = File(directory!!).canonicalFile
-        assertTrue("Fixture must be private to the test package", fixture.toPath().startsWith(context.filesDir.canonicalFile.toPath()))
+        // Keep the path embedded by the compiler; canonicalize only for the ownership check.
+        val fixture = File(directory!!).absoluteFile
+        assertTrue("Fixture must be private to the test package", fixture.canonicalFile.toPath().startsWith(context.filesDir.canonicalFile.toPath()))
         val program = File(fixture, "project with spaces/inferior")
         val source = File(program.parentFile, "sample.c")
         assertTrue(program.isFile && source.isFile)
@@ -45,7 +46,7 @@ class NativeDebugSessionSmokeTest {
         val toolchainDirectory = ToolchainConfigManager(context).getToolchainDir(toolchainId)
         assertTrue(File(toolchainDirectory, "bin").mkdirs())
         val breakpoints = BreakpointStore()
-        val breakpoint = breakpoints.add(source.absolutePath, line = 5)
+        val breakpoint = breakpoints.add(source.absolutePath, line = 5) // Store uses zero-based lines; return is line 6.
         val service = DebugSessionService(context, proot, breakpoints)
         val output = StringBuffer()
         val collector = launch(start = CoroutineStart.UNDISPATCHED) {

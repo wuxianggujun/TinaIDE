@@ -23,11 +23,12 @@ A command timeout or unexpected stdout closure ends the session. Start debugging
 
 ## Recommended workflow
 
-1. Build the project successfully.
-2. Add a breakpoint near the suspected code.
-3. Start debugging.
-4. When execution stops, inspect variables and the call stack.
-5. Continue or step to narrow the failure.
+1. Select the native toolchain and Android sysroot, then build the project successfully. PRoot is not required.
+2. For CMake, select the **Debug** build type. Custom Make/CMake settings should include `-g -O0` and avoid `strip`.
+3. Open the `.c` / `.cpp` file and tap a line number to add or remove a breakpoint.
+4. Tap the toolbar's debug icon. In a compact window, long-press Run and choose **Debug**. The action saves and builds the project before starting LLDB; the first session extracts the bundled debugger.
+5. Execution first stops at `main`. Choose **Continue** to reach your breakpoint, then inspect **Variables / Call stack / Console** in the debug panel.
+6. Use **Step over / Step into / Step out** to follow execution, and choose **Stop** when finished.
 
 Debugging is most useful for unclear crashes, unexpected branches, incorrect state, and call-order problems.
 
