@@ -1,6 +1,7 @@
 package com.wuxianggujun.tinaide.core.compile
 
 import android.os.Build
+import android.os.SystemClock
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.wuxianggujun.tinaide.core.packages.VcpkgRuntimeManager
@@ -23,6 +24,8 @@ class VcpkgBundledRuntimeSmokeTest {
     fun bundledRuntimeExtractsAndRunsWithoutBootstrapping() = runBlocking<Unit> {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         assertTrue("Use the disposable test package", context.packageName.endsWith(".nativedebugtest"))
+        val stages = File(context.cacheDir, "vcpkg-bundled-runtime-stages.log")
+        stages.writeText("${SystemClock.elapsedRealtime()} prepare:start\n", Charsets.UTF_8)
         withTimeout(50_000) {
             val catalog = context.assets.open("vcpkg/catalog.json").bufferedReader(Charsets.UTF_8).use {
                 JSONObject(it.readText())
@@ -32,6 +35,7 @@ class VcpkgBundledRuntimeSmokeTest {
             }
             val manager = VcpkgRuntimeManager(context)
             val runtime = manager.prepare(Build.SUPPORTED_ABIS.first())
+            stages.appendText("${SystemClock.elapsedRealtime()} prepare:complete\n", Charsets.UTF_8)
             val executable = File(runtime.root, "vcpkg")
             assertEquals(catalog.getString("revision"), runtime.root.name)
             assertEquals(catalog.getString("revision"), File(runtime.root, ".tina-source-ready").readText(Charsets.UTF_8))
@@ -43,6 +47,7 @@ class VcpkgBundledRuntimeSmokeTest {
             val firstModified = executable.lastModified()
             assertEquals(runtime.root, manager.prepare(Build.SUPPORTED_ABIS.first()).root)
             assertEquals("Reuse the existing CLI", firstModified, executable.lastModified())
+            stages.appendText("${SystemClock.elapsedRealtime()} reuse:verified\n", Charsets.UTF_8)
             val log = File(context.cacheDir, "vcpkg-bundled-runtime-smoke.log")
             val process = NativeExecutableRunner.createProcessBuilder(
                 executable = executable.absolutePath,
@@ -64,6 +69,7 @@ class VcpkgBundledRuntimeSmokeTest {
                 val output = log.readText(Charsets.UTF_8)
                 assertEquals(output, 0, process.exitValue())
                 assertTrue(output, output.contains("vcpkg package management program version"))
+                stages.appendText("${SystemClock.elapsedRealtime()} version:verified\n", Charsets.UTF_8)
             } finally {
                 if (process.isAlive) process.destroyForcibly()
             }
