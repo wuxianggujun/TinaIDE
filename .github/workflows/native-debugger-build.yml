@@ -35,6 +35,8 @@ jobs:
       - uses: android-actions/setup-android@v4
       - name: Install pinned build tools
         run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build
           sdkmanager --install 'ndk;29.0.14206865'
           python3 tools/cmake/install_host.py --github-actions
       - name: Check debugger packaging rules
