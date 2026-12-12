@@ -4,9 +4,37 @@ from pathlib import Path
 
 def prepare_sources(source: Path) -> None:
     patch_launcher(source)
+    patch_android_credentials(source)
     patch_linker_symbols(source)
     patch_linker_mappings(source)
     patch_pipe_prompt(source)
+
+
+def patch_android_credentials(source: Path) -> None:
+    """Android app children inherit a seccomp filter that rejects setgid."""
+    path = source / "lldb/source/Host/posix/ProcessLauncherPosixFork.cpp"
+    text = path.read_text(encoding="utf-8")
+    if "TINAIDE_LLDB_ANDROID_CREDENTIALS" in text:
+        return
+    before = """    // Do not inherit setgid powers.
+    if (setgid(getgid()) != 0)
+      ExitWithError(error_fd, "setgid");"""
+    after = """    // Do not inherit setgid powers.
+#if defined(__ANDROID__)
+    // TINAIDE_LLDB_ANDROID_CREDENTIALS: zygote's app seccomp policy kills
+    // setgid, even when it would leave the GID unchanged. App-owned PIEs
+    // have no setgid powers; reject a mismatched effective GID explicitly.
+    if (getgid() != getegid()) {
+      errno = EPERM;
+      ExitWithError(error_fd, "unexpected effective gid");
+    }
+#else
+    if (setgid(getgid()) != 0)
+      ExitWithError(error_fd, "setgid");
+#endif"""
+    if text.count(before) != 1:
+        raise ValueError("Unexpected LLDB child credential reset source")
+    path.write_text(text.replace(before, after, 1), encoding="utf-8", newline="\n")
 
 
 def patch_linker_mappings(source: Path) -> None:

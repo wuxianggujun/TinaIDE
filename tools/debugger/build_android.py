@@ -89,6 +89,7 @@ def main() -> None:
             "app-private PIE launch through system linker before ptrace exec",
             "direct linker auxv detection and main PIE rebasing from ELF mappings at linker rendezvous",
             "explicit command completion prompt on App pipes without changing inferior stdio",
+            "preserve equal Android app GIDs without the seccomp-blocked setgid syscall",
         ],
         "sha256": {str(p.relative_to(install)).replace('\\', '/'): hashlib.sha256(p.read_bytes()).hexdigest()
                    for p in install.rglob('*') if p.is_file()},
