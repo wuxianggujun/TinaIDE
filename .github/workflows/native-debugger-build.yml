@@ -5,7 +5,11 @@ on:
   push:
     branches: ['codex/native-debug-audio']
     paths:
-      - 'tools/debugger/**'
+      - 'tools/debugger/build_*.py'
+      - 'tools/debugger/download_sources.py'
+      - 'tools/debugger/prepare_sources.py'
+      - 'tools/debugger/package_android.py'
+      - 'tools/debugger/test_*.py'
       - '.github/workflows/native-debugger-build.yml'
 
 permissions:

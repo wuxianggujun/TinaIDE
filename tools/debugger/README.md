@@ -1,6 +1,6 @@
 # Android 原生调试组件
 
-为 TinaIDE 的 native 调试构建独立 LLDB 21.1.8；无需 PRoot、Linux rootfs 或 Python。App 优先使用当前工具链自带的完整 LLDB，否则首次调试时从 APK 校验并解压本组件，编译器和 sysroot 仍使用当前选择。
+为 TinaIDE 的 native 调试构建独立 LLDB 21.1.8；无需 PRoot、Linux rootfs 或 Python。App 首次调试时从 APK 校验并解压本组件，编译器和 sysroot 仍使用当前选择。调试器统一使用本组件，以保证私有目录启动、符号和管道完成标记的适配一致。
 
 ## 重建
 
@@ -22,7 +22,7 @@ python3 tools/debugger/package_android.py \
   --abi arm64-v8a --install-dir build/debugger/install/arm64
 ```
 
-对 x86_64 使用 `--abi x86_64`，并分别指定独立的 Android build/install 目录。host TableGen 可复用。`build_android.py` 自动应用 `prepare_sources.py` 的 Android launcher 与符号地址适配；不要直接复制 NDK 的静态 `lldb-server`，它不能作为动态 PIE 交给系统 linker 执行。
+对 x86_64 使用 `--abi x86_64`，并分别指定独立的 Android build/install 目录。host TableGen 可复用。`build_android.py` 自动应用 `prepare_sources.py` 的 Android launcher、符号地址和管道提示符适配；不要直接复制 NDK 的静态 `lldb-server`，它不能作为动态 PIE 交给系统 linker 执行。`TINAIDE_LLDB_PIPE_MODE=1` 仅让命令解释器在管道上输出完成标记，不改变被调试程序的标准输入输出。
 
 打包检查 ELF 类型、ABI、program headers、16 KB 对齐、Clang headers 与许可全文。输出位于 `app/src/{arm64,x86_64}/assets/native-debugger/`；归档使用 Git LFS，`current.properties` 固定 SHA-256。CI 工作流 `.github/workflows/native-debugger-build.yml` 构建两个 ABI，上传独立 artifacts，不发布正式版本。
 

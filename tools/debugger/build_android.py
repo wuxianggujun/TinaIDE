@@ -84,6 +84,7 @@ def main() -> None:
         "androidAdaptations": [
             "app-private PIE launch through system linker before ptrace exec",
             "direct linker auxv detection and main PIE rebasing from linker rendezvous",
+            "explicit command completion prompt on App pipes without changing inferior stdio",
         ],
         "sha256": {str(p.relative_to(install)).replace('\\', '/'): hashlib.sha256(p.read_bytes()).hexdigest()
                    for p in install.rglob('*') if p.is_file()},

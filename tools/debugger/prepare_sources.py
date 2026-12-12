@@ -5,6 +5,35 @@ from pathlib import Path
 def prepare_sources(source: Path) -> None:
     patch_launcher(source)
     patch_linker_symbols(source)
+    patch_pipe_prompt(source)
+
+
+def patch_pipe_prompt(source: Path) -> None:
+    path = source / "lldb/source/Core/IOHandler.cpp"
+    text = path.read_text(encoding="utf-8")
+    if "TINAIDE_LLDB_PIPE_MODE" in text:
+        return
+    before = """bool IOHandler::GetIsInteractive() {
+  return GetInputFileSP() ? GetInputFileSP()->GetIsInteractive() : false;
+}"""
+    after = """bool IOHandler::GetIsInteractive() {
+#if defined(__ANDROID__)
+  // The App uses pipes and a unique prompt as its command completion marker.
+  // Keep command prompts without a terminal; do not change inferior stdio or
+  // sourced-command handlers, and leave ordinary CLI use unchanged.
+  const char *pipe_mode = std::getenv("TINAIDE_LLDB_PIPE_MODE");
+  if (GetType() == Type::CommandInterpreter && pipe_mode &&
+      pipe_mode[0] == '1' && pipe_mode[1] == '\\0')
+    return true;
+#endif
+  return GetInputFileSP() ? GetInputFileSP()->GetIsInteractive() : false;
+}"""
+    if text.count(before) != 1:
+        raise ValueError("Unexpected LLDB input handler source")
+    text = text.replace(before, after, 1)
+    text = text.replace('#include "lldb/Core/IOHandler.h"',
+                        '#include "lldb/Core/IOHandler.h"\n#include <cstdlib>', 1)
+    path.write_text(text, encoding="utf-8", newline="\n")
 
 
 def patch_launcher(source: Path) -> None:

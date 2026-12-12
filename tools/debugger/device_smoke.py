@@ -117,6 +117,7 @@ def main() -> None:
     parser.add_argument("--package", default="com.wuxianggujun.tinaide")
     parser.add_argument("--ndk", type=Path, required=True)
     parser.add_argument("--install-dir", type=Path, required=True)
+    parser.add_argument("--native-library-dir", help="Installed App nativeLibraryDir; also verify its TinaExec preload")
     args = parser.parse_args()
     if not PACKAGE.fullmatch(args.package):
         parser.error("Invalid Android package name")
@@ -156,13 +157,29 @@ def main() -> None:
     shell(["run-as", args.package, "sh", "-c", setup], payload.getvalue())
 
     environment = {"LD_LIBRARY_PATH": remote + "/lib", "LLDB_DEBUGSERVER_PATH": remote + "/bin/lldb-server",
-                   "TINAIDE_LLDB_LINKER64": "1", "TINAIDE_SMOKE_VALUE": "environment with spaces"}
+                   "TINAIDE_LLDB_LINKER64": "1", "TINAIDE_LLDB_PIPE_MODE": "1",
+                   "TINAIDE_SMOKE_VALUE": "environment with spaces",
+                   "TINAIDE_LLVM_WRAP_EXEC_LINKER64": "1", "TMPDIR": remote,
+                   "HOME": f"/data/user/0/{args.package}/files"}
+    if args.native_library_dir:
+        preload = args.native_library_dir + "/libtina_exec_linker_ld_preload.so"
+        shell(["run-as", args.package, "test", "-f", preload])
+        environment.update({"LD_PRELOAD": preload,
+                            "LD_LIBRARY_PATH": f"{remote}/lib:{args.native_library_dir}:/system/lib64:/system/lib",
+                            "TINA_APP__DATA_DIR": f"/data/user/0/{args.package}",
+                            "TINA_APP__LEGACY_DATA_DIR": f"/data/data/{args.package}",
+                            "TINA_ROOTFS": f"/data/user/0/{args.package}/files",
+                            "TINA_PREFIX": f"/data/user/0/{args.package}/files/usr"})
     program = remote + "/project with spaces/inferior"
     arguments = ["/system/bin/linker64", remote + "/bin/lldb", "--no-use-colors", "--no-lldbinit",
                  "--file", program, "--", "argument with spaces", "--wait"]
     launch = f"cd {shlex.quote(remote)} && exec " + shlex.join(["env"] + [f"{k}={v}" for k, v in environment.items()] + arguments)
     session = Dialogue(adb + ["shell", shlex.join(["run-as", args.package, "sh", "-c", launch])], local / "lldb.txt")
     try:
+        session.wait_prompt()
+        token = f"__tina_smoke_{uuid.uuid4().hex}__"
+        session.write(f'settings set prompt "{token}"')
+        session.prompt = token
         session.wait_prompt()
         session.command("settings set auto-confirm true")
         session.command("settings set target.disable-aslr false")
@@ -197,6 +214,7 @@ def main() -> None:
         session.command("continue", r"exited with status = 0", r"sum=12")
         result = {"abi": abi, "api": shell(["getprop", "ro.build.version.sdk"]).strip(),
                   "pageSize": shell(["getconf", "PAGESIZE"]).strip(), "remoteDirectory": remote,
+                  "nativePreload": bool(args.native_library_dir),
                   "verified": ["main breakpoint", "source breakpoint", "variables", "backtrace", "next", "step",
                                "finish", "expression", "arguments/environment/UTF-8", "SIGINT pause", "kill", "restart", "exit"]}
         (local / "result.json").write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
