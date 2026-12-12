@@ -1,0 +1,114 @@
+package com.wuxianggujun.tinaide.core.debug
+
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.wuxianggujun.tinaide.core.config.IConfigManager
+import com.wuxianggujun.tinaide.core.ndk.ToolchainConfigManager
+import com.wuxianggujun.tinaide.core.proot.PRootEnvironment
+import java.io.File
+import java.util.UUID
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.koin.core.context.GlobalContext
+
+/** Run against a disposable test package; device_smoke.py supplies its private C fixture. */
+@RunWith(AndroidJUnit4::class)
+class NativeDebugSessionSmokeTest {
+    @Test(timeout = 60_000)
+    fun nativeSessionInstallsFromApkAndWorksWithoutRootfs() = runBlocking {
+        val directory = InstrumentationRegistry.getArguments().getString("nativeDebugDirectory")
+        assumeTrue("Pass nativeDebugDirectory from device_smoke.py", directory != null)
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        assertTrue("Use the disposable native debug test package", context.packageName.endsWith(".nativedebugtest"))
+        val fixture = File(directory!!).canonicalFile
+        assertTrue("Fixture must be private to the test package", fixture.toPath().startsWith(context.filesDir.canonicalFile.toPath()))
+        val program = File(fixture, "project with spaces/inferior")
+        val source = File(program.parentFile, "sample.c")
+        assertTrue(program.isFile && source.isFile)
+
+        val proot = PRootEnvironment(context, GlobalContext.get().get<IConfigManager>())
+        assertFalse("Use a test package with no Linux rootfs installed", proot.isInstalled())
+        // The NDK already compiled this fixture. Supply an isolated PATH directory;
+        // this test verifies debugging and APK extraction, not compiler installation.
+        val toolchainId = "native-debug-smoke-${UUID.randomUUID()}"
+        val toolchainDirectory = ToolchainConfigManager(context).getToolchainDir(toolchainId)
+        assertTrue(File(toolchainDirectory, "bin").mkdirs())
+        val breakpoints = BreakpointStore()
+        val breakpoint = breakpoints.add(source.absolutePath, line = 5)
+        val service = DebugSessionService(context, proot, breakpoints)
+        val output = StringBuffer()
+        val collector = launch(start = CoroutineStart.UNDISPATCHED) {
+            service.events.collect { event ->
+                if (event is DebugEvent.OutputReceived) output.append(event.text)
+                if (event is DebugEvent.Error) output.append("\nAPP ERROR: ${event.message}\n")
+            }
+        }
+        suspend fun pausedAt(function: String): DebugState.Paused = withTimeout(15_000) {
+            service.state.first {
+                it is DebugState.Terminated ||
+                    it is DebugState.Paused && it.location?.function?.contains(function) == true
+            }.let { state ->
+                assertTrue("$state\n$output", state is DebugState.Paused)
+                state as DebugState.Paused
+            }
+        }
+
+        try {
+            withTimeout(50_000) {
+                service.startSession(
+                    program.absolutePath,
+                    workingDirectory = program.parent,
+                    arguments = listOf("argument with spaces", "--wait"),
+                    environment = mapOf("TINAIDE_SMOKE_VALUE" to "environment with spaces"),
+                    toolchainId = toolchainId,
+                ).getOrThrow()
+                assertEquals(PauseReason.ENTRY, pausedAt("main").reason)
+                service.continueExecution()
+                assertEquals(source.absolutePath, pausedAt("add").location?.file)
+                service.variables.first { variables -> variables.any { it.name == "result" && it.value == "12" } }
+                assertTrue(service.callStack.value.any { it.name.contains("main") })
+                assertTrue(service.evaluate("first + second").getOrThrow().contains("= 12"))
+                breakpoints.remove(breakpoint.id)
+                service.stepOut()
+                pausedAt("main")
+                service.continueExecution()
+                withTimeout(10_000) { while (!output.contains("sum=12")) delay(20) }
+                service.pauseExecution()
+                service.state.first { it is DebugState.Paused && it.reason == PauseReason.USER_REQUEST }
+                service.stopSession()
+                assertEquals(TerminateReason.USER_STOP, (service.state.value as DebugState.Terminated).reason)
+
+                service.startSession(
+                    program.absolutePath,
+                    arguments = listOf("argument with spaces"),
+                    workingDirectory = program.parent,
+                    environment = mapOf("TINAIDE_SMOKE_VALUE" to "environment with spaces"),
+                    toolchainId = toolchainId,
+                ).getOrThrow()
+                pausedAt("main")
+                service.continueExecution()
+                val exited = service.state.first { it is DebugState.Terminated } as DebugState.Terminated
+                assertEquals("$exited\n$output", TerminateReason.NORMAL_EXIT, exited.reason)
+                assertEquals(0, exited.exitCode)
+                assertTrue(output.toString(), output.contains("env=environment with spaces 中文🙂"))
+                assertFalse(proot.isInstalled())
+            }
+        } finally {
+            service.close()
+            collector.cancelAndJoin()
+            File(context.cacheDir, "native-debug-session-smoke.log").writeText(output.toString(), Charsets.UTF_8)
+            assertTrue(toolchainDirectory.deleteRecursively())
+        }
+    }
+}

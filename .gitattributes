@@ -1,5 +1,6 @@
 app/src/main/assets/proot/**/*.tar.gz filter=lfs diff=lfs merge=lfs -text
 app/src/**/assets/tina-toolchain/*.tar.xz filter=lfs diff=lfs merge=lfs -text
+app/src/**/assets/native-debugger/*.tar.xz filter=lfs diff=lfs merge=lfs -text
 
 # Ensure bash scripts/patches stay LF for Docker/Linux.
 *.sh text eol=lf

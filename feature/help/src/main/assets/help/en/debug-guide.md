@@ -1,12 +1,14 @@
 # Debugging Guide
 
-TinaIDE debugging uses LLDB. Native builds use the toolchain selected for that build, which must contain `bin/lldb` and `bin/lldb-server`. PRoot builds use LLDB in their selected Linux environment. Missing debugger components produce an error without switching build environments. Native debugger integration still requires device verification for breakpoints, stepping, and ptrace restrictions.
+TinaIDE debugging uses LLDB. Native builds debug Android executables **without installing PRoot or Ubuntu**. The first debug session verifies and extracts the independent LLDB components bundled in the APK, keeping the selected compiler, Android sysroot, and build environment. Only PRoot builds use LLDB in their selected Linux environment.
 
 ## Requirements
 
 - The project builds successfully.
-- The selected native toolchain includes LLDB components, or the selected PRoot debugging environment is ready.
-- LLDB is usable on the device; the native path has not yet been verified on real hardware.
+- The native toolchain and Android sysroot are ready, with enough private storage to extract the debugger, or the selected PRoot debugging environment is ready.
+- The device allows debugging the target process; vendor restrictions can affect `ptrace`.
+
+Use a debug build to retain symbols. In custom CMake or Make configurations, include `-g` and avoid stripping the executable; prefer `-O0` when inspecting variables and stepping. Optimized code may skip source lines or optimize away local variables. The bundled debugger excludes Python, so Python-based LLDB extensions and formatters are unavailable.
 
 ## Current capabilities
 
@@ -33,7 +35,9 @@ Debugging is most useful for unclear crashes, unexpected branches, incorrect sta
 
 ### The debugger does not start
 
-Check the build-selected toolchain and its LLDB components, or the selected PRoot environment, and confirm the normal build succeeds first.
+Check that the normal build succeeds and that the first debugger extraction completed with enough free storage. For PRoot builds, check the selected Linux environment.
+
+Native debugging starts app-private executables through the system linker to handle Android's execution restrictions. Check the specific error in the debug output if launch or `ptrace` fails. Consult the version's verification record for tested devices; a passing result does not cover every vendor's system.
 
 ### A breakpoint was hit
 

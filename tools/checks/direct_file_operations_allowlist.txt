@@ -19,6 +19,7 @@ core/apk-builder/src/main/java/com/wuxianggujun/tinaide/core/apkbuilder/DebugKey
 core/common/src/main/java/com/wuxianggujun/tinaide/core/common/io/TarExtractor.kt | delete=2 | Archive extraction link collision cleanup.
 core/common/src/main/java/com/wuxianggujun/tinaide/utils/FileUtils.kt | deleteRecursively=1,renameTo=1 | Generic low-level file utility.
 core/compile/src/main/java/com/wuxianggujun/tinaide/core/compile/BuildResourceCleaner.kt | deleteRecursively=1 | Transient app-cache build resource cleanup.
+core/debug/src/main/java/com/wuxianggujun/tinaide/core/debug/BundledNativeDebugger.kt | delete=1,deleteRecursively=2,renameTo=1 | Locked app-private debugger asset staging, replacement of incomplete runtime cache, and atomic publication; paths derive only from validated APK metadata, never user project files.
 core/compile/src/main/java/com/wuxianggujun/tinaide/core/compile/NativeMakeBuildStrategy.kt | deleteRecursively=1 | Build directory cleanup.
 core/compile/src/main/java/com/wuxianggujun/tinaide/core/compile/PRootMakeBuildStrategy.kt | deleteRecursively=1 | Build directory cleanup.
 core/compile/src/main/java/com/wuxianggujun/tinaide/core/compile/RunStagingCleaner.kt | delete=1 | Bounded cleanup of app-private staged executables and stale stderr FIFOs.

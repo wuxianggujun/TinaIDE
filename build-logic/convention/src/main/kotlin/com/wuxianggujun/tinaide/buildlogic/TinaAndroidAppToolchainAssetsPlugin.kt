@@ -28,6 +28,10 @@ class TinaAndroidAppToolchainAssetsPlugin : Plugin<Project> {
                         buildAllAbiRequested = buildAllAbiRequested,
                         localDevAbi = localDevAbi,
                     )
+                    NativeDebuggerAssetsVerification.verify(
+                        project = hostProject,
+                        flavors = if (buildAllAbiRequested) TinaToolchainAssetsVerification.supportedDevAbis else setOf(localDevAbi),
+                    )
                 }
             }
 

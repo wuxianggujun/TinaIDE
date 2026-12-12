@@ -7,7 +7,7 @@ TinaIDE 自有代码以 **GPL-3.0-or-later** 分发（见 `LICENSE` 与 `COPYRIG
 分发 TinaIDE 或其衍生作品时，必须保留本文件、`LICENSE`、
 `docs/third-party-notices/` 下的许可证文本，以及各组件源码内的原始版权声明。
 
-最后定点核验：2026-12-03（CMake 4.5.1；RikkaHub 许可、预览资源及 ARSCLib 保留 2026-11-01 的核验记录；非全依赖重新审计）
+最后定点核验：2026-12-12（新增独立 Android LLDB 21.1.8；CMake 4.5.1 保留 2026-12-03 记录；RikkaHub 许可、预览资源及 ARSCLib 保留 2026-11-01 的记录；非全依赖重新审计）
 
 ## 一、仓库内嵌源码（external/、libs/）
 
@@ -72,6 +72,16 @@ CMake 采用 **BSD-3-Clause**，与 GPL-3.0 兼容；原文见
 分别适用上游宽松许可证，完整文本保留在工具链的 `share/cmake-4.5/Licenses/`。
 源码版本、下载校验与 Android 适配记录见
 [`docs/licensing/cmake-runtime-review.md`](docs/licensing/cmake-runtime-review.md)。
+
+### 独立 Android LLDB 21.1.8
+
+arm64 与 x86_64 APK 还包含按需解压的 **LLDB / lldb-server / liblldb** 和 Clang resource headers。
+它们来自 LLVM 21.1.8，采用 **Apache-2.0 with LLVM Exception**，与 GPL-3.0 兼容。
+归档保留 `share/licenses/llvm/{llvm,clang,lldb}/LICENSE.TXT` 和静态链接的 NDK 运行库声明
+`share/licenses/ndk/{NOTICE,NOTICE.toolchain}`；不包含 Python 运行库。
+固定源码哈希、Android 适配与重建方法见
+[`docs/licensing/native-debugger-runtime-review.md`](docs/licensing/native-debugger-runtime-review.md) 和
+[`tools/debugger/README.md`](tools/debugger/README.md)。
 
 ## 四、运行时下载的组件（不随 APK 分发）
 

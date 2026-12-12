@@ -21,8 +21,6 @@ restore_archive() {
   local asset_dir="$1"
   local archive="$2"
   local sha_file="$3"
-  local target="${asset_dir}/${archive}"
-
   if [ ! -f "$sha_file" ]; then
     echo "ERROR: missing sha256 file: $sha_file" >&2
     exit 1
@@ -32,6 +30,19 @@ restore_archive() {
   expected="$(expected_sha "$sha_file" "$archive")"
   if [ -z "$expected" ]; then
     echo "ERROR: $sha_file has no sha256 entry for $archive." >&2
+    exit 1
+  fi
+
+  restore_verified_archive "$asset_dir" "$archive" "$expected"
+}
+
+restore_verified_archive() {
+  local asset_dir="$1"
+  local archive="$2"
+  local expected="$3"
+  local target="${asset_dir}/${archive}"
+  if [[ ! "$archive" =~ ^[a-zA-Z0-9._-]+\.tar\.xz$ ]] || [[ ! "$expected" =~ ^[a-fA-F0-9]{64}$ ]]; then
+    echo "ERROR: invalid archive name or sha256 in $asset_dir" >&2
     exit 1
   fi
 
@@ -54,6 +65,16 @@ restore_archive() {
     exit 1
   fi
   echo "tina-toolchain LFS archive verified: $target"
+}
+
+restore_debugger() {
+  local asset_dir="app/src/$1/assets/native-debugger"
+  local spec="$asset_dir/current.properties"
+  if [ ! -f "$spec" ]; then
+    echo "ERROR: missing native debugger spec: $spec" >&2
+    exit 1
+  fi
+  restore_verified_archive "$asset_dir" "$(read_prop "$spec" archive)" "$(read_prop "$spec" sha256)"
 }
 
 restore_flavor() {
@@ -81,4 +102,5 @@ restore_flavor() {
 
 for flavor in "$@"; do
   restore_flavor "$flavor"
+  restore_debugger "$flavor"
 done

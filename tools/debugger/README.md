@@ -39,6 +39,28 @@ python3 tools/debugger/device_smoke.py \
 
 在 App UID 下执行内置 Android LLDB，验证 `main` 与源码行断点、调用栈、局部变量、`next`、`step`、`finish`、继续退出、SIGINT 暂停、停止与重新启动；使用 `-g -O0` 的 Android PIE 示例。仅桌面 LLDB 远程连接成功不算 App 客户端验收。设备系统可能限制 `ptrace`，设备记录需写明 ABI、API、页大小和实际通过项；未连接的真机不能计为通过。
 
+加 `--cxx` 验证带用户类型和重载运算符的 C++ 示例；`--native-library-dir` 传入已安装 App 的 nativeLibraryDir，覆盖 TinaExec preload。脚本通过 ASCII 编码传输压缩夹具，避免部分 Windows ADB 在 `0x1a` 处截断二进制输入；调试信息使用设备侧编译目录，保留带空格的完整源码路径。
+
+App 会话层另有 `NativeDebugSessionSmokeTest`：在独立测试包中传入脚本结果的 `remoteDirectory`，通过 `nativeDebugDirectory` instrumentation 参数运行。它使用 APK 内的真实归档、默认 native factory 和会话服务，覆盖首次解压、断点、变量、完整源码路径、表达式、暂停、停止、重新启动和退出码。输入程序由 NDK 预编译；测试仅提供独立 PATH 目录，不安装编译器或 Linux rootfs，因此不代替完整的编译链路验收。
+
+使用以下构建命令生成独立包 `com.wuxianggujun.tinaide.nativedebugtest` 及其测试 APK。测试只接受该包名，避免覆盖用户正在使用的 TinaIDE；普通构建不应用此 init script。
+
+```bash
+./gradlew :app:assembleX86_64Debug :app:assembleX86_64DebugAndroidTest \
+  -Ptina.devAbi=x86_64 -Ptina.buildProotFromSource=false \
+  -I tools/testing/native-debug-test-app.init.gradle \
+  --max-workers=1 --no-parallel --no-daemon --console=plain
+```
+
+安装这两个 APK 后，先对独立包运行 `device_smoke.py --package com.wuxianggujun.tinaide.nativedebugtest`。然后把其 `remoteDirectory` 传入以下命令；运行前用 `adb shell pm list instrumentation` 核对测试 runner。
+
+```bash
+adb -s DEVICE_SERIAL shell am instrument -w -r \
+  -e class com.wuxianggujun.tinaide.core.debug.NativeDebugSessionSmokeTest \
+  -e nativeDebugDirectory REMOTE_DIRECTORY \
+  com.wuxianggujun.tinaide.nativedebugtest.test/androidx.test.runner.AndroidJUnitRunner
+```
+
 测试脚本和日志放在仓库 `build/debugger/`，设备临时目录使用本任务专属名称；不旋转设备、不抢前台、不停止其他应用，也不修改分辨率。Python、Kotlin、文档和中英文资源均使用 UTF-8。
 
 来源与分发记录见 [许可说明](../../docs/licensing/native-debugger-runtime-review.md)。

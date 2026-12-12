@@ -53,6 +53,9 @@ jobs:
       - name: Test CMake pruning and toolchain restoration
         run: python3 -m unittest discover -s tools/cmake -p 'test_*.py'
 
+      - name: Test native debugger packaging
+        run: python3 -m unittest discover -s tools/debugger -p 'test_*.py'
+
       - name: Test distribution policy and device result checks
         run: |
           python3 -m unittest discover -s tools/checks -p 'test_*.py'
@@ -118,6 +121,7 @@ jobs:
             :core:plugin:testDebugUnitTest :feature:help:testDebugUnitTest :feature:tutorial:testDebugUnitTest \
             :feature:settings:testDebugUnitTest --tests "*CompilerArchiveStagingTest" --tests "*LogArchiveUploadTest" \
             --tests "*PluginMarketplaceSectionSupportTest" --tests "*SettingsScreenSupportTest" \
+            --tests "*MicrophonePermissionItemTest" \
             --no-daemon --configure-on-demand \
             -Dorg.gradle.internal.http.connectionTimeout=120000 \
             -Dorg.gradle.internal.http.socketTimeout=120000 \

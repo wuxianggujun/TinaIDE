@@ -82,7 +82,8 @@ class DebugSessionService internal constructor(
 
     private val stopRegex = Regex("""(?im)^\s*Process\s+\d+\s+stopped\b""")
     private val launchRegex = Regex("""(?im)^\s*Process\s+\d+\s+launched\b""")
-    private val exitRegex = Regex("""(?im)^\s*Process\s+\d+\s+exited\b""")
+    // A pipe read may end at "exited" or in the middle of the numeric status.
+    private val exitRegex = Regex("""(?im)^[ \t]*Process[ \t]+\d+[ \t]+exited\b[^\r\n]*(?:\r?\n|\r)""")
     private val errorLineRegex = Regex("""(?im)^\s*error:\s*(.+)\s*$""")
 
     init {
@@ -188,7 +189,8 @@ class DebugSessionService internal constructor(
             // 总是停在入口（main）：保证一定能进入暂停态，从而可查看变量/调用栈并进行单步调试
             dbg.sendCommand("breakpoint set --name main", timeoutMs = 10_000).getOrThrow()
 
-            dbg.sendCommand("run", timeoutMs = 300_000).getOrThrow()
+            val launchOutput = dbg.sendCommand("run", timeoutMs = 300_000).getOrThrow()
+            parseFirstError(launchOutput)?.let { throw IllegalStateException(it) }
             // 注意：run 的“stopped/exit”信息往往通过异步 stdout 输出。
             // 这里不要覆盖由 stdout 驱动的状态机（否则会出现“实际已断下但 UI 仍显示 Running”）。
             if (sessionId == newSessionId && _state.value is DebugState.Starting) {
@@ -434,6 +436,13 @@ class DebugSessionService internal constructor(
             val btOutput = dbg.sendCommand("thread backtrace", timeoutMs = 10_000).getOrThrow()
             if (sessionId != sid || debugger !== dbg) return
             _callStack.value = parseBacktrace(btOutput)
+            // The asynchronous stop notification can arrive before its frame text.
+            // A complete backtrace response provides the source location in that case.
+            val paused = _state.value as? DebugState.Paused
+            val location = parseLocation(btOutput)
+            if (paused?.sessionId == sid) {
+                _state.value = paused.copy(location = location ?: paused.location, reason = parsePauseReason(btOutput))
+            }
 
             val varsOutput = dbg.sendCommand("frame variable", timeoutMs = 10_000).getOrThrow()
             if (sessionId != sid || debugger !== dbg) return
@@ -456,7 +465,7 @@ class DebugSessionService internal constructor(
         // 先清空调试器内的断点（KISS：避免维护复杂映射）
         try {
             val listOutput = dbg.sendCommand("breakpoint list", timeoutMs = 10_000).getOrThrow()
-            val ids = Regex("""^\s*Breakpoint (\d+):""", RegexOption.MULTILINE)
+            val ids = Regex("""^\s*(?:Breakpoint\s+)?(\d+):""", RegexOption.MULTILINE)
                 .findAll(listOutput)
                 .mapNotNull { it.groupValues[1].toLongOrNull() }
                 .distinct()
@@ -548,12 +557,12 @@ class DebugSessionService internal constructor(
 
     private fun parseLocation(output: String): SourceLocation? {
         val frame0 = Regex(
-            """frame #0:\s+(0x[0-9a-fA-F]+)\s+(.+?)(?:\s+at\s+(.+?):(\d+))?\s*$""",
+            """frame #0:\s+(0x[0-9a-fA-F]+)\s+(.+?)(?:\s+at\s+(.+?):(\d+)(?::(\d+))?)?\s*$""",
             setOf(RegexOption.IGNORE_CASE, RegexOption.MULTILINE)
         ).find(output)
 
         if (frame0 != null) {
-            val address = frame0.groupValues[1].toLongOrNull(16) ?: 0L
+            val address = frame0.groupValues[1].removePrefix("0x").toLongOrNull(16) ?: 0L
             val function = frame0.groupValues[2].trim().ifBlank { null }
             val file = frame0.groupValues.getOrNull(3)?.takeIf { it.isNotBlank() } ?: ""
             val line = frame0.groupValues.getOrNull(4)?.toIntOrNull() ?: 0
@@ -561,17 +570,19 @@ class DebugSessionService internal constructor(
                 return SourceLocation(
                     file = file,
                     line = line,
+                    column = frame0.groupValues.getOrNull(5)?.toIntOrNull() ?: 0,
                     function = function,
                     address = address
                 )
             }
         }
 
-        val at = Regex("""\sat\s+(.+?):(\d+)\b""").find(output)
+        val at = Regex("""\sat\s+(.+?):(\d+)(?::(\d+))?\s*$""", RegexOption.MULTILINE).find(output)
         return at?.let {
             SourceLocation(
                 file = it.groupValues[1],
-                line = it.groupValues[2].toIntOrNull() ?: 0
+                line = it.groupValues[2].toIntOrNull() ?: 0,
+                column = it.groupValues.getOrNull(3)?.toIntOrNull() ?: 0,
             )
         }
     }
@@ -579,12 +590,12 @@ class DebugSessionService internal constructor(
     private fun parseBacktrace(output: String): List<StackFrame> {
         val frames = mutableListOf<StackFrame>()
         val frameRegex = Regex(
-            """^\s*\*?\s*frame #(\d+):\s+(0x[0-9a-fA-F]+)\s+(.+?)(?:\s+at\s+(.+?):(\d+))?\s*$""",
+            """^\s*\*?\s*frame #(\d+):\s+(0x[0-9a-fA-F]+)\s+(.+?)(?:\s+at\s+(.+?):(\d+)(?::\d+)?)?\s*$""",
             RegexOption.MULTILINE
         )
         for (m in frameRegex.findAll(output)) {
             val id = m.groupValues[1].toIntOrNull() ?: continue
-            val address = m.groupValues[2].toLongOrNull(16) ?: 0L
+            val address = m.groupValues[2].removePrefix("0x").toLongOrNull(16) ?: 0L
             val name = m.groupValues[3].trim().ifBlank { "<unknown>" }
             val file = m.groupValues.getOrNull(4)?.takeIf { it.isNotBlank() }
             val line = m.groupValues.getOrNull(5)?.toIntOrNull()

@@ -12,6 +12,12 @@
         android:name="android.hardware.camera.any"
         android:required="false" />
 
+    <!-- AI 语音及用户程序录音按需授权；无麦克风的设备仍可安装。 -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-feature
+        android:name="android.hardware.microphone"
+        android:required="false" />
+
     <!-- Storage permissions -->
     <!-- Android 9/10：仅直接访问公共项目目录时申请传统读写权限。 -->
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"

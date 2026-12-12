@@ -2,9 +2,12 @@ package com.wuxianggujun.tinaide.core.debug
 
 import com.google.common.truth.Truth.assertThat
 import com.wuxianggujun.tinaide.core.proot.PRootEnvironment
+import io.mockk.Called
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
@@ -22,6 +25,131 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class DebugSessionServiceTest {
+    @Test
+    fun nativeSessionKeepsSelectedToolchainAndNeverCallsProot() = runBlocking {
+        val environment = mockk<PRootEnvironment>()
+        val dialogue = Dialogue()
+        val selected = mutableListOf<Pair<DebugBackend, String?>>()
+        val service = DebugSessionService(
+            RuntimeEnvironment.getApplication(), environment, BreakpointStore(),
+            debuggerFactory = { backend, toolchain ->
+                selected += backend to toolchain
+                dialogue.debugger
+            },
+        )
+        try {
+            service.startSession("/main", toolchainId = "custom-clang").getOrThrow()
+            awaitPaused(service)
+            assertThat(selected).containsExactly(DebugBackend.NATIVE to "custom-clang")
+            verify { environment wasNot Called }
+        } finally {
+            service.close()
+        }
+    }
+
+    @Test
+    fun nativeLaunchErrorTerminatesSessionInsteadOfPretendingToRun() = runBlocking {
+        val dialogue = Dialogue()
+        coEvery { dialogue.debugger.sendCommand("run", any()) } returns
+            Result.success("error: Cannot launch app-private executable\n")
+        val service = service { dialogue.debugger }
+        try {
+            val result = service.startSession("/main", backend = DebugBackend.NATIVE)
+            assertThat(result.isFailure).isTrue()
+            val state = service.state.value as DebugState.Terminated
+            assertThat(state.reason).isEqualTo(TerminateReason.ERROR)
+            assertThat(state.message).contains("Cannot launch")
+        } finally {
+            service.close()
+        }
+    }
+
+    @Test
+    fun completeBacktraceRecoversSplitStopLocationAndPreservesLineAndColumn() = runBlocking {
+        val dialogue = Dialogue()
+        coEvery { dialogue.debugger.sendCommand("thread backtrace", any()) } returns Result.success(
+            "* thread #1, stop reason = breakpoint 1.1\n" +
+                "  * frame #0: 0x0000000000001234 inferior`main at /project with spaces/sample.c:11:7\n" +
+                "    frame #1: 0x0000000000005678 libc.so`__libc_init + 100\n"
+        )
+        val service = service { dialogue.debugger }
+        try {
+            // Dialogue emits only "Process 42 stopped"; frame text arrives via the later command.
+            service.startSession("/main").getOrThrow()
+            awaitPaused(service)
+            val paused = service.state.value as DebugState.Paused
+            assertThat(paused.location?.file).isEqualTo("/project with spaces/sample.c")
+            assertThat(paused.location?.line).isEqualTo(11)
+            assertThat(paused.location?.column).isEqualTo(7)
+            assertThat(paused.location?.address).isEqualTo(0x1234L)
+            val frame = service.callStack.value.first()
+            assertThat(frame.file).isEqualTo("/project with spaces/sample.c")
+            assertThat(frame.line).isEqualTo(11)
+            assertThat(frame.address).isEqualTo(0x1234L)
+        } finally {
+            service.close()
+        }
+    }
+
+    @Test
+    fun splitStopRecoversSignalReasonFromBacktrace(): Unit = runBlocking {
+        val dialogue = Dialogue()
+        val service = service { dialogue.debugger }
+        try {
+            service.startSession("/main").getOrThrow()
+            awaitPaused(service)
+            coEvery { dialogue.debugger.sendCommand("thread backtrace", any()) } returns
+                Result.success("* thread #1, stop reason = signal SIGINT\n  * frame #0: 0x1234 libc.so`nanosleep + 7\n")
+            dialogue.output.emit(LldbDebugger.OutputChunk("Process 42 stopped\n", false))
+            withTimeout(5_000) {
+                service.state.first { it is DebugState.Paused && it.reason == PauseReason.USER_REQUEST }
+            }
+        } finally {
+            service.close()
+        }
+    }
+
+    @Test
+    fun exitWaitsForCompleteStatusLine() = runBlocking {
+        val dialogue = Dialogue()
+        val service = service { dialogue.debugger }
+        try {
+            service.startSession("/main").getOrThrow()
+            awaitPaused(service)
+            dialogue.output.emit(LldbDebugger.OutputChunk("Process 42 exited with status = 1", false))
+            delay(50)
+            assertThat(service.state.value).isInstanceOf(DebugState.Paused::class.java)
+            dialogue.output.emit(LldbDebugger.OutputChunk("27 (0x0000007f)\n", false))
+            val terminated = withTimeout(5_000) {
+                service.state.first { it is DebugState.Terminated }
+            } as DebugState.Terminated
+            assertThat(terminated.exitCode).isEqualTo(127)
+        } finally {
+            service.close()
+        }
+    }
+
+    @Test
+    fun breakpointSyncDeletesLldbNumberedEntriesWithoutTreatingLocationsAsIds() = runBlocking {
+        val dialogue = Dialogue()
+        coEvery { dialogue.debugger.sendCommand("breakpoint list", any()) } returns Result.success(
+            "Current breakpoints:\n" +
+                "1: file = 'sample.c', line = 6, locations = 1\n" +
+                "  1.1: where = inferior`add, address = 0x1234\n" +
+                "2: name = 'main', locations = 1\n"
+        )
+        val service = service { dialogue.debugger }
+        try {
+            service.startSession("/main").getOrThrow()
+            awaitPaused(service)
+            coVerify(atLeast = 1) { dialogue.debugger.sendCommand("breakpoint delete 1", any()) }
+            coVerify(atLeast = 1) { dialogue.debugger.sendCommand("breakpoint delete 2", any()) }
+            coVerify(exactly = 0) { dialogue.debugger.sendCommand("breakpoint delete 1.1", any()) }
+        } finally {
+            service.close()
+        }
+    }
+
     @Test
     fun oldStepOutFailureCannotRestoreStateAfterRestart() = runBlocking {
         val first = Dialogue()
@@ -93,7 +221,7 @@ class DebugSessionServiceTest {
     }
 
     private class Dialogue {
-        private val output = MutableSharedFlow<LldbDebugger.OutputChunk>(extraBufferCapacity = 16)
+        val output = MutableSharedFlow<LldbDebugger.OutputChunk>(extraBufferCapacity = 16)
         val debugger = mockk<LldbDebugger>()
         init {
             every { debugger.output } returns output

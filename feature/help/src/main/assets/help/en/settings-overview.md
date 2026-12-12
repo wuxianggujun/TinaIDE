@@ -1,6 +1,6 @@
 # Settings Overview
 
-Settings is grouped into development, experience, and other sections.
+Settings is grouped into development, experience, app permissions, and other sections.
 
 ## Which permissions do I need?
 
@@ -11,8 +11,11 @@ Settings is grouped into development, experience, and other sections.
 | Work directly in public `Documents/TinaIDE` | All-files access on Android 11+, legacy storage permissions on Android 9/10. Denying access does not move existing projects or prevent using private projects. |
 | Relax system child-process limits | Use Shizuku/Stellar or manual ADB in [Compiler settings](compiler-settings.md). This is optional, not a prerequisite for building. |
 | Enable a script plugin or install an exported APK | Plugin Manager handles the plugin's declared capabilities. Android separately manages permission to install from this source. Exporting an APK alone does not require install permission. |
+| Use AI voice input or record audio in an SDL program hosted by the IDE | Grant microphone access when requested, or select **App permissions → Microphone**. Editing, building, and debugging programs without recording remain available after denial. An exported APK declares and requests its own permissions. |
 
 **Storage → MT access** exposes TinaIDE-owned directories through the system document picker; it does not give the IDE more access to your device. Turn it off if you do not need this entry.
+
+Microphone access is requested when needed, rather than on startup. The permission row refreshes when returning from system settings, including expired one-time grants and revocation. Tap an already granted row to manage access in Android settings.
 
 ## Development
 

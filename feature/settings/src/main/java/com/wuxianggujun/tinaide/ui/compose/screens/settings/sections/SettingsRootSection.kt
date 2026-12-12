@@ -15,6 +15,7 @@ import com.wuxianggujun.tinaide.core.i18n.Strings
 import com.wuxianggujun.tinaide.ui.compose.icons.TinaTabIcons
 import com.wuxianggujun.tinaide.ui.compose.screens.settings.SettingsRoute
 import com.wuxianggujun.tinaide.ui.compose.screens.settings.components.SettingsCard
+import com.wuxianggujun.tinaide.ui.compose.screens.settings.components.SettingsCategoryTitle
 import com.wuxianggujun.tinaide.ui.compose.screens.settings.components.SettingsMenuItemWithIcon
 
 // 定义图标颜色
@@ -143,6 +144,11 @@ internal fun SettingsRootSection(onNavigateTo: (SettingsRoute) -> Unit) {
             onClick = { onNavigateTo(SettingsRoute.Keyboard) },
             showDivider = false
         )
+    }
+
+    SettingsCategoryTitle(stringResource(Strings.settings_app_permissions))
+    SettingsCard {
+        MicrophonePermissionItem()
     }
 
     // 其他设置（帮助、开发者选项、关于）

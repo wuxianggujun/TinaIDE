@@ -118,6 +118,7 @@ def main() -> None:
     parser.add_argument("--package", default="com.wuxianggujun.tinaide")
     parser.add_argument("--ndk", type=Path, required=True)
     parser.add_argument("--install-dir", type=Path, required=True)
+    parser.add_argument("--cxx", action="store_true", help="Also exercise C++ types and an overloaded operator")
     parser.add_argument("--native-library-dir", help="Installed App nativeLibraryDir; also verify its TinaExec preload")
     args = parser.parse_args()
     if not PACKAGE.fullmatch(args.package):
@@ -144,19 +145,27 @@ def main() -> None:
     local = REPO / "build/debugger" / identifier
     local.mkdir(parents=True)
     remote = f"/data/user/0/{args.package}/files/{identifier}"
-    source = local / "sample.c"
-    source.write_text(SOURCE, encoding="utf-8", newline="\n")
+    source = local / ("sample.cpp" if args.cxx else "sample.c")
+    source_text = SOURCE
+    if args.cxx:
+        source_text = SOURCE.replace(
+            "  int result = first + second;",
+            "  struct Value { int raw; int operator+(int rhs) const { return raw + rhs; } }; int result = Value{first} + second;",
+        )
+    source.write_text(source_text, encoding="utf-8", newline="\n")
     host = "windows-x86_64" if os.name == "nt" else "linux-x86_64"
-    compiler = args.ndk.resolve() / f"toolchains/llvm/prebuilt/{host}/bin/clang{'.exe' if os.name == 'nt' else ''}"
+    compiler_name = "clang++" if args.cxx else "clang"
+    compiler = args.ndk.resolve() / f"toolchains/llvm/prebuilt/{host}/bin/{compiler_name}{'.exe' if os.name == 'nt' else ''}"
     subprocess.run([str(compiler), f"--target={triple}28", "-g", "-O0", "-fno-omit-frame-pointer",
-                    f"-fdebug-prefix-map={local.as_posix()}={remote}/project with spaces",
-                    "-Wl,-z,max-page-size=16384", str(source), "-o", str(local / "inferior")],
-                   check=True, timeout=30)
+                    *(["-static-libstdc++"] if args.cxx else []),
+                    f"-fdebug-compilation-dir={remote}/project with spaces",
+                    "-Wl,-z,max-page-size=16384", source.name, "-o", str(local / "inferior")],
+                   cwd=local, check=True, timeout=30)
     payload = io.BytesIO()
     with tarfile.open(fileobj=payload, mode="w:gz", compresslevel=1) as archive:
         for directory in ("bin", "lib"):
             archive.add(install / directory, arcname=directory)
-        archive.add(source, arcname="project with spaces/sample.c")
+        archive.add(source, arcname="project with spaces/" + source.name)
         archive.add(local / "inferior", arcname="project with spaces/inferior")
     # Some Windows adb builds read stdin in text mode and truncate at byte 0x1a.
     # An ASCII transport preserves ELF bytes without writing shared device files.
@@ -192,9 +201,12 @@ def main() -> None:
         session.command("settings set target.disable-aslr false")
         session.command("settings set stop-line-count-before 0")
         session.command("settings set stop-line-count-after 0")
+        frame_format = (r'frame #${frame.index}: ${frame.pc}{ ${module.file.basename}{`${function.name-with-args}'
+                        r'{${frame.no-debug}${function.pc-offset}}}}{ at ${line.file.fullpath}:${line.number}{:${line.column}}}\n')
+        session.command(f'settings set frame-format "{frame_format}"')
         session.command("breakpoint set --name main", r"Breakpoint 1")
-        session.command(f'breakpoint set --file "{remote}/project with spaces/sample.c" --line 6', r"Breakpoint 2")
-        session.command("run", r"stop reason = breakpoint", r"main")
+        session.command(f'breakpoint set --file "{remote}/project with spaces/{source.name}" --line 6', r"Breakpoint 2")
+        session.command("run", r"stop reason = breakpoint", r"main", re.escape(remote + "/project with spaces/" + source.name))
         session.command("next")
         session.command("next")
         session.command("frame variable first second", r"first = 7", r"second = 5")
@@ -220,7 +232,7 @@ def main() -> None:
         session.command("run", r"stop reason = breakpoint")
         session.command("breakpoint disable")
         session.command("continue", r"exited with status = 0", r"sum=12")
-        result = {"abi": abi, "api": shell(["getprop", "ro.build.version.sdk"]).strip(),
+        result = {"abi": abi, "language": "C++" if args.cxx else "C", "api": shell(["getprop", "ro.build.version.sdk"]).strip(),
                   "pageSize": shell(["getconf", "PAGESIZE"]).strip(), "remoteDirectory": remote,
                   "nativePreload": bool(args.native_library_dir),
                   "verified": ["main breakpoint", "source breakpoint", "variables", "backtrace", "next", "step",
