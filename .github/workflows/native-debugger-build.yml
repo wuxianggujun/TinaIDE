@@ -1,0 +1,66 @@
+name: Build native Android debugger
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['codex/native-debug-audio']
+    paths:
+      - 'tools/debugger/**'
+      - '.github/workflows/native-debugger-build.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-debugger-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - abi: arm64-v8a
+            flavor: arm64
+          - abi: x86_64
+            flavor: x86_64
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          lfs: false
+          submodules: false
+      - uses: android-actions/setup-android@v4
+      - name: Install pinned build tools
+        run: |
+          sdkmanager --install 'ndk;29.0.14206865'
+          python3 tools/cmake/install_host.py --github-actions
+      - name: Check debugger packaging rules
+        run: python3 -m unittest discover -s tools/debugger -p 'test_*.py'
+      - name: Prepare verified LLVM sources
+        run: python3 tools/debugger/download_sources.py
+      - name: Build host TableGen
+        run: |
+          python3 tools/debugger/build_host_tools.py \
+            --source build/debugger/source/llvm-project-21.1.8.src \
+            --build-dir build/debugger/host --ninja /usr/bin/ninja \
+            --cc /usr/bin/gcc --cxx /usr/bin/g++ --jobs 3
+      - name: Cross compile Android LLDB and server
+        run: |
+          python3 tools/debugger/build_android.py \
+            --source build/debugger/source/llvm-project-21.1.8.src \
+            --ndk "$ANDROID_HOME/ndk/29.0.14206865" --abi '${{ matrix.abi }}' \
+            --host-tools build/debugger/host/bin --ninja /usr/bin/ninja \
+            --build-dir build/debugger/android --install-dir build/debugger/install --jobs 3
+      - name: Verify and package runtime
+        run: |
+          python3 tools/debugger/package_android.py \
+            --abi '${{ matrix.abi }}' --install-dir build/debugger/install
+      - uses: actions/upload-artifact@v7
+        with:
+          name: native-debugger-${{ matrix.abi }}
+          path: app/src/${{ matrix.flavor }}/assets/native-debugger/
+          if-no-files-found: error
+          retention-days: 7
