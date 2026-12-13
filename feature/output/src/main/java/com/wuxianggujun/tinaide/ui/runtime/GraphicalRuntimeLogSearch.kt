@@ -12,7 +12,7 @@ import com.wuxianggujun.tinaide.search.SearchOptions
 import com.wuxianggujun.tinaide.search.TextContentProvider
 
 /** Literal search over the retained log buffer, reusing the editor search engine and selection. */
-internal class GraphicalRuntimeLogSearch(private val editor: EditorState) {
+class GraphicalRuntimeLogSearch(private val editor: EditorState) {
     var active by mutableStateOf(false)
         private set
     var editingQuery by mutableStateOf(false)

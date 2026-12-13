@@ -4,6 +4,17 @@ import com.google.common.truth.Truth.assertThat
 import org.junit.Test
 
 class BreakpointStoreTest {
+    @Test fun restoreKeepsOnlyStableProjectFieldsAndGeneratesFreshIds() {
+        val store = BreakpointStore()
+        val original = store.add("中文.cpp", 0, "x > 0").copy(
+            enabled = false, verified = true, hitCount = 4, address = 200L, ignoreCount = 2,
+        )
+        store.restore(listOf(original, original))
+        assertThat(store.breakpoints.value).containsExactly(Breakpoint(2, "中文.cpp", 0, enabled = false))
+        store.updateRuntime(original.configuration(), verified = true, hitCount = 99)
+        assertThat(store.breakpoints.value.single().verified).isFalse()
+    }
+
 
     @Test
     fun addToggleAndRemove_shouldMaintainBreakpointState() {

@@ -7,8 +7,6 @@ import com.wuxianggujun.tinaide.core.config.ConfigKeys
 import com.wuxianggujun.tinaide.core.config.IConfigManager
 import com.wuxianggujun.tinaide.core.i18n.Strings
 import com.wuxianggujun.tinaide.core.i18n.strOr
-import com.wuxianggujun.tinaide.core.ndk.AndroidNativeToolchainManager
-import com.wuxianggujun.tinaide.core.ndk.AndroidSysrootManager
 import com.wuxianggujun.tinaide.core.proot.InstallLogManager
 import com.wuxianggujun.tinaide.core.proot.LinuxDistroRootfsHealthLevel
 import com.wuxianggujun.tinaide.core.proot.LinuxDistroRootfsHealthProbe
@@ -20,11 +18,14 @@ import com.wuxianggujun.tinaide.core.proot.ToolchainConfig
 import com.wuxianggujun.tinaide.core.proot.toHealthSummary
 import com.wuxianggujun.tinaide.ui.workspace.model.*
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.time.TimeSource
 
 /**
  * 依赖安装 ViewModel
@@ -70,6 +71,7 @@ class DependencyInstallViewModel(
     private val sysrootProgressWeight = if (installLinuxEnvironment) SYSROOT_PROGRESS_WEIGHT else 0.5f
     private val toolchainProgressWeight = if (installLinuxEnvironment) TOOLCHAIN_PROGRESS_WEIGHT else 0.5f
     private val guestToolchainInstaller by lazy { PRootGuestToolchainInstaller(applicationContext) }
+    private val environment = NativeEnvironmentReport(applicationContext, installLogManager)
     private var rootfsHealthJob: Job? = null
     private var toolchainInstallJob: Job? = null
 
@@ -113,6 +115,10 @@ class DependencyInstallViewModel(
     val events: SharedFlow<DependencyInstallEvent> = _events.asSharedFlow()
 
     init {
+        // The bootstrap owns session creation when it needs to install Linux first.
+        if (initialEnvReady && (!installLinuxEnvironment || !PRootBootstrap.isInstalling())) {
+            installLogManager.beginSession(environment.header(Strings.install_log_begin))
+        }
         if (installLinuxEnvironment) {
             observeBootstrapState()
         }
@@ -234,30 +240,17 @@ class DependencyInstallViewModel(
             return
         }
 
-        if (needsToolchainInstall()) {
-            startToolchainInstallIfNeeded()
-        } else {
-            markInstallCompleted()
-        }
+        startToolchainInstallIfNeeded()
     }
 
     fun retry() {
-        if (!installLinuxEnvironment) {
+        if (!installLinuxEnvironment || _uiState.value.envReady) {
+            installLogManager.info(Strings.install_log_retry.strOr(applicationContext))
             startToolchainInstallIfNeeded(force = true)
             return
         }
 
-        viewModelScope.launch {
-            if (_uiState.value.envReady && needsToolchainInstall()) {
-                startToolchainInstallIfNeeded(force = true)
-                return@launch
-            }
-
-            PRootBootstrap.restart(
-                applicationContext = applicationContext,
-                reason = "manual retry"
-            )
-        }
+        PRootBootstrap.restart(applicationContext, Strings.install_log_retry.strOr(applicationContext))
     }
 
     fun togglePause() {
@@ -265,7 +258,8 @@ class DependencyInstallViewModel(
     }
 
     fun cancelInstallation() {
-        val reason = "Dependency installation cancelled by user"
+        val reason = Strings.install_log_cancelled.strOr(applicationContext)
+        if (toolchainInstallJob?.isActive == true) installLogManager.warning(reason)
         toolchainInstallJob?.cancel(CancellationException(reason))
         toolchainInstallJob = null
         toolchainInstallStarted = false
@@ -301,14 +295,14 @@ class DependencyInstallViewModel(
         _uiState.update { state ->
             state.copy(
                 installPhase = InstallPhase.INSTALLING,
-                progress = maxOf(state.progress, rootfsProgressWeight),
+                progress = rootfsProgressWeight,
                 statusMessage = Strings.install_status_preparing.strOr(applicationContext),
                 installStage = PRootBootstrap.InstallStage.PREPARING_RUNTIME,
                 packageList = state.packageList.map {
                     when (it.name) {
                         PACKAGE_LINUX_DISTRO_RUNTIME,
                         PACKAGE_LINUX_ROOTFS -> it.copy(status = PRootBootstrap.PackageStatus.COMPLETED)
-                        else -> it
+                        else -> it.copy(status = PRootBootstrap.PackageStatus.PENDING)
                     }
                 },
                 currentPackage = if (installLinuxEnvironment) PACKAGE_PROOT_GUEST_TOOLCHAIN else PACKAGE_ANDROID_SYSROOT,
@@ -317,24 +311,22 @@ class DependencyInstallViewModel(
             )
         }
 
-        toolchainInstallJob = viewModelScope.launch {
-            runCatching {
+        val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            try {
                 installBuiltinToolchain()
-            }.onSuccess {
-                toolchainInstallStarted = false
-                toolchainInstallCompleted = true
-                toolchainInstallJob = null
+                ensureActive()
+                installLogManager.success(Strings.install_status_completed.strOr(applicationContext))
                 markInstallCompleted()
-            }.onFailure { error ->
-                if (error is CancellationException) {
-                    toolchainInstallStarted = false
-                    toolchainInstallJob = null
-                    return@onFailure
-                }
-                toolchainInstallStarted = false
-                toolchainInstallJob = null
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                ensureActive()
                 val fallbackMessage = Strings.error_unknown.strOr(applicationContext)
                 val message = error.message?.takeIf { it.isNotBlank() } ?: fallbackMessage
+                val current = _uiState.value.currentPackage
+                if (current != null) setPackageStatus(current, PRootBootstrap.PackageStatus.FAILED)
+                val label = current?.let(::packageDisplayName) ?: Strings.setup_title_env_config.strOr(applicationContext)
+                installLogManager.error(Strings.install_log_failed.strOr(applicationContext, label, message))
                 _uiState.update { state ->
                     state.copy(
                         installPhase = InstallPhase.FAILED,
@@ -343,19 +335,28 @@ class DependencyInstallViewModel(
                         isNetworkRelated = false
                     )
                 }
+            } finally {
+                if (toolchainInstallJob === coroutineContext[Job]) {
+                    toolchainInstallStarted = false
+                    toolchainInstallJob = null
+                }
             }
         }
+        toolchainInstallJob = job
+        job.start()
     }
 
     private suspend fun installBuiltinToolchain() = withContext(Dispatchers.IO) {
         val guestToolchainLabel = packageDisplayName(PACKAGE_PROOT_GUEST_TOOLCHAIN)
-        val sysrootManager = AndroidSysrootManager(applicationContext)
-        val toolchainManager = AndroidNativeToolchainManager(applicationContext)
+        val sysrootManager = environment.sysroot
+        val toolchainManager = environment.toolchain
         val sysrootLabel = packageDisplayName(PACKAGE_ANDROID_SYSROOT)
         val toolchainLabel = packageDisplayName(PACKAGE_NATIVE_TOOLCHAIN)
 
         if (installLinuxEnvironment) {
+            installLogManager.info(Strings.install_log_checking.strOr(applicationContext, guestToolchainLabel))
             if (guestToolchainInstaller.isInstalled(toolchainConfig)) {
+                installLogManager.info(Strings.install_log_skip.strOr(applicationContext, guestToolchainLabel))
                 setPackageStatus(PACKAGE_PROOT_GUEST_TOOLCHAIN, PRootBootstrap.PackageStatus.COMPLETED)
                 _uiState.update { state ->
                     state.copy(
@@ -367,7 +368,10 @@ class DependencyInstallViewModel(
                 }
             } else {
                 setPackageStatus(PACKAGE_PROOT_GUEST_TOOLCHAIN, PRootBootstrap.PackageStatus.INSTALLING)
+                val started = TimeSource.Monotonic.markNow()
                 guestToolchainInstaller.install(toolchainConfig) { progress ->
+                    ensureActive()
+                    installLogManager.info(Strings.install_status_installing.strOr(applicationContext, progress.displayName))
                     val stepFraction = progress.current.toFloat() / progress.total.coerceAtLeast(1)
                     _uiState.update { state ->
                         state.copy(
@@ -378,63 +382,68 @@ class DependencyInstallViewModel(
                         )
                     }
                 }.getOrThrow()
+                ensureActive()
+                installLogManager.success(Strings.install_log_installed.strOr(
+                    applicationContext, guestToolchainLabel, started.elapsedNow().inWholeMilliseconds,
+                ))
                 setPackageStatus(PACKAGE_PROOT_GUEST_TOOLCHAIN, PRootBootstrap.PackageStatus.COMPLETED)
             }
         }
 
-        // 1) 安装 Android sysroot
-        if (sysrootManager.isInstalled()) {
-            setPackageStatus(PACKAGE_ANDROID_SYSROOT, PRootBootstrap.PackageStatus.COMPLETED)
-            _uiState.update { state ->
-                state.copy(
-                    progress = rootfsProgressWeight + prootToolchainProgressWeight + sysrootProgressWeight,
-                    statusMessage = Strings.install_status_completed.strOr(applicationContext),
-                    installStage = PRootBootstrap.InstallStage.PREPARING_RUNTIME,
-                    currentPackage = PACKAGE_NATIVE_TOOLCHAIN
-                )
-            }
-        } else {
-            setPackageStatus(PACKAGE_ANDROID_SYSROOT, PRootBootstrap.PackageStatus.INSTALLING)
-            val result = sysrootManager.install { p ->
-                _uiState.update { state ->
-                    state.copy(
-                        progress = rootfsProgressWeight + prootToolchainProgressWeight + p * sysrootProgressWeight,
-                        statusMessage = Strings.install_status_installing.strOr(applicationContext, sysrootLabel),
-                        installStage = PRootBootstrap.InstallStage.PREPARING_RUNTIME,
-                        currentPackage = PACKAGE_ANDROID_SYSROOT
-                    )
-                }
-            }
-            result.getOrThrow()
-            setPackageStatus(PACKAGE_ANDROID_SYSROOT, PRootBootstrap.PackageStatus.COMPLETED)
-        }
+        val nativeStart = rootfsProgressWeight + prootToolchainProgressWeight
+        installComponent(
+            PACKAGE_ANDROID_SYSROOT, sysrootLabel, nativeStart, sysrootProgressWeight,
+            ready = { sysrootManager.isInstalled() },
+            install = { log, progress -> sysrootManager.installWithLog(onLog = log, onProgress = progress) },
+        )
+        environment.logSysrootVersion()
+        installComponent(
+            PACKAGE_NATIVE_TOOLCHAIN, toolchainLabel, nativeStart + sysrootProgressWeight, toolchainProgressWeight,
+            ready = { toolchainManager.isReadyForCurrentAssets() },
+            install = { log, progress -> toolchainManager.installWithLog(log, progress) },
+        )
+        environment.logToolchainVersion()
+    }
 
-        // 2) 安装 Native toolchain
-        if (toolchainManager.isReadyForCurrentAssets()) {
-            setPackageStatus(PACKAGE_NATIVE_TOOLCHAIN, PRootBootstrap.PackageStatus.COMPLETED)
-            _uiState.update { state ->
-                state.copy(
-                    progress = 1f,
-                    statusMessage = Strings.install_status_completed.strOr(applicationContext),
-                    installStage = PRootBootstrap.InstallStage.COMPLETED,
-                    currentPackage = null
-                )
-            }
+    private suspend fun installComponent(
+        name: String,
+        label: String,
+        start: Float,
+        weight: Float,
+        ready: () -> Boolean,
+        install: suspend ((String) -> Unit, (Float) -> Unit) -> Result<Unit>,
+    ) {
+        val job = kotlinx.coroutines.currentCoroutineContext()
+        job.ensureActive()
+        val checking = Strings.install_log_checking.strOr(applicationContext, label)
+        _uiState.update { it.copy(progress = start, currentPackage = name, statusMessage = checking) }
+        installLogManager.info(checking)
+        val installed = ready()
+        job.ensureActive()
+        if (installed) {
+            installLogManager.info(Strings.install_log_skip.strOr(applicationContext, label))
         } else {
-            setPackageStatus(PACKAGE_NATIVE_TOOLCHAIN, PRootBootstrap.PackageStatus.INSTALLING)
-            val result = toolchainManager.install { p ->
-                _uiState.update { state ->
-                    state.copy(
-                        progress = rootfsProgressWeight + prootToolchainProgressWeight + sysrootProgressWeight + p * toolchainProgressWeight,
-                        statusMessage = Strings.install_status_installing.strOr(applicationContext, toolchainLabel),
-                        installStage = PRootBootstrap.InstallStage.PREPARING_RUNTIME,
-                        currentPackage = PACKAGE_NATIVE_TOOLCHAIN
-                    )
-                }
+            setPackageStatus(name, PRootBootstrap.PackageStatus.INSTALLING)
+            val status = Strings.install_status_installing.strOr(applicationContext, label)
+            installLogManager.info(status)
+            val started = TimeSource.Monotonic.markNow()
+            val progressLog = InstallProgressLog { percent ->
+                installLogManager.info(Strings.install_log_progress.strOr(applicationContext, label, percent))
             }
-            result.getOrThrow()
-            setPackageStatus(PACKAGE_NATIVE_TOOLCHAIN, PRootBootstrap.PackageStatus.COMPLETED)
+            install({ detail ->
+                job.ensureActive()
+                installLogManager.info(detail)
+            }) { fraction ->
+                job.ensureActive()
+                progressLog.report(fraction)
+                _uiState.update { it.copy(progress = start + fraction * weight, statusMessage = status) }
+            }.getOrThrow()
+            job.ensureActive()
+            installLogManager.success(Strings.install_log_installed.strOr(
+                applicationContext, label, started.elapsedNow().inWholeMilliseconds,
+            ))
         }
+        setPackageStatus(name, PRootBootstrap.PackageStatus.COMPLETED)
     }
 
     private fun markInstallCompleted() {
@@ -615,32 +624,6 @@ class DependencyInstallViewModel(
             Strings.linux_distro_health_probe_architecture.strOr(applicationContext)
         LinuxDistroRootfsHealthProbe.OS_RELEASE ->
             Strings.linux_distro_health_probe_os_release.strOr(applicationContext)
-    }
-
-    private suspend fun needsToolchainInstall(): Boolean =
-        runCatching { !isToolchainReady() }.getOrDefault(true)
-
-    // 工具链就绪检测会启动 PRoot 进程探测命令（耗时 IO），必须在 IO 调度器执行，
-    // 禁止用 runBlocking 在主线程同步等待，否则可能 ANR。
-    private suspend fun isToolchainReady(): Boolean = withContext(Dispatchers.IO) {
-        val guestToolchainReady = if (installLinuxEnvironment) {
-            runCatching {
-                guestToolchainInstaller.isInstalled(toolchainConfig)
-            }.getOrDefault(false)
-        } else {
-            true
-        }
-
-        val sysrootReady = runCatching {
-            AndroidSysrootManager(applicationContext).isInstalled()
-        }.getOrDefault(false)
-
-        val toolchainReady = runCatching {
-            val manager = AndroidNativeToolchainManager(applicationContext)
-            manager.isReadyForCurrentAssets()
-        }.getOrDefault(false)
-
-        guestToolchainReady && sysrootReady && toolchainReady
     }
 
     private fun mergePackageList(

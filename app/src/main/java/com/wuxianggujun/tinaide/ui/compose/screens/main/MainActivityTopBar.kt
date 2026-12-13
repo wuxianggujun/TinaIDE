@@ -118,13 +118,14 @@ internal fun MainActivityTopBar(
     onExecuteCommand: (MainActivityCommand) -> Unit,
 ) {
     val debugToolbarPosition by Prefs.debugToolbarPositionFlow.collectAsStateWithLifecycle()
+    val screenWidthPx = LocalWindowInfo.current.containerSize.width
+    val isWideTopBar = screenWidthPx >= with(LocalDensity.current) { SidebarDockThreshold.toPx() }
     val showDebugBarInTop =
         isDebugActive && debugToolbarPosition != DebugToolbarPosition.BOTTOM
 
     TopAppBar(
         expandedHeight = 48.dp,
         title = {
-            val screenWidthPx = LocalWindowInfo.current.containerSize.width
             val compactTitleWidthPx = with(LocalDensity.current) { 360.dp.toPx() }
             val useCompactTitleLayout = screenWidthPx < compactTitleWidthPx
             Box(
@@ -134,6 +135,7 @@ internal fun MainActivityTopBar(
                 if (showDebugBarInTop) {
                     DebugBar(
                         debugStatus = debugStatus,
+                        canPause = debugViewModel.canPause.collectAsStateWithLifecycle().value,
                         onContinue = { debugViewModel.continueExecution() },
                         onStepOver = { debugViewModel.stepOver() },
                         onStepInto = { debugViewModel.stepInto() },
@@ -144,8 +146,6 @@ internal fun MainActivityTopBar(
                     )
                 } else if (!isDebugActive) {
                     val defaultRunConfigName = stringResource(Strings.run_config_default_name)
-                    // 手机：配置更短；平板/宽屏：配置名更宽。Build/Debug 默认进 Run 菜单，避免顶栏图标墙。
-                    val isWideTopBar = screenWidthPx >= with(LocalDensity.current) { 600.dp.toPx() }
                     RunConfigSelector(
                         configManager = runConfigManager,
                         onSelectConfig = { id ->
@@ -185,9 +185,8 @@ internal fun MainActivityTopBar(
                             isWideTopBar -> 140.dp
                             else -> 110.dp
                         },
-                        // 默认只常驻「配置 + Run」；平板也不默认铺 Build/Debug 图标，保持简洁
                         showBuildButton = false,
-                        showDebugButton = false,
+                        showDebugButton = isWideTopBar,
                     )
                 }
             }
@@ -196,7 +195,7 @@ internal fun MainActivityTopBar(
             // 左侧：文件树 + 撤销/重做（与右侧保存/溢出分开，降低误触）
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = callbacks.onOpenDrawer) {
-                    Icon(Icons.Default.Menu, stringResource(Strings.content_desc_open_file_tree))
+                    Icon(Icons.Default.Menu, stringResource(if (isWideTopBar) Strings.sidebar_toggle else Strings.content_desc_open_file_tree))
                 }
                 if (!isDebugActive) {
                     EditHistoryActionButton(

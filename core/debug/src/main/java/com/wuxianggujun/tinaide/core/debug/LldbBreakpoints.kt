@@ -1,0 +1,50 @@
+package com.wuxianggujun.tinaide.core.debug
+
+private val createdId = Regex("""(?m)^\s*Breakpoint (\d+):""")
+private val listedId = Regex("""^\s*(?:Breakpoint )?(\d+):""")
+private val hits = Regex("""\bhit count = (\d+)""")
+private val unresolved = Regex("""(?i)\bpending\b|\b0 locations?\b|\b(?:locations|resolved) = 0\b|\berror:""")
+
+private fun quoted(value: String): String = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+
+internal fun Breakpoint.setCommand(): String = buildString {
+    require(file.isNotBlank() && file.none { it.isISOControl() || it == '`' })
+    require(line in 0 until Int.MAX_VALUE && ignoreCount >= 0)
+    append("breakpoint set --file ").append(quoted(file)).append(" --line ").append(line + 1)
+    condition?.let {
+        require(isValidDebugExpression(it))
+        append(" --condition ").append(quoted(it))
+    }
+    if (ignoreCount > 0) append(" --ignore-count ").append(ignoreCount)
+}
+
+/** LLDB assigns its own ids. Keep unchanged breakpoints installed so their counters survive edits. */
+internal class LldbBreakpoints {
+    private val installed = mutableMapOf<Breakpoint, Long>()
+
+    suspend fun sync(store: BreakpointStore, command: suspend (String) -> String) {
+        val enabled = store.getEnabled().map { it.configuration() }.toSet()
+        for (point in installed.keys - enabled) {
+            val output = command("breakpoint delete ${installed.getValue(point)}")
+            if (!output.contains("error:", ignoreCase = true)) installed.remove(point)
+            else error(output.trim())
+        }
+        for (point in enabled - installed.keys) {
+            val output = command(point.setCommand())
+            val id = createdId.find(output)?.groupValues?.get(1)?.toLongOrNull()
+            if (id != null) installed[point] = id
+            store.updateRuntime(point, verified = id != null && !unresolved.containsMatchIn(output), hitCount = 0)
+        }
+    }
+
+    suspend fun refreshCounts(store: BreakpointStore, command: suspend (String) -> String) {
+        if (installed.isEmpty()) return
+        val byId = installed.entries.associate { it.value to it.key }
+        command("breakpoint list").lineSequence().forEach { line ->
+            val id = listedId.find(line)?.groupValues?.get(1)?.toLongOrNull() ?: return@forEach
+            val point = byId[id] ?: return@forEach
+            val count = hits.find(line)?.groupValues?.get(1)?.toIntOrNull() ?: return@forEach
+            store.updateRuntime(point, verified = !unresolved.containsMatchIn(line), hitCount = count)
+        }
+    }
+}

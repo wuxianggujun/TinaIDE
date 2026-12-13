@@ -2,6 +2,9 @@ package com.wuxianggujun.tinaide.ui.compose.screens.main
 
 import android.app.Activity
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.wuxianggujun.tinaide.core.compile.BuildSystem
 import com.wuxianggujun.tinaide.core.compile.BuildSystemDetector
@@ -10,6 +13,11 @@ import com.wuxianggujun.tinaide.extensions.toastInfo
 import com.wuxianggujun.tinaide.ui.BindMainActivityFileTreeState
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
+
+internal val SidebarDockThreshold = 600.dp
+
+internal fun workspaceSidebarWidth(windowWidth: Dp): Dp =
+    if (windowWidth < SidebarDockThreshold) 300.dp else (windowWidth - 384.dp).coerceIn(232.dp, 300.dp)
 
 @Composable
 internal fun MainActivityScreenHost(
@@ -21,10 +29,11 @@ internal fun MainActivityScreenHost(
     delegates: MainActivityContentDelegates,
     externalFileActions: MainActivityExternalFileActions,
 ) {
-    val drawerWidth = 300.dp
+    val windowWidth = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() }
 
     val mainScreenState = rememberMainActivityMainScreenState(
-        drawerWidth = drawerWidth,
+        drawerWidth = workspaceSidebarWidth(windowWidth),
+        docked = windowWidth >= SidebarDockThreshold,
         projectContext = services.projectContext,
         loadRunConfigManager = viewModels.compiler::loadRunConfigurationManager,
         detectBuildSystem = { viewModels.compiler.detectBuildSystem() },

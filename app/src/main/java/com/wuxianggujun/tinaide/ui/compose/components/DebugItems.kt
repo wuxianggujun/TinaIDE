@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -13,10 +14,16 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -110,7 +117,8 @@ internal fun StackFrameItem(
             Spacer(modifier = Modifier.width(8.dp))
 
             Text(
-                text = "${frame.file}:${frame.line}",
+                text = if (frame.file.isBlank() || frame.line <= 0) "" else
+                    "${frame.file.substringAfterLast('/')}:${frame.line}",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 11.sp
             )
@@ -123,8 +131,16 @@ internal fun BreakpointItem(
     breakpoint: BreakpointInfo,
     onToggle: () -> Unit,
     onRemove: () -> Unit,
+    onConfigure: (String?, Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var editing by remember(breakpoint.id) { mutableStateOf(false) }
+    if (editing) {
+        DebugExpressionDialog(breakpoint, onDismiss = { editing = false }) { expression, ignored ->
+            onConfigure(expression.ifBlank { null }, ignored)
+            editing = false
+        }
+    }
     DebugListItemCard(
         onClick = onToggle,
         modifier = modifier
@@ -148,22 +164,27 @@ internal fun BreakpointItem(
 
             Spacer(modifier = Modifier.width(8.dp))
 
-            Text(
-                text = breakpoint.file.substringAfterLast('/'),
-                color = MaterialTheme.colorScheme.onSurface,
-                fontSize = 12.sp,
-                fontFamily = FontFamily.Monospace,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-
-            Text(
-                text = ":${breakpoint.line + 1}",
-                color = MaterialTheme.colorScheme.primary,
-                fontSize = 12.sp,
-                fontFamily = FontFamily.Monospace
-            )
+            Column(Modifier.weight(1f)) {
+                val status = when {
+                    !breakpoint.enabled -> Strings.debug_breakpoint_disabled
+                    !breakpoint.verified -> Strings.debug_breakpoint_pending
+                    else -> Strings.debug_breakpoint_verified
+                }
+                Text(
+                    stringResource(status, "${breakpoint.file.substringAfterLast('/')}:${breakpoint.line + 1}"),
+                    fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    stringResource(Strings.debug_breakpoint_counts, breakpoint.hitCount, breakpoint.ignoreCount),
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                breakpoint.condition?.let {
+                    Text(it, fontFamily = FontFamily.Monospace, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            IconButton(onClick = { editing = true }, modifier = Modifier.size(36.dp)) {
+                Icon(Icons.Default.Edit, stringResource(Strings.debug_breakpoint_edit), Modifier.size(18.dp))
+            }
 
             Spacer(modifier = Modifier.width(8.dp))
 

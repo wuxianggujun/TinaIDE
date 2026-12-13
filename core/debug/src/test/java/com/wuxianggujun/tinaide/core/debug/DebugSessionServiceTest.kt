@@ -22,6 +22,58 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class DebugSessionServiceTest {
+    @Test fun watchesRefreshOnFrameSwitchAndClearOnProjectReset() = runBlocking {
+        val dialogue = Dialogue()
+        var evaluations = 0
+        coEvery { dialogue.debugger.sendCommand("expression -- i", any()) } coAnswers {
+            evaluations++
+            Result.success(if (evaluations == 1) "(int) 7" else "error: unavailable")
+        }
+        val service = service { dialogue.debugger }
+        try {
+            service.addWatch(" i ")
+            service.addWatch("i")
+            service.addWatch("i\nnext")
+            service.startSession("/main").getOrThrow()
+            awaitPaused(service)
+            withTimeout(5_000) { service.watches.first { it.single().result == "(int) 7" } }
+            service.requestVariables(1)
+            withTimeout(5_000) { service.watches.first { it.single().failed } }
+            assertThat(evaluations).isEqualTo(2)
+            service.stopSession()
+            assertThat(service.watches.value).containsExactly(WatchExpression("i"))
+            service.reset()
+            assertThat(service.watches.value).isEmpty()
+        } finally {
+            service.close()
+        }
+    }
+
+    @Test fun parsesColumnsSpacesAndFramesWithoutSource() {
+        val frames = parseBacktrace(
+            "* frame #0: 0x12af main at /workspace/代码 目录/main.cpp:23:7\n" +
+                "  frame #1: 0x27 caller at test.cpp:42\n  frame #2: 0x30 libc + 4",
+        )
+        assertThat(frames[0].sourceLocation()).isEqualTo(SourceLocation("/workspace/代码 目录/main.cpp", 23, 7, "main", 0x12af))
+        assertThat(frames[1].sourceLocation()).isEqualTo(SourceLocation("test.cpp", 42, 0, "caller", 0x27))
+        assertThat(frames[2].sourceLocation()).isNull()
+    }
+
+    @Test fun delayedFrameSuppliesPauseLocation() = runBlocking {
+        val dialogue = Dialogue()
+        coEvery { dialogue.debugger.sendCommand("thread backtrace", any()) } returns
+            Result.success("* frame #0: 0x10 main at main.cpp:15:4")
+        val service = service { dialogue.debugger }
+        try {
+            service.startSession("/main").getOrThrow()
+            awaitPaused(service)
+            assertThat((service.state.value as DebugState.Paused).location)
+                .isEqualTo(SourceLocation("main.cpp", 15, 4, "main", 0x10))
+        } finally {
+            service.close()
+        }
+    }
+
     @Test
     fun oldStepOutFailureCannotRestoreStateAfterRestart() = runBlocking {
         val first = Dialogue()

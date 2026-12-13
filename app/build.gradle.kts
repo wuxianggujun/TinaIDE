@@ -346,6 +346,7 @@ dependencies {
     implementation(project.dependencies.project(":core:storage"))
     implementation(project.dependencies.project(":core:proot"))
     implementation(project.dependencies.project(":core:search"))
+    implementation(project.dependencies.project(":core:security"))
     implementation(project.dependencies.project(":core:text-engine"))
     implementation(project.dependencies.project(":core:tree-sitter"))
     implementation(project.dependencies.project(":core:tree-sitter-grammars"))

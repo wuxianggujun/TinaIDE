@@ -1,8 +1,7 @@
 package com.wuxianggujun.tinaide.core.logging
 
 /**
- * Removes credentials and user-owned paths before an upload that the user did not
- * review line by line.
+ * Removes credentials and user-owned paths from installation logs and automatic uploads.
  *
  * Used by the automatic crash upload both for the structured tombstone text and for
  * every text entry inside the crash log bundle (Timber, logcat, install logs...).

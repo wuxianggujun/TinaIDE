@@ -30,12 +30,14 @@ sealed class DebugState {
         val sessionId: String,
         val reason: PauseReason,
         val location: SourceLocation? = null,
-        val threadId: Int = 0
+        val threadId: Int = 0,
+        val stopId: Long = 0,
     ) : DebugState()
 
     /** 目标正在执行 */
     data class Running(
-        val sessionId: String
+        val sessionId: String,
+        val canPause: Boolean = false,
     ) : DebugState()
 
     /** 会话已终止 */
@@ -84,8 +86,18 @@ data class Breakpoint(
     val condition: String? = null,
     val hitCount: Int = 0,
     val address: Long = 0,
-    val verified: Boolean = false
+    val verified: Boolean = false,
+    val ignoreCount: Int = 0,
 )
+
+internal fun Breakpoint.configuration() = copy(verified = false, address = 0, hitCount = 0)
+
+const val MAX_DEBUG_EXPRESSION_LENGTH = 512
+
+fun isValidDebugExpression(value: String): Boolean = value.isNotBlank() &&
+    value.length <= MAX_DEBUG_EXPRESSION_LENGTH && value.none { it.isISOControl() || it == '`' }
+
+data class WatchExpression(val expression: String, val result: String? = null, val failed: Boolean = false)
 
 /** 调用栈帧 */
 data class StackFrame(
@@ -93,7 +105,8 @@ data class StackFrame(
     val name: String,
     val file: String?,
     val line: Int?,
-    val address: Long
+    val address: Long,
+    val column: Int = 0,
 )
 
 /** 变量信息 */

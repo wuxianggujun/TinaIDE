@@ -91,6 +91,7 @@ data class SettingsUiState(
     val projectAutoSaveInterval: Int,
     val projectAutoBackup: Boolean,
     val debugToolbarPosition: DebugToolbarPosition,
+    val dockSidebarRight: Boolean = false,
     // 存储设置
     val rootfsPath: String,
     val rootfsProfiles: List<RootfsProfile> = emptyList(),
@@ -174,6 +175,7 @@ data class SettingsUiState(
             projectAutoSaveInterval = Prefs.projectAutoSaveInterval,
             projectAutoBackup = Prefs.projectAutoBackup,
             debugToolbarPosition = Prefs.debugToolbarPosition,
+            dockSidebarRight = Prefs.dockSidebarRightFlow.value,
             // 存储设置
             rootfsPath = Prefs.rootfsPath,
             // MT 管理器文件提供器
@@ -298,6 +300,11 @@ class SettingsViewModel(
             }
         }
 
+        viewModelScope.launch {
+            Prefs.dockSidebarRightFlow.collect { right ->
+                _uiState.update { it.copy(dockSidebarRight = right) }
+            }
+        }
         viewModelScope.launch {
             Prefs.debugToolbarPositionFlow.collect { position ->
                 _uiState.update { it.copy(debugToolbarPosition = position) }
@@ -576,6 +583,8 @@ class SettingsViewModel(
         Prefs.setProjectAutoBackup(enabled)
         _uiState.update { it.copy(projectAutoBackup = enabled) }
     }
+
+    fun setDockSidebarRight(right: Boolean) = Prefs.setDockSidebarRight(right)
 
     fun setDebugToolbarPosition(position: DebugToolbarPosition) {
         Prefs.setDebugToolbarPosition(position)

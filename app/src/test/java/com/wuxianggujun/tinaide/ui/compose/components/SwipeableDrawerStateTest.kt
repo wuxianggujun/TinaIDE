@@ -6,6 +6,25 @@ import org.junit.Test
 
 class SwipeableDrawerStateTest {
 
+    @Test fun dockingPreservesTabAndRemembersCollapsedStateAcrossWindowChanges() {
+        val state = SwipeableDrawerState(initialDrawerWidthPx = 300f, coroutineScope = TestScope())
+        state.startDrag()
+        state.drag(80f)
+        state.updateDocked(true)
+        assertThat(state.isDragging).isFalse()
+        assertThat(state.isOpen).isTrue()
+        state.open(DrawerTab.SYMBOLS)
+        state.updateDocked(false)
+        assertThat(state.isClosed).isTrue()
+        state.updateDocked(true)
+        assertThat(state.isOpen).isTrue()
+        state.toggle()
+        state.updateDocked(false)
+        state.updateDocked(true)
+        assertThat(state.isClosed).isTrue()
+        assertThat(state.selectedTab).isEqualTo(DrawerTab.SYMBOLS)
+    }
+
     @Test
     fun `updateDrawerWidth keeps an open drawer open`() {
         val state = SwipeableDrawerState(

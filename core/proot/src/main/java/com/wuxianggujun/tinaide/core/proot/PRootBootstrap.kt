@@ -184,7 +184,7 @@ object PRootBootstrap {
             return
         }
 
-        logWarning(reason)
+        logWarning(Strings.install_log_cancelled.strOr(applicationContext))
         job.cancel(CancellationException(reason))
         if (_state.value is BootstrapState.Installing) {
             _state.value = BootstrapState.Idle
@@ -258,8 +258,7 @@ object PRootBootstrap {
         job = scope.launch(start = CoroutineStart.LAZY) {
             var terminalState: BootstrapState? = null
             try {
-                installLogManager()?.clear()
-                logInfo(Strings.proot_install_begin.strOr(context))
+                installLogManager()?.beginSession(Strings.proot_install_begin.strOr(context))
                 terminalState = installConfiguredDistro(context, distroId)
             } catch (e: CancellationException) {
                 terminalState = BootstrapState.Idle
@@ -313,7 +312,12 @@ object PRootBootstrap {
             val config = requireConfigManager("installSelfHostedLinuxDistro")
                 ?: error("PRootBootstrap.bindDependencies must be called before install")
             val runtime = SelfHostedLinuxDistroRuntime.createForExplicitInstall(context, config)
+            var lastPhase: SelfHostedLinuxDistroRuntime.Phase? = null
             runtime.installDistro(distroId) { progress ->
+                if (lastPhase != progress.phase) {
+                    lastPhase = progress.phase
+                    installLogManager()?.info(progress.message)
+                }
                 val stage = when (progress.phase) {
                     SelfHostedLinuxDistroRuntime.Phase.PREPARING,
                     SelfHostedLinuxDistroRuntime.Phase.RESOLVING_ARTIFACT -> InstallStage.PREPARING_RUNTIME
@@ -376,7 +380,6 @@ object PRootBootstrap {
             )
             return BootstrapState.Installed
         } catch (e: CancellationException) {
-            logWarning(e.message ?: "PRoot installation cancelled")
             throw e
         } catch (t: Throwable) {
             val message = t.message?.takeIf { it.isNotBlank() } ?: "Unknown error"

@@ -19,7 +19,7 @@ import androidx.compose.ui.unit.dp
  * 空状态内容（底部面板 Tab 复用）
  */
 @Composable
-internal fun EmptyStateContent(
+fun EmptyStateContent(
     message: String,
     modifier: Modifier = Modifier,
     icon: ImageVector? = null

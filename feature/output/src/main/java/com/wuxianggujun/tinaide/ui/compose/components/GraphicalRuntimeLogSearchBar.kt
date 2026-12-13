@@ -47,7 +47,7 @@ import com.wuxianggujun.tinaide.ui.runtime.GraphicalRuntimeLogSearch
 /** Only query editing owns an IME window; the log and native rendering windows remain unchanged. */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-internal fun GraphicalRuntimeLogSearchBar(
+fun GraphicalRuntimeLogSearchBar(
     search: GraphicalRuntimeLogSearch,
     onClose: () -> Unit,
 ) {

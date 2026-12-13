@@ -16,19 +16,29 @@ import com.wuxianggujun.tinaide.core.editorview.OffsetRange
 import com.wuxianggujun.tinaide.core.textengine.DefaultEditHistory
 import com.wuxianggujun.tinaide.core.textengine.RopeTextBuffer
 
-internal data class GraphicalRuntimeLogEntry(val level: Char, val message: String)
+data class LogEntry(val level: Char, val message: String)
+typealias GraphicalRuntimeLogEntry = LogEntry
+typealias GraphicalRuntimeLogDocument = LogDocument
 
-internal const val GRAPHICAL_LOG_MAX_LINES = 500
-internal const val GRAPHICAL_LOG_MAX_LINE_CHARS = 8_192
-internal const val GRAPHICAL_LOG_MAX_CHARACTERS = 512 * 1_024
+const val GRAPHICAL_LOG_MAX_LINES = 500
+const val GRAPHICAL_LOG_MAX_LINE_CHARS = 8_192
+const val GRAPHICAL_LOG_MAX_CHARACTERS = 512 * 1_024
 
 /** A single owner-thread document; append/trim never replace the editor or rebuild its buffer. */
-internal class GraphicalRuntimeLogDocument : AutoCloseable {
+class LogDocument(
+    private val maxLines: Int = GRAPHICAL_LOG_MAX_LINES,
+    private val maxCharacters: Int = GRAPHICAL_LOG_MAX_CHARACTERS,
+    fontSizeSp: Float = 11f,
+) : AutoCloseable {
+    init {
+        require(maxLines > 0 && maxCharacters > 0)
+    }
+
     private val buffer = RopeTextBuffer(history = DefaultEditHistory(maxHistorySize = 0, maxHistoryCharacters = 0))
     val state = EditorState(buffer, config = EditorConfig(
         showLineNumbers = true,
         pinLineNumber = true,
-        fontSizeSp = 11f,
+        fontSizeSp = fontSizeSp,
         wordWrap = false,
         codeFolding = false,
         rainbowBrackets = false,
@@ -47,34 +57,90 @@ internal class GraphicalRuntimeLogDocument : AutoCloseable {
         private set
     val search = GraphicalRuntimeLogSearch(state)
     private var closed = false
+    private var endedWithCarriageReturn = false
 
-    fun append(entries: List<GraphicalRuntimeLogEntry>) {
-        check(!closed) { "Graphical log document is closed" }
+    fun append(entries: List<LogEntry>) = insert(entries, continueLine = false)
+
+    // Prompts need to be visible immediately. Keep CRLF atomic across reads and
+    // continue oversized lines on the next row instead of losing the rest of the stream.
+    fun appendStream(text: String, level: Char) {
+        if (text.isEmpty()) return
+        val input = if (endedWithCarriageReturn) text.removePrefix("\n") else text
+        endedWithCarriageReturn = text.endsWith('\r')
+        if (input.isEmpty()) return
+        val last = buffer.lineCount - 1
+        val used = buffer.length - buffer.getLineStart(last)
+        var remaining = maxLineChars - used
+        var label = if (used > 0) state.gutterDecorations[last]?.label?.character ?: level else level
+        var continuing = lineCount > 0
+        val entries = ArrayDeque<LogEntry>()
+        for (line in input.lineSequence()) {
+            var start = 0
+            do {
+                var end = minOf(start + remaining, line.length)
+                if (end in (start + 1) until line.length && line[end - 1].isHighSurrogate() && line[end].isLowSurrogate()) {
+                    end--
+                }
+                if (entries.size == maxLines) {
+                    entries.removeFirst()
+                    continuing = false
+                }
+                entries.addLast(LogEntry(label, line.substring(start, end)))
+                label = level
+                remaining = maxLineChars
+                if (end == start && maxLineChars == 1 && line.length > start + 1 && line[start].isHighSurrogate()) {
+                    end += 2
+                }
+                start = end
+            } while (start < line.length)
+        }
+        insert(entries, continuing)
+    }
+
+    private val maxLineChars = minOf(GRAPHICAL_LOG_MAX_LINE_CHARS, maxCharacters)
+    private var palette: Map<Char, Color> = emptyMap()
+
+    fun applyTheme(scheme: EditorColorScheme, levels: Map<Char, Color>) {
+        if (scheme == state.colorScheme && levels == palette) return
+        state.colorScheme = scheme
+        palette = levels
+        state.gutterDecorations.toMap().forEach { (line, decoration) ->
+            val level = decoration.label?.character ?: return@forEach
+            setLineDecoration(line, decoration.copy(label = GutterLineLabel(level, levelColor(level))))
+        }
+    }
+
+    private fun insert(entries: List<LogEntry>, continueLine: Boolean) {
+        check(!closed) { "Log document is closed" }
         if (entries.isEmpty()) return
         val previousSelection = state.selectionRange?.takeUnless { it.isEmpty }
         val wasFollowingTail = !search.active && previousSelection == null && isAtEnd()
         val previousScroll = state.scrollOffsetPx
         val hasExistingLines = lineCount > 0
-        var nextLine = if (hasExistingLines) buffer.lineCount else 0
+        var nextLine = when {
+            !hasExistingLines -> 0
+            continueLine -> buffer.lineCount - 1
+            else -> buffer.lineCount
+        }
         val appendedLabels = ArrayDeque<Pair<Int, GutterDecoration>>()
-        val addition = entries.takeLast(GRAPHICAL_LOG_MAX_LINES).joinToString("\n") { entry ->
+        val addition = entries.takeLast(maxLines).joinToString("\n") { entry ->
             val message = boundedMessage(entry.message)
             val decoration = GutterDecoration(label = GutterLineLabel(entry.level, levelColor(entry.level)))
             val endLine = nextLine + message.count { it == '\n' } + 1
             // Even one newline-heavy message must not allocate an unbounded metadata list.
-            if (endLine - nextLine >= GRAPHICAL_LOG_MAX_LINES) appendedLabels.clear()
-            for (line in maxOf(nextLine, endLine - GRAPHICAL_LOG_MAX_LINES) until endLine) {
-                if (appendedLabels.size == GRAPHICAL_LOG_MAX_LINES) appendedLabels.removeFirst()
+            if (endLine - nextLine >= maxLines) appendedLabels.clear()
+            for (line in maxOf(nextLine, endLine - maxLines) until endLine) {
+                if (appendedLabels.size == maxLines) appendedLabels.removeFirst()
                 appendedLabels.addLast(line to decoration)
             }
             nextLine = endLine
             message
         }
-        buffer.insert(buffer.length, if (hasExistingLines) "\n$addition" else addition)
+        buffer.insert(buffer.length, if (hasExistingLines && !continueLine) "\n$addition" else addition)
 
-        var removedLines = (buffer.lineCount - GRAPHICAL_LOG_MAX_LINES).coerceAtLeast(0)
-        if (buffer.length > GRAPHICAL_LOG_MAX_CHARACTERS) {
-            val cutoff = buffer.length - GRAPHICAL_LOG_MAX_CHARACTERS
+        var removedLines = (buffer.lineCount - maxLines).coerceAtLeast(0)
+        if (buffer.length > maxCharacters) {
+            val cutoff = buffer.length - maxCharacters
             val cutoffLine = buffer.offsetToPosition(cutoff).line
             val firstCompleteLine = cutoffLine + if (buffer.getLineStart(cutoffLine) < cutoff) 1 else 0
             removedLines = maxOf(removedLines, firstCompleteLine)
@@ -110,11 +176,12 @@ internal class GraphicalRuntimeLogDocument : AutoCloseable {
     }
 
     fun clear() {
-        check(!closed) { "Graphical log document is closed" }
+        check(!closed) { "Log document is closed" }
         if (buffer.length > 0) buffer.delete(0, buffer.length)
         state.gutterDecorations.clear()
         state.lineForegroundColors.clear()
         state.clearSelection()
+        endedWithCarriageReturn = false
         lineCount = 0
         search.refresh()
         revision++
@@ -145,7 +212,7 @@ internal class GraphicalRuntimeLogDocument : AutoCloseable {
     private fun isAtEnd(): Boolean = lineCount == 0 ||
         state.maxVerticalScrollOffsetPx() - state.scrollOffsetPx <= state.lineHeightPx
 
-    private fun levelColor(level: Char): Color = with(state.colorScheme) {
+    private fun levelColor(level: Char): Color = palette[level] ?: with(state.colorScheme) {
         when (level) {
             'E', 'F' -> diagnosticError
             'W' -> diagnosticWarning
@@ -155,9 +222,9 @@ internal class GraphicalRuntimeLogDocument : AutoCloseable {
         }
     }
 
-    private fun boundedMessage(message: String): String {
+    private fun boundedMessage(message: String, limit: Int = maxLineChars): String {
         val normalized = message.replace("\r\n", "\n").replace('\r', '\n')
-        var end = minOf(normalized.length, GRAPHICAL_LOG_MAX_LINE_CHARS)
+        var end = minOf(normalized.length, limit)
         if (end < normalized.length && end > 0 && normalized[end - 1].isHighSurrogate() && normalized[end].isLowSurrogate()) end--
         return normalized.substring(0, end)
     }

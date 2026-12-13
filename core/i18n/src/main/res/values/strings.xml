@@ -555,7 +555,7 @@
 
   <!-- Activity Titles -->
   <string name="crash_activity_title">应用崩溃</string>
-  <string name="install_log_title">运行日志</string>
+  <string name="install_log_title">安装日志</string>
   <string name="dependency_install_title">环境配置</string>
 
   <!-- Project Export -->
@@ -1004,7 +1004,7 @@
   <string name="storage_cleanup_cat_app_logs">应用日志</string>
   <string name="storage_cleanup_cat_app_logs_desc">构建日志与 PRoot 会话日志</string>
   <string name="storage_cleanup_cat_install_logs">安装日志</string>
-  <string name="storage_cleanup_cat_install_logs_desc">PRoot 环境与依赖的安装过程日志</string>
+  <string name="storage_cleanup_cat_install_logs_desc">Android 系统库、编译工具链与 Linux 环境的安装记录</string>
 
   <!-- Storage Cleanup Detail -->
   <string name="storage_cleanup_detail_select_all">全选</string>
@@ -1419,6 +1419,11 @@
   <string name="settings_cat_theme">主题</string>
   <string name="settings_app_theme">应用主题</string>
   <string name="settings_app_theme_desc">选择应用的整体配色方案</string>
+  <string name="settings_sidebar_position">平板侧边栏位置</string>
+  <string name="settings_sidebar_position_desc">宽窗口中固定在编辑器一侧。窄窗口仍从左侧滑出。</string>
+  <string name="sidebar_left">左侧</string>
+  <string name="sidebar_right">右侧</string>
+  <string name="sidebar_toggle">展开或收起侧边栏</string>
   <string name="settings_cat_debug">调试</string>
   <string name="settings_debug_toolbar_position">调试工具栏位置</string>
   <string name="settings_debug_toolbar_desc">推荐顶部：与 Run 同槽切换，少占编辑器。底部/两侧可选。</string>
@@ -2301,6 +2306,27 @@
   <string name="debug_empty_variables">暂无变量信息（命中断点或点击暂停后可查看）</string>
   <string name="debug_empty_call_stack">暂无调用栈信息（命中断点或点击暂停后可查看）</string>
   <string name="debug_empty_console">暂无输出</string>
+  <string name="debug_pause_entry">停在程序入口</string>
+  <string name="debug_pause_breakpoint">命中断点</string>
+  <string name="debug_pause_step">单步完成</string>
+  <string name="debug_pause_exception">遇到异常</string>
+  <string name="debug_pause_signal">收到信号</string>
+  <string name="debug_pause_location">%1$s · %2$s:%3$d</string>
+  <string name="debug_source_unavailable">无法在当前项目中打开对应源码</string>
+  <string name="debug_tab_watches">观察 (%1$d)</string>
+  <string name="debug_watch_add">添加观察表达式</string>
+  <string name="debug_watch_waiting">等待暂停或求值</string>
+  <string name="debug_watch_failed">求值失败，请查看控制台</string>
+  <string name="debug_expression">表达式</string>
+  <string name="debug_expression_invalid">请输入不超过 512 个字符的单行表达式，不含控制符或反引号</string>
+  <string name="debug_breakpoint_edit">编辑断点</string>
+  <string name="debug_breakpoint_condition">暂停条件（可选）</string>
+  <string name="debug_breakpoint_ignore">忽略前几次命中</string>
+  <string name="debug_breakpoint_counts">命中 %1$d 次 · 忽略前 %2$d 次</string>
+  <string name="debug_expression_scope">只在当前工作区保留。表达式可能改变程序状态。</string>
+  <string name="debug_breakpoint_disabled">已禁用 · %1$s</string>
+  <string name="debug_breakpoint_pending">未验证 · %1$s</string>
+  <string name="debug_breakpoint_verified">已验证 · %1$s</string>
   <string name="debug_console_copied">已复制控制台输出</string>
   <string name="debug_variable_detail_title">变量详情</string>
   <string name="debug_variable_name">变量名</string>
@@ -2722,6 +2748,8 @@
 
   <!-- BottomPanelTypes -->
   <string name="bottom_panel_build_log">构建日志</string>
+  <string name="log_copy_failed">复制失败，请选择较短的日志片段重试</string>
+  <string name="bottom_panel_debug_console">调试控制台</string>
   <string name="bottom_panel_run_output">运行输出</string>
   <string name="bottom_panel_diagnostics">诊断</string>
   <string name="bottom_panel_outline">大纲</string>
@@ -3675,6 +3703,25 @@ kept=%3$d bytes
   <string name="install_status_downloading">正在下载: %1$s</string>
   <string name="install_status_installing">正在安装: %1$s</string>
   <string name="install_status_completed">安装完成</string>
+  <string name="install_log_begin">开始检查工作区依赖（ABI %1$s，Android API %2$d）</string>
+  <string name="install_log_inspect">检查环境</string>
+  <string name="install_log_snapshot">当前环境检查（只读） · ABI %1$s · Android API %2$d</string>
+  <string name="install_log_ready">%1$s 已就绪</string>
+  <string name="install_log_missing">%1$s 未就绪，请检查安装或当前配置</string>
+  <string name="install_log_version">%1$s 版本：%2$s</string>
+  <string name="install_log_checking">正在检查 %1$s</string>
+  <string name="install_log_skip">%1$s 已就绪，跳过安装</string>
+  <string name="install_log_copy">正在复制安装包 %1$s</string>
+  <string name="install_log_verify">正在校验 %1$s 的 SHA-256（%2$d 字节）</string>
+  <string name="install_log_extract">正在解压 %1$s（%2$d 字节）</string>
+  <string name="install_log_register">正在注册 %1$s</string>
+  <string name="install_log_progress">%1$s 安装进度 %2$d%%</string>
+  <string name="install_log_installed">%1$s 安装完成，用时 %2$d 毫秒</string>
+  <string name="install_log_failed">%1$s 失败：%2$s</string>
+  <string name="install_log_retry">正在重试安装</string>
+  <string name="install_log_cancelled">安装已取消</string>
+  <string name="install_log_empty">没有安装记录。点击“检查环境”可查看当前组件状态。</string>
+  <string name="install_log_description">查看工作区依赖的安装记录和当前环境状态</string>
 
   <!-- Mirror Switch -->
 

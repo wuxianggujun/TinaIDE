@@ -53,7 +53,7 @@ internal fun MainActivityDrawerContentHost(
         fileCallbacks = DrawerFileCallbacks(
             onFileClick = { file ->
                 editorContainerState.openFile(file)
-                drawerState.close()
+                if (!drawerState.isDocked) drawerState.close()
             },
             onContextAction = { action ->
                 when (action) {
@@ -149,7 +149,7 @@ internal fun MainActivityDrawerContentHost(
                     val file = File(project.rootPath, path)
                     if (file.exists()) {
                         editorContainerState.openFile(file)
-                        drawerState.close()
+                        if (!drawerState.isDocked) drawerState.close()
                     }
                 }
             },

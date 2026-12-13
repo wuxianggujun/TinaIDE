@@ -131,7 +131,7 @@ fun InstallingContent(
     installStage: PRootBootstrap.InstallStage,
     packageList: List<PRootBootstrap.PackageInfo>,
     currentPackage: String?,
-    onBack: () -> Unit,
+    onOpenLog: (() -> Unit)?,
     onPauseToggle: () -> Unit,
     onCancel: () -> Unit,
 ) {
@@ -148,7 +148,7 @@ fun InstallingContent(
         // 顶部栏
         InstallTopBar(
             title = stringResource(Strings.setup_title_env_config),
-            onBack = onBack,
+            onOpenLog = onOpenLog,
             onCancel = onCancel,
         )
 
@@ -197,7 +197,7 @@ fun InstallingContent(
 @Composable
 private fun InstallTopBar(
     title: String,
-    onBack: () -> Unit,
+    onOpenLog: (() -> Unit)?,
     onCancel: (() -> Unit)? = null,
 ) {
     Column(
@@ -217,6 +217,19 @@ private fun InstallTopBar(
                 .height(56.dp)
                 .padding(horizontal = 8.dp)
         ) {
+            if (onOpenLog != null) {
+                SetupActionButton(
+                    onClick = onOpenLog,
+                    modifier = Modifier.align(Alignment.CenterStart).size(SetupTopBarDefaults.IconSize),
+                ) {
+                    Icon(
+                        painter = rememberWorkspacePainter(Drawables.ic_file_text),
+                        contentDescription = stringResource(Strings.link_view_full_log),
+                        tint = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            }
+
             // 标题
             Text(
                 text = title,

@@ -30,6 +30,7 @@ import com.wuxianggujun.tinaide.ui.compose.screens.settings.SettingsViewModel
 import com.wuxianggujun.tinaide.ui.theme.TinaIDETheme
 import com.wuxianggujun.tinaide.ui.wizard.NewProjectWizardActivity
 import com.wuxianggujun.tinaide.ui.workspace.DependencyInstallActivity
+import com.wuxianggujun.tinaide.ui.workspace.InstallLogActivity
 import com.wuxianggujun.tinaide.ui.workspace.PRootLogActivity
 import me.rerere.rikkahub.RikkaHubEmbeddedSettingsPane
 import org.koin.androidx.viewmodel.ext.android.viewModel as koinViewModel
@@ -331,6 +332,9 @@ class SettingsActivity :
                     },
                     onNavigateToDependencyInstall = {
                         startActivity(DependencyInstallActivity.createIntent(this@SettingsActivity))
+                    },
+                    onNavigateToInstallLog = {
+                        startActivity(Intent(this@SettingsActivity, InstallLogActivity::class.java))
                     },
                     onNavigateToPRootLog = {
                         startActivity(Intent(this@SettingsActivity, PRootLogActivity::class.java))

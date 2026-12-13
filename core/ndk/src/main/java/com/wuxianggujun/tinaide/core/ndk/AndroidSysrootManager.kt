@@ -4,10 +4,10 @@ import android.content.Context
 import com.wuxianggujun.tinaide.core.common.io.TarExtractor
 import com.wuxianggujun.tinaide.core.i18n.AppStrings
 import com.wuxianggujun.tinaide.core.i18n.Strings
+import com.wuxianggujun.tinaide.core.i18n.strOr
 import com.wuxianggujun.tinaide.core.serialization.JsonSerializer
 import java.io.File
 import java.io.FileInputStream
-import java.io.FileOutputStream
 import java.security.MessageDigest
 import java.util.Locale
 import java.util.Properties
@@ -305,17 +305,24 @@ class AndroidSysrootManager private constructor(
     suspend fun install(
         arch: Arch = Arch.current(),
         onProgress: ((Float) -> Unit)? = null
+    ): Result<Unit> = installWithLog(arch, null, onProgress)
+
+    suspend fun installWithLog(
+        arch: Arch = Arch.current(),
+        onLog: ((String) -> Unit)?,
+        onProgress: ((Float) -> Unit)?,
     ): Result<Unit> {
         val builtin = defaultBuiltinAssetProfile(arch)
             ?: return Result.failure(IllegalStateException("No builtin sysroot profile for arch: ${arch.name}"))
-        return installBuiltinProfile(builtin, arch, onProgress).map { Unit }
+        return installBuiltinProfile(builtin, arch, onProgress, onLog = onLog).map { Unit }
     }
 
     private suspend fun installBuiltinProfile(
         assetProfile: BuiltinSysrootProfileAsset,
         arch: Arch,
         onProgress: ((Float) -> Unit)? = null,
-        activate: Boolean = true
+        activate: Boolean = true,
+        onLog: ((String) -> Unit)? = null,
     ): Result<String> = withContext(Dispatchers.IO) {
         try {
             Timber.tag(TAG).i("Starting sysroot installation: arch=%s profile=%s", arch, assetProfile.id)
@@ -343,13 +350,9 @@ class AndroidSysrootManager private constructor(
             try {
                 onProgress?.invoke(0.1f)
                 val tarFile = File(tempDir, "sysroot.tar.xz")
-                context.assets.open(assetProfile.assetPath).use { input ->
-                    FileOutputStream(tarFile).use { output ->
-                        input.copyTo(output)
-                    }
+                context.prepareInstallArchive(assetProfile.assetPath, tarFile, !assetProfile.sha256.isNullOrBlank(), onLog) {
+                    validateAssetHashIfPresent(assetProfile, tarFile).getOrThrow()
                 }
-                Timber.tag(TAG).i("Copied sysroot asset: %d bytes", tarFile.length())
-                validateAssetHashIfPresent(assetProfile, tarFile).getOrThrow()
 
                 onProgress?.invoke(0.3f)
                 TarExtractor.extract(tarFile, tempDir) { progress ->
@@ -388,6 +391,7 @@ class AndroidSysrootManager private constructor(
                     root = targetDir,
                     assetProfile = assetProfile
                 )
+                onLog?.invoke(Strings.install_log_register.strOr(context, profileId))
                 configManager.registerOrReplaceProfile(info).getOrThrow()
                 if (activate) {
                     configManager.switchProfile(profileId, arch).getOrThrow()

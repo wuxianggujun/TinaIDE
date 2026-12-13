@@ -174,7 +174,7 @@ internal class MainActivityBuildUiState(
 internal fun rememberMainActivityProjectSnapshot(
     projectContext: IProjectContext,
 ): MainActivityProjectSnapshot {
-    val currentProject = projectContext.getCurrentProject()
+    val currentProject by projectContext.currentProjectFlow.collectAsStateWithLifecycle()
     val rootPath = currentProject?.rootPath
     val buildDirPath = currentProject?.buildDirPath
 
@@ -330,6 +330,7 @@ internal fun rememberMainActivityBuildUiState(
 @Composable
 internal fun rememberMainActivityMainScreenState(
     drawerWidth: Dp,
+    docked: Boolean,
     projectContext: IProjectContext,
     loadRunConfigManager: suspend () -> RunConfigurationManager,
     detectBuildSystem: suspend () -> BuildSystem,
@@ -339,7 +340,7 @@ internal fun rememberMainActivityMainScreenState(
     debugViewModel: DebugViewModel,
     gitViewModel: GitViewModel,
 ): MainActivityMainScreenState {
-    val drawerState = rememberSwipeableDrawerState(drawerWidth = drawerWidth)
+    val drawerState = rememberSwipeableDrawerState(drawerWidth = drawerWidth, docked = docked)
     val scope = rememberCoroutineScope()
     val projectSnapshot = rememberMainActivityProjectSnapshot(projectContext)
     val gitDialogState = rememberGitDialogState()
