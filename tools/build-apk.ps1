@@ -5,6 +5,8 @@
 #   .\build-apk.ps1 -AllAbi                            # Debug 构建所有架构
 #   .\build-apk.ps1 -Install                           # Debug 构建 arm64 并安装
 #   .\build-apk.ps1 -Variant release -Install          # Release 构建 arm64 并安装
+#   .\build-apk.ps1 -Install -DeviceSerial SERIAL      # 多设备连接时指定安装目标
+#   .\build-apk.ps1 -Install -Launch                   # 安装后主动打开应用
 #   .\build-apk.ps1 -Variant release -AllAbi           # Release 多 ABI 构建
 #   .\build-apk.ps1 -FullClean -Install                # 完整清理后构建并安装
 
@@ -19,6 +21,8 @@ Param(
     [switch]$FullClean,       # 完整清理后构建
     [switch]$NativeClean,     # 仅清理 Native 构建产物
     [switch]$Install,         # 构建后安装到设备
+    [string]$DeviceSerial = $env:ANDROID_SERIAL,
+    [switch]$Launch,          # 显式要求时才在安装后打开应用
     [switch]$OpenFolder       # 完成后打开输出目录
 )
 
@@ -532,14 +536,16 @@ function Try-ConnectMemuEmulators {
 }
 
 function Ensure-AdbDeviceAvailable {
+    param([string]$RequestedSerial)
+
     Write-Host "Checking connected adb devices..." -ForegroundColor Cyan
-    $devices = Get-AdbDevices
-    $onlineDevices = $devices | Where-Object { $_.State -eq "device" }
+    $devices = @(Get-AdbDevices)
+    $onlineDevices = @($devices | Where-Object { $_.State -eq "device" })
 
     if ((($onlineDevices | Measure-Object).Count -eq 0) -and $script:usingMemuAdb) {
         Try-ConnectMemuEmulators
-        $devices = Get-AdbDevices
-        $onlineDevices = $devices | Where-Object { $_.State -eq "device" }
+        $devices = @(Get-AdbDevices)
+        $onlineDevices = @($devices | Where-Object { $_.State -eq "device" })
     }
 
     if (-not $onlineDevices -or $onlineDevices.Count -eq 0) {
@@ -554,35 +560,27 @@ function Ensure-AdbDeviceAvailable {
         }
         exit 1
     }
-    $ids = $onlineDevices | ForEach-Object { $_.Id }
-    Write-Host "Using adb device(s): $($ids -join ', ')" -ForegroundColor DarkGreen
-}
-
-Ensure-AdbDeviceAvailable
-
-function Restart-AdbServer {
-    param([string]$AdbExe)
-
-    Write-Host "Restarting adb server..." -ForegroundColor Yellow
-
-    $originalPreference = $ErrorActionPreference
-    try {
-        $ErrorActionPreference = "Continue"
-        & $AdbExe kill-server *> $null
-        Start-Sleep -Seconds 2
-        & $AdbExe start-server *> $null
-    } catch {
-        Write-Host "Failed to restart adb server: $_" -ForegroundColor Red
-    } finally {
-        $ErrorActionPreference = $originalPreference
+    if (-not [string]::IsNullOrWhiteSpace($RequestedSerial)) {
+        $target = $onlineDevices | Where-Object { $_.Id -eq $RequestedSerial } | Select-Object -First 1
+        if (-not $target) {
+            throw "Requested adb device '$RequestedSerial' is not online. Check 'adb devices -l'."
+        }
+    } elseif ($onlineDevices.Count -eq 1) {
+        $target = $onlineDevices[0]
+    } else {
+        $ids = ($onlineDevices | ForEach-Object { $_.Id }) -join ', '
+        throw "Multiple adb devices are online ($ids). Specify -DeviceSerial or ANDROID_SERIAL."
     }
-
-    Start-Sleep -Seconds 2
+    Write-Host "Using adb device: $($target.Id)" -ForegroundColor DarkGreen
+    return $target.Id
 }
+
+$targetDevice = Ensure-AdbDeviceAvailable -RequestedSerial $DeviceSerial
 
 function Install-ApkWithRetry {
     param(
         [string]$AdbExe,
+        [string]$Serial,
         [string]$ApkPath,
         [int]$MaxRetries = 3,
         [int]$TimeoutSeconds = 120
@@ -593,9 +591,9 @@ function Install-ApkWithRetry {
 
         try {
             $script:installJob = Start-Job -ScriptBlock {
-                param($adb, $apk)
-                & $adb install -r $apk 2>&1
-            } -ArgumentList $AdbExe, $ApkPath
+                param($adb, $serial, $apk)
+                & $adb -s $serial install -r $apk 2>&1
+            } -ArgumentList $AdbExe, $Serial, $ApkPath
 
             $completed = Wait-Job $script:installJob -Timeout $TimeoutSeconds
 
@@ -619,7 +617,6 @@ function Install-ApkWithRetry {
                 Remove-Job $script:installJob -Force -ErrorAction SilentlyContinue
                 $script:installJob = $null
 
-                Restart-AdbServer -AdbExe $AdbExe
             }
         }
         catch {
@@ -630,7 +627,6 @@ function Install-ApkWithRetry {
                 $script:installJob = $null
             }
 
-            Restart-AdbServer -AdbExe $AdbExe
         }
 
         if ($attempt -lt $MaxRetries) {
@@ -642,16 +638,18 @@ function Install-ApkWithRetry {
     return $false
 }
 
-$installSuccess = Install-ApkWithRetry -AdbExe $adbExe -ApkPath $finalApkPath -MaxRetries 3 -TimeoutSeconds 120
+$installSuccess = Install-ApkWithRetry -AdbExe $adbExe -Serial $targetDevice -ApkPath $finalApkPath -MaxRetries 3 -TimeoutSeconds 120
 if (-not $installSuccess) {
     Write-Host "APK installation failed after all retries." -ForegroundColor Red
     exit 1
 }
 
-Write-Host "Launching com.wuxianggujun.tinaide via Launcher..." -ForegroundColor Cyan
-& $adbExe shell monkey -p com.wuxianggujun.tinaide -c android.intent.category.LAUNCHER 1 | Out-Host
-if ($LASTEXITCODE -ne 0) {
-    Write-Host "Failed to launch application via adb." -ForegroundColor Yellow
+if ($Launch) {
+    Write-Host "Launching com.wuxianggujun.tinaide via Launcher..." -ForegroundColor Cyan
+    & $adbExe -s $targetDevice shell monkey -p com.wuxianggujun.tinaide -c android.intent.category.LAUNCHER 1 | Out-Host
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "Failed to launch application via adb." -ForegroundColor Yellow
+    }
 }
 
 Write-Host ""
