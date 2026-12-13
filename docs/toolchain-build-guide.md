@@ -154,7 +154,7 @@ build/tina-toolchain/
 
 主 App native 构建与内置 Android CMake 都使用 **4.5.1**，统一版本源为 `gradle/libs.versions.toml` 的 `versions.cmake`。外部子模块继续按各自 Gradle 脚本选择 SDK CMake 3.22.1。
 
-在 Windows 本地安装构建宿主工具后，将其加入当前终端 PATH，再启动 Gradle：
+Windows 的 `tools/build-apk.ps1` 会优先选用仓库内已安装的匹配版本，无需手动修改 PATH；缺少匹配版本时会在启动 Gradle 前给出安装命令。直接调用 Gradle 时，安装构建宿主工具后仍需将其加入当前终端 PATH：
 
 ```powershell
 py -3 tools/cmake/install_host.py

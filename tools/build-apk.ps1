@@ -62,6 +62,43 @@ Write-Host ""
 # 辅助函数
 # ========================================
 
+function Use-PinnedHostCmake {
+    param([Parameter(Mandatory = $true)][string]$RepositoryRoot)
+
+    $catalogPath = Join-Path $RepositoryRoot "gradle/libs.versions.toml"
+    $catalog = [System.IO.File]::ReadAllText($catalogPath, [System.Text.Encoding]::UTF8)
+    $versionMatch = [regex]::Match($catalog, '(?m)^cmake\s*=\s*"(\d+\.\d+\.\d+)"\s*$')
+    if (-not $versionMatch.Success) {
+        throw "Missing stable cmake version in $catalogPath"
+    }
+    $version = $versionMatch.Groups[1].Value
+    $cachedCmake = Join-Path $RepositoryRoot "build/cmake/host/cmake-$version-windows-x86_64/bin/cmake.exe"
+    $pathCmake = Get-Command cmake.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    $candidates = @($cachedCmake)
+    if ($pathCmake) {
+        $candidates += $pathCmake.Source
+    }
+
+    foreach ($candidate in ($candidates | Select-Object -Unique)) {
+        if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) {
+            continue
+        }
+        $versionOutput = @(& $candidate --version 2>&1)
+        if ($LASTEXITCODE -ne 0 -or $versionOutput.Count -eq 0 -or
+            $versionOutput[0].ToString().Trim() -ne "cmake version $version") {
+            continue
+        }
+        $cmakeBin = Split-Path -Parent $candidate
+        $env:Path = "$cmakeBin;$env:Path"
+        Write-Host "Using host CMake ${version}: $candidate" -ForegroundColor DarkGreen
+        return
+    }
+
+    throw "CMake $version is required. Run 'py -3 tools/cmake/install_host.py' from the repository root, then retry."
+}
+
+Use-PinnedHostCmake -RepositoryRoot $repoRoot
+
 function Get-GradleAbiArguments {
     param([string]$abi)
 
