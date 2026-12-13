@@ -322,103 +322,67 @@ try {
     }
 }
 
-# 查找生成的 APK
-# 说明：启用 ABI flavor 后，APK 输出目录形如：
-#   app/build/outputs/apk/arm64/release/*.apk
-#   app/build/outputs/apk/x86_64/release/*.apk
-# 根据用户指定的 ABI 只扫描对应的目录，避免选择到之前遗留的其他架构 APK
-$apkRoot = "app/build/outputs/apk"
+function Get-BuiltApkFiles {
+    param(
+        [string]$RepositoryRoot,
+        [string]$Variant,
+        [string]$Abi
+    )
 
-# 确定要扫描的 ABI 目录
-$abiDirMap = @{
-    "arm64" = "arm64"
-    "x86"   = "x86_64"
-    "all"   = $null  # all 时扫描所有目录
-}
-$targetAbiDir = $abiDirMap[$Abi]
-
-if ($targetAbiDir) {
-    # 用户指定了特定 ABI，只扫描对应目录
-    $apkSearchPath = Join-Path $apkRoot $targetAbiDir
-    if (-not (Test-Path $apkSearchPath)) {
-        Write-Host "APK output directory not found: $apkSearchPath" -ForegroundColor Red
-        Write-Host "Please run the build first or check the ABI parameter." -ForegroundColor Yellow
-        exit 1
+    $versionProperties = [System.IO.File]::ReadAllText(
+        (Join-Path $RepositoryRoot 'version.properties'), [System.Text.Encoding]::UTF8)
+    $versionNameMatch = [regex]::Match($versionProperties, '(?m)^versionName=(\S+)\s*$')
+    $versionCodeMatch = [regex]::Match($versionProperties, '(?m)^versionCode=(\d+)\s*$')
+    if (-not $versionNameMatch.Success -or -not $versionCodeMatch.Success) {
+        throw 'Missing versionName or versionCode in version.properties.'
     }
-    Write-Host "Scanning APK directory: $apkSearchPath" -ForegroundColor DarkGray
-    $apkFiles = Get-ChildItem -Path $apkSearchPath -Recurse -Filter "*.apk" -File |
-        Where-Object {
-            $_.FullName -like "*\$Variant\*" -and
-            $_.Name -notlike "*-unsigned.apk" -and
-            $_.Name -notlike "*.dm"
-        }
-} else {
-    # 用户指定 all，扫描所有目录
-    $apkFiles = Get-ChildItem -Path $apkRoot -Recurse -Filter "*.apk" -File |
-        Where-Object {
-            $_.FullName -like "*\$Variant\*" -and
-            $_.Name -notlike "*-unsigned.apk" -and
-            $_.Name -notlike "*.dm"
-        }
-}
 
-if ($apkFiles.Count -eq 0) {
-    Write-Host "No APK files found under: $apkRoot (variant=$Variant, abi=$Abi)" -ForegroundColor Red
-    Write-Host "Searched in:" -ForegroundColor Yellow
-    if ($targetAbiDir) {
-        Write-Host "  - $(Join-Path $apkRoot $targetAbiDir)" -ForegroundColor DarkGray
-    } else {
-        Get-ChildItem -Path $apkRoot -Recurse -Directory | Where-Object { $_.Name -eq $Variant } | ForEach-Object {
-            Write-Host "  - $($_.FullName)" -ForegroundColor DarkGray
-        }
+    $abiDirectories = switch ($Abi) {
+        'arm64' { @('arm64') }
+        'x86' { @('x86_64') }
+        'all' { @('arm64', 'x86_64') }
+        default { throw "Unsupported APK architecture: $Abi" }
     }
-    exit 1
-}
-
-# 如果有多个 APK（ABI 分包），选择合适的
-if ($apkFiles.Count -gt 1) {
-    Write-Host "Found multiple APK files (ABI splits):" -ForegroundColor Yellow
-    $apkFiles | ForEach-Object { Write-Host "  - $($_.Name) ($([math]::Round($_.Length / 1MB, 2)) MB)" -ForegroundColor DarkGray }
-
-    # 根据用户指定的 ABI 优先选择对应的 APK
-    # 如果用户指定了特定 ABI，优先选择该 ABI 的 APK
-    $userSelectedAbi = if ($Abi -eq "arm64") { "arm64-v8a" } elseif ($Abi -eq "x86") { "x86_64" } else { $null }
-    
-    $selectedApk = $null
-    
-    if ($userSelectedAbi) {
-        # 用户指定了特定 ABI，优先选择该 ABI
-        $selectedApk = $apkFiles | Where-Object { $_.Name -like "*$userSelectedAbi*" } | Select-Object -First 1
-        if ($selectedApk) {
-            Write-Host "Selected user-specified ABI: $($selectedApk.Name) (ABI: $userSelectedAbi)" -ForegroundColor Cyan
+    foreach ($abiDirectory in $abiDirectories) {
+        $outputDirectory = Join-Path $RepositoryRoot "app/build/outputs/apk/$abiDirectory/$Variant"
+        $metadataPath = Join-Path $outputDirectory 'output-metadata.json'
+        $metadata = [System.IO.File]::ReadAllText($metadataPath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+        $expectedVariant = $abiDirectory + $Variant.Substring(0, 1).ToUpperInvariant() + $Variant.Substring(1)
+        if ($metadata.applicationId -ne 'com.wuxianggujun.tinaide' -or $metadata.variantName -ne $expectedVariant) {
+            throw "Unexpected APK application or variant in $metadataPath"
         }
-    }
-    
-    if (-not $selectedApk) {
-        # 如果没有指定 ABI 或找不到对应 APK，使用默认优先级
-        # 优先选择 arm64-v8a（真机），其次 x86_64（模拟器）
-        $preferredAbis = @("arm64-v8a", "x86_64", "armeabi-v7a", "x86", "universal")
-        
-        foreach ($preferredAbi in $preferredAbis) {
-            $selectedApk = $apkFiles | Where-Object { $_.Name -like "*$preferredAbi*" } | Select-Object -First 1
-            if ($selectedApk) {
-                Write-Host "Auto-selected: $($selectedApk.Name) (ABI: $preferredAbi)" -ForegroundColor Cyan
-                break
+        $abiVersionCode = if ($abiDirectory -eq 'arm64') { 2 } else { 1 }
+        $expectedVersionCode = [long]$versionCodeMatch.Groups[1].Value * 10 + $abiVersionCode
+        $elements = @($metadata.elements)
+        if ($elements.Count -eq 0) {
+            throw "No APK artifacts in $metadataPath"
+        }
+        foreach ($element in $elements) {
+            if ($element.versionName -ne $versionNameMatch.Groups[1].Value -or
+                $element.versionCode -ne $expectedVersionCode) {
+                throw "APK metadata does not match version.properties: $metadataPath"
             }
+            $outputFile = [string]$element.outputFile
+            if ([string]::IsNullOrWhiteSpace($outputFile) -or
+                [System.IO.Path]::GetFileName($outputFile) -ne $outputFile -or
+                $outputFile -notlike '*.apk' -or $outputFile -like '*-unsigned.apk') {
+                throw "Invalid APK filename in $metadataPath"
+            }
+            $outputPath = Join-Path $outputDirectory $outputFile
+            if (-not (Test-Path -LiteralPath $outputPath -PathType Leaf)) {
+                throw "Built APK is missing: $outputPath"
+            }
+            Get-Item -LiteralPath $outputPath
         }
     }
-
-    if (-not $selectedApk) {
-        $selectedApk = $apkFiles[0]
-        Write-Host "Using first APK: $($selectedApk.Name)" -ForegroundColor Cyan
-    }
-
-    $apkPath = $selectedApk.FullName
-} else {
-    $apkPath = $apkFiles[0].FullName
 }
 
-$apkFile = Get-Item $apkPath
+# Only consume the outputs recorded by AGP, never APKs left over from earlier builds.
+$apkFiles = @(Get-BuiltApkFiles -RepositoryRoot $repoRoot -Variant $Variant -Abi $Abi)
+$apkFiles | ForEach-Object { Write-Host "Built APK: $($_.FullName)" -ForegroundColor DarkGray }
+# All-ABI builds preserve the existing ARM64 installation preference.
+$apkFile = $apkFiles[0]
+$apkPath = $apkFile.FullName
 $apkSizeMB = [math]::Round($apkFile.Length / 1MB, 2)
 
 Write-Host ""
