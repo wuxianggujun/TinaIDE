@@ -121,7 +121,7 @@ git rebase --continue
 ### 8.1 准备和验证候选提交
 
 1. 从 `dev` 切 `release/<version>`；如果候选范围已经冻结，也可以直接以 `dev` 发起发布 PR。准备期间只接收发布阻断修复、版本调整与必要文档。
-2. 涉及子模块指针变更时，先提交并推送子模块（包括 `editor-kit`、`external/rikkahub` 等），确认引用的提交在远端可达，再提交主仓库 gitlink，避免 CI 报 `not our ref`。
+2. 涉及子模块指针变更时，先提交并推送子模块（包括 `editor-kit` 及其他仍在使用的外部子模块），确认引用的提交在远端可达，再提交主仓库 gitlink，避免 CI 报 `not our ref`。
 3. 提交源码、最终 `version.properties`、对应版本的 `CHANGELOG.md` 和验证记录。非 Tag 的 Release 构建可能递增版本号，必须在构建后重新核对并提交最终值。
 4. 按影响范围完成检查、CI 和必要的 Release／设备验证，记录已验证的候选 SHA。安装成功、单元测试通过与真机功能验收必须分别记录。
 

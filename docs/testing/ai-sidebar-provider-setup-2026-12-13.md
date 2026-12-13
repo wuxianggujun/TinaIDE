@@ -1,6 +1,6 @@
 # AI 侧栏首次配置与默认提供商修复
 
-日期：2026-12-13（北京时间）。变更位于 `external/rikkahub`；主仓库维护子模块指针、CHANGELOG 和应用内帮助。
+日期：2026-12-13（北京时间）。首次实现位于 `external/rikkahub`；本次已将 AI 源码纳入 TinaIDE 主仓库 `ai/` 普通 Gradle 子项目，当前验证入口改为 `:ai:chat`。下方原子模块命令与结果均为迁移前历史记录，不代表迁移后的当前验证。
 
 ## 触发条件与根因
 
@@ -19,6 +19,8 @@
 
 ## 验证
 
+### 迁移前历史验证
+
 目标：embedded 模块 Kotlin 编译、相关 JVM 数据回归、Robolectric Compose 布局和交互回归、资源与文档静态检查。
 
 ```powershell
@@ -34,7 +36,7 @@
 - `embedded/tests/test_resources.py` 10 项通过；宿主 `tools/i18n/check_all.py` 通过。新增中英文资源均使用 UTF-8、无 BOM。
 - 两仓库 `git diff --check` 通过。没有新增第三方依赖或混淆规则。
 
-截图位于 `external/rikkahub/embedded/build/reports/embedded-ui/chat-sidebar-unconfigured-zh.png`，由生产 Compose 组件在 Robolectric 中绘制，不是真机截图。截图已人工检查，配置标题、说明和按钮均位于聊天区域中央。
+迁移前截图由生产 Compose 组件在 Robolectric 中绘制，不是真机截图；它位于当时子模块的未跟踪 `build/reports/` 目录，源码迁移后不再随工作树保留，因此不作为当前验收证据。
 
 ## 设备范围
 

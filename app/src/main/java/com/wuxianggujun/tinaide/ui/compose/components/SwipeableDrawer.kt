@@ -241,7 +241,9 @@ fun rememberSwipeableDrawerState(
         save = { state -> listOf(state.isOpen, state.selectedTab.name) },
         restore = { saved ->
             val restoredTab = (saved.getOrNull(1) as? String)
-                ?.let { name -> DrawerTab.entries.firstOrNull { it.name == name } }
+                ?.let { name ->
+                    if (name == "RIKKAHUB") DrawerTab.AI else DrawerTab.entries.firstOrNull { it.name == name }
+                }
                 ?: DrawerTab.FILES
             SwipeableDrawerState(
                 initialOpen = saved.firstOrNull() as? Boolean ?: initialOpen,

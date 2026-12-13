@@ -62,7 +62,7 @@ import com.wuxianggujun.tinaide.plugin.script.PluginPermissionManager
 import com.wuxianggujun.tinaide.ui.compose.icons.TinaTabIcons
 import com.wuxianggujun.tinaide.ui.compose.state.editor.EditorContainerState
 import java.io.File
-import me.rerere.rikkahub.RikkaHubEmbeddedChatPane
+import com.wuxianggujun.tinaide.ai.TinaAiChatPane
 
 internal class DrawerFileCallbacks(
     val onFileClick: (File) -> Unit,
@@ -146,15 +146,15 @@ internal fun DrawerContent(
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val keyboardVisible = WindowInsets.ime.getBottom(density) > 0
-    val showDrawerTabBar = drawerTab != DrawerTab.RIKKAHUB || !keyboardVisible
+    val showDrawerTabBar = drawerTab != DrawerTab.AI || !keyboardVisible
 
-    RikkaHubDrawerSoftInputModeEffect(
+    AiDrawerSoftInputModeEffect(
         activity = activity,
-        enabled = drawerOpen && drawerTab == DrawerTab.RIKKAHUB
+        enabled = drawerOpen && drawerTab == DrawerTab.AI
     )
 
     Column(modifier = modifier.fillMaxSize()) {
-        if (drawerTab != DrawerTab.RIKKAHUB) {
+        if (drawerTab != DrawerTab.AI) {
             DrawerHeader(
                 drawerTab = drawerTab,
                 projectName = projectName,
@@ -229,13 +229,13 @@ internal fun DrawerContent(
                 )
             }
 
-            DrawerTab.RIKKAHUB -> {
+            DrawerTab.AI -> {
                 Box(modifier = Modifier.weight(1f)) {
-                    RikkaHubEmbeddedChatPane(
+                    TinaAiChatPane(
                         modifier = Modifier.fillMaxSize()
                     )
                     if (keyboardVisible) {
-                        RikkaHubKeyboardDismissButton(
+                        AiKeyboardDismissButton(
                             onClick = {
                                 focusManager.clearFocus(force = true)
                                 keyboardController?.hide()
@@ -262,7 +262,7 @@ internal fun DrawerContent(
 }
 
 @Composable
-private fun RikkaHubKeyboardDismissButton(
+private fun AiKeyboardDismissButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -283,7 +283,7 @@ private fun RikkaHubKeyboardDismissButton(
 }
 
 @Composable
-private fun RikkaHubDrawerSoftInputModeEffect(
+private fun AiDrawerSoftInputModeEffect(
     activity: Activity?,
     enabled: Boolean,
 ) {
@@ -320,7 +320,7 @@ private fun DrawerHeader(
     onAddFileClick: () -> Unit,
     onGitRefresh: () -> Unit
 ) {
-    if (drawerTab == DrawerTab.RIKKAHUB) return
+    if (drawerTab == DrawerTab.AI) return
 
     val actionIconButtonColors = IconButtonDefaults.iconButtonColors(
         contentColor = MaterialTheme.colorScheme.onSurface
@@ -346,7 +346,7 @@ private fun DrawerHeader(
             DrawerTab.SYMBOLS -> stringResource(Strings.drawer_tab_symbols_title)
             DrawerTab.GIT -> stringResource(Strings.drawer_title_source_control)
             DrawerTab.PLUGINS -> stringResource(Strings.drawer_tab_plugins_title)
-            DrawerTab.RIKKAHUB -> ""
+            DrawerTab.AI -> ""
         }
         Text(
             text = headerTitle,
@@ -393,7 +393,7 @@ private fun DrawerHeader(
                 }
             }
 
-            DrawerTab.RIKKAHUB -> Unit
+            DrawerTab.AI -> Unit
         }
     }
 }
@@ -425,7 +425,7 @@ private fun DrawerTabBar(
                     DrawerTab.SYMBOLS -> TinaTabIcons.Symbols
                     DrawerTab.GIT -> TinaTabIcons.Git
                     DrawerTab.PLUGINS -> TinaTabIcons.Plugins
-                    DrawerTab.RIKKAHUB -> TinaTabIcons.RikkaHub
+                    DrawerTab.AI -> TinaTabIcons.Ai
                 }
                 val tabTitle = stringResource(tab.titleRes)
 

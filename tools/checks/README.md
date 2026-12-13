@@ -76,7 +76,7 @@ py tools/checks/check_embedded_resource_collisions.py
 ```
 
 The check compares TinaIDE host resources under `app/`, `core/`, and `feature/`
-against embedded RikkaHub resources under `external/rikkahub/*/src/main/res`.
+against TinaIDE AI resources under `ai/*/src/main/res`.
 Unexpected shared resource names can make Android resource merging replace host
 values such as the launcher label.
 

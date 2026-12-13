@@ -61,11 +61,11 @@ Terminal theme, font, backend, shell, Linux-tool health, package manager, guest 
 
 See [Terminal settings](terminal-settings.md).
 
-### RikkaHub AI
+### TinaIDE AI
 
-Embedded RikkaHub manages models, providers, MCP, assistants, chat preferences, and its own API keys. TinaIDE owns only the entry point, embedded container, and lifecycle; it does not duplicate RikkaHub credentials in the host repository.
+TinaIDE AI manages models, providers, MCP, assistants, chat preferences, and provider API keys inside the `ai/` module. The host app owns the entry point, container, and lifecycle; it does not create a second credential store.
 
-For model or provider problems, check RikkaHub settings. For an embedded page that fails to mount, export TinaIDE logs and diagnose the host integration.
+For model or provider problems, check TinaIDE AI settings. If the panel fails to mount, export TinaIDE logs and diagnose the host integration.
 
 ### Appearance
 
@@ -100,7 +100,7 @@ Open **Profile → Donate**, between **Settings** and **About**, for WeChat and 
 - rootfs, environment, storage → Storage
 - Terminal, shell, guest tools → Terminal
 - Git authentication → Git
-- AI models and providers → RikkaHub
+- AI models and providers → TinaIDE AI
 - Logs and licenses → About
 
 ## Related documentation

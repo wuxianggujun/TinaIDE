@@ -8,7 +8,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import com.wuxianggujun.tinaide.ui.TinaEmbeddedProjectBridge
 import com.wuxianggujun.tinaide.ui.compose.components.SwipeableDrawer
-import me.rerere.rikkahub.data.ai.embedded.EmbeddedProjectBridgeRegistry
+import com.wuxianggujun.tinaide.ai.data.ai.embedded.EmbeddedProjectBridgeRegistry
 
 @Composable
 internal fun MainActivityDrawerHost(

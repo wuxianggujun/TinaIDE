@@ -32,11 +32,11 @@ Software keyboards do not reliably send Ctrl, Shift, Alt, or F2 combinations. Tr
 - Recommended: at least 3 GB of memory
 - Keep enough free storage for projects, toolchains, and build output
 
-## Open-source scope and RikkaHub
+## TinaIDE AI setup
 
 The public app retains plugin and package downloads, favorites, download history, and GitHub Release update notices. Private identity, commercial features, and private backend services are not distributed.
 
-TinaIDE no longer implements a separate AI stack. Open embedded RikkaHub from the editor sidebar and configure providers, models, MCP, assistants, and API keys inside RikkaHub.
+TinaIDE AI is integrated into the editor sidebar and settings. Configure providers, models, MCP, assistants, and API keys in TinaIDE AI; credentials remain in the AI module-managed data layer.
 
 The chat layout follows the space available to its sidebar pane. The sidebar avoids system bars and display cutouts, and fits the available width in a small window. In landscape or split-screen mode, use the chat page's top-left menu to open history in a narrow pane, then press Back to close history and continue typing. When the keyboard is open, the pane's top-right button dismisses it.
 

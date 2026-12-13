@@ -9,11 +9,19 @@
       ]
     },
     {
-      "uniqueId": "me.rerere.rikkahub:rikkahub-embedded",
-      "name": "RikkaHub (TinaIDE embedded)",
-      "website": "https://github.com/wuxianggujun/rikkahub",
+      "uniqueId": "bundled:tinaide-ai",
+      "name": "TinaIDE AI",
+      "website": "https://github.com/wuxianggujun/TinaIDE",
       "licenses": [
         "AGPL-3.0-only"
+      ]
+    },
+    {
+      "uniqueId": "bundled:material-color-utilities-kotlin",
+      "name": "Material Color Utilities (Kotlin source)",
+      "website": "https://github.com/wuxianggujun/TinaIDE",
+      "licenses": [
+        "Apache-2.0"
       ]
     },
     {

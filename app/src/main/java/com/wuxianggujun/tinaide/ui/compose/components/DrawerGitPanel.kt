@@ -733,5 +733,5 @@ enum class DrawerTab(@param:StringRes val titleRes: Int) {
     SYMBOLS(Strings.drawer_tab_symbols_title),
     GIT(Strings.drawer_tab_git_title),
     PLUGINS(Strings.drawer_tab_plugins_title),
-    RIKKAHUB(Strings.drawer_tab_rikkahub_title)
+    AI(Strings.drawer_tab_ai_title)
 }

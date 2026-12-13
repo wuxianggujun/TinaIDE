@@ -127,7 +127,7 @@ TinaIDE 是 Android 上的 C/C++ IDE。当前默认运行链路是 **native tina
 ./gradlew -Ptina.devAbi=x86_64 :app:assembleX86_64Debug --no-daemon --console=plain
 ./gradlew :app:assembleDebugAllAbi --no-daemon --console=plain
 ./gradlew ktlintCheck --no-daemon --console=plain
-./gradlew :rikkahub:embedded:compileDebugKotlin --no-daemon --console=plain
+./gradlew :ai:chat:compileDebugKotlin --no-daemon --console=plain
 ```
 
 - `editor-kit/` 的改动在 kit 侧验证（在 `editor-kit/` 目录内用 kit 自己的 `gradlew`，模块路径同样是 `:core:*`）：
@@ -159,7 +159,7 @@ cd editor-kit && ./gradlew -p examples/consumer :consumer:compileDebugKotlin --n
 - 路径与分享：`ProjectPaths`、`ProjectLocationManager`、`PathValidator`、`TinaFileProvider`、`ExternalFileIntents`。
 - 编译运行：`CompileProjectUseCase`、`RunConfigurationManager`、`ProcessManager`、native toolchain/sysroot managers。
 - LSP：`LspEditorManager`、`LspPluginManager`、`PluginLspConnectionProvider`。
-- RikkaHub：`DrawerContent`、`SettingsActivity`、`RikkaHubEmbeddedChatPane`、`RikkaHubEmbeddedSettingsPane`、`external/rikkahub/embedded`。
+- TinaIDE AI：`DrawerContent`、`SettingsActivity`、`TinaAiChatPane`、`TinaAiSettingsPane`、`ai/chat`。
 - 插件：`PluginModels`、`PluginManifestValidator`、`PluginManager`、`PluginStateSnapshot`、host command 与 permission 体系。
 - R8：各模块 `consumer-rules.pro`，不要把所有规则堆到 `app/proguard-rules.pro`。
 
@@ -167,7 +167,7 @@ cd editor-kit && ./gradlew -p examples/consumer :consumer:compileDebugKotlin --n
 
 - 不要把 PRoot 当默认 C/C++ 编译链路。
 - 新增第三方依赖必须先确认许可证与 GPL-3.0 兼容，并同步更新 `NOTICE.md`。带非商业条款、用户数上限或其他附加限制的许可证不可引入（GPL-3.0 第 7 条禁止 further restrictions）。
-- `external/rikkahub` 已同步官方纯 AGPL-3.0（2026-11-01），原非商业/用户数附加限制已解除；依据见 `docs/licensing/rikkahub-agpl-review.md`。宿主 GPL 与 RikkaHub AGPL 部分依据第 13 条组合，分发须附完整对应源码与许可文本；不得绕过 `tools/checks/check_distribution.py` 的许可哈希/随包全文校验，也不得把门禁通过当成真机验收通过。
+- `ai/` 是与宿主共用构建的集成源码，不是子模块或独立工程。内含上游来源代码，保留 AGPL-3.0-only 许可证与版权声明；TinaIDE GPL 与其中 AGPL 部分按第 13 条组合。依据见 `docs/licensing/rikkahub-agpl-review.md` 和 `ai/LICENSE`；分发须提供对应源码与许可文本，且不得绕过 `tools/checks/check_distribution.py`。
 - 不要把 X11 桌面写成已验证功能：代码路径完整，但尚未在真机跑通 XFCE。
 - 不要把 X server 或 lorie 组件搬进主进程：lorie 把 libc 的 `exit()`/`abort()` 覆盖成 `_exit()`，一次 `FatalError` 会直接杀死所在进程。
 - 不要在文档或代码里恢复 Alpine 支持口径：`0.18.29` 已删除 `AlpineMirrorManager`、Alpine 镜像设置项和 `ConfigKeys.AlpineMirrorUrl`。
@@ -175,7 +175,7 @@ cd editor-kit && ./gradlew -p examples/consumer :consumer:compileDebugKotlin --n
 - 不要恢复或复制 `docs/workflows/receive-release.yml` 到 `.github/workflows/`；旧 `repository_dispatch` 私有仓库发布链路已废弃。
 - `README_EN.md` 存在历史口径；涉及构建、DI、工具链时以中文 README、`docs/开发指南.md`、`docs/架构概览.md`、当前代码和配置为准。
 - App 内帮助不直接读取 `docs/`；面向用户的帮助内容需同步检查 `feature/help/src/main/assets/help/*.md`。
-- RikkaHub 的模型、渠道和 API Key 由 `external/rikkahub` 自身数据层维护；TinaIDE 主仓库禁止新增旁路 API Key 存储、日志、导出配置或崩溃上报。
+- AI 模型、渠道和 API Key 存放在 `ai/chat` 集成的数据层；禁止新增 API Key 镜像存储、日志、导出配置或崩溃上报。
 - 项目、日志、缓存、配置路径优先走 `ProjectPaths`；Host/Guest 文件访问必须走白名单校验。
 - 修改 `tools/plugin-starters/**` 后必须重新构建并检查 starter zip：`tools/plugin-starters/dist/tinaide.plugin.starters/templates/*.zip`。
 - `editor-kit/` 四个模块的构建脚本被宿主构建和 kit 独立构建**共用**：只允许引用两套 `libs.versions.toml` 中都存在的别名，改插件或依赖时必须同时验证宿主 `:app:compileArm64DebugKotlin` 与 kit 侧 `:core:editor-view:compileDebugKotlin`。不要在编辑器内核里恢复对宿主 `core:common` / `config` / `designsystem` / `i18n` / `editor-lsp` 的依赖。
@@ -317,25 +317,25 @@ Gradle/AGP 构建产物默认应保留在**模块相对路径下的 `build/` 目
 
 ---
 
-## 9. RikkaHub 集成规范
+## 9. TinaIDE AI 集成规范
 
 ### 9.1 当前边界
 
-TinaIDE 已移除自研 `feature:ai`、聊天仓储、渠道仓储和工具调用系统。AI 聊天、模型、渠道、MCP 与相关设置由 `external/rikkahub` 提供，主 APK 通过 `rikkahub-embedded` library 打包并在编辑器侧边栏提供入口。
+TinaIDE 的 AI 聊天、模型、渠道、MCP 与相关设置源码位于仓库内 `ai/` 普通 Android library 子项目；它不是独立 App、included build 或 git submodule。AI 源码与主工程共用 Gradle、插件和版本目录，主 APK 仅依赖 `:ai:chat` 并从编辑器侧栏和设置入口装配。
 
 ### 9.2 修改要求
 
-- **宿主入口**：TinaIDE 主仓库只维护入口、生命周期和嵌入容器，优先检查 `DrawerContent`、`SettingsActivity` 与 `external/rikkahub/embedded`。
-- **RikkaHub 内部能力**：聊天、模型、渠道、MCP、API Key、流式响应、停止生成等逻辑应在 `external/rikkahub` 子模块内修改。
+- **入口与装配**：优先检查 `DrawerContent`、`SettingsActivity`、`TinaAiChatPane`、`TinaAiSettingsPane` 和 `ai/chat`。
+- **AI 业务实现**：聊天、模型、渠道、MCP、API Key、流式响应和停止生成逻辑直接维护在 `ai/` 中，遵守已有数据层与 Compose 边界。
 - **密钥安全**：不要在 TinaIDE 主仓库新增 API Key 镜像存储、Room 字段、普通 SharedPreferences、日志、导出配置或崩溃附件。
-- **子模块提交顺序**：修改 `external/rikkahub` 后，必须先提交并推送 RikkaHub 子模块，再提交主仓库 gitlink。
+- `ai/LICENSE` 及来源版权声明必须保留；不要恢复旧上游应用图标、launcher 或独立 App 工程。
 
 ### 9.3 验证
 
 RikkaHub 集成相关静态验证优先使用：
 
 ```bash
-./gradlew :rikkahub:embedded:compileDebugKotlin --no-daemon --console=plain
+./gradlew :ai:chat:testDebugUnitTest --no-daemon --console=plain
 ./gradlew :app:compileArm64DebugKotlin --no-daemon --console=plain
 ```
 

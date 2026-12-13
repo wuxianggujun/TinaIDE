@@ -2,7 +2,7 @@
 // The AllAbi task name deliberately exercises implicit ABI selection in included builds.
 gradle.afterProject { project ->
     if ((project.rootProject.name == 'ATS' && project.path == ':android-tree-sitter') ||
-        (project.rootProject.name == 'rikkahub' && project.path == ':workspace') ||
+        project.path == ':ai:workspace' ||
         project.path == ':termux-x11-lorie') {
         def abis = project.extensions.getByName('android').defaultConfig.ndk.abiFilters
         def expected = project.providers.gradleProperty('probe.expectedAbis').get().split(',') as Set
@@ -23,7 +23,7 @@ gradle.afterProject { project ->
                 dependsOn(project.gradle.includedBuild('tina-android-tree-sitter').task(':android-tree-sitter:verifyNativeAbis'))
             }
             if (modules.contains('workspace')) {
-                dependsOn(project.gradle.includedBuild('rikkahub').task(':workspace:verifyNativeAbis'))
+                dependsOn(':ai:workspace:verifyNativeAbis')
             }
         }
     }

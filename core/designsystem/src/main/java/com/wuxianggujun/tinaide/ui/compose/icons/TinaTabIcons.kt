@@ -26,6 +26,6 @@ object TinaTabIcons {
     val Plugins: ImageVector
         get() = Icons.Default.Extension
 
-    val RikkaHub: ImageVector
+    val Ai: ImageVector
         get() = Icons.Default.SmartToy
 }

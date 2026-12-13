@@ -2140,11 +2140,8 @@
   <string name="drawer_tab_symbols_title">Symbols</string>
   <string name="drawer_tab_git_title">Git</string>
   <string name="drawer_tab_plugins_title">Plugins</string>
-  <string name="drawer_tab_rikkahub_title">AI</string>
+  <string name="drawer_tab_ai_title">AI</string>
 
-  <string name="rikkahub_title">RikkaHub</string>
-  <string name="rikkahub_desc">RikkaHub is embedded in TinaIDE. Chat, models, and channel settings are handled by RikkaHub.</string>
-  <string name="rikkahub_open">Open RikkaHub</string>
   <string name="tina_code_block_copy">Copy code</string>
   <string name="code_block_insert">Insert to editor</string>
   <string name="code_block_lines">lines</string>

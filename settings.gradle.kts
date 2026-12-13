@@ -56,16 +56,6 @@ fun mayNeedTreeSitterComposite(taskName: String): Boolean {
 val shouldIncludeTreeSitterComposite =
     requestedGradleTasks.isEmpty() || requestedGradleTasks.any(::mayNeedTreeSitterComposite)
 
-fun mayNeedRikkaHubComposite(taskName: String): Boolean {
-    if (isDependencyFreeInspectionTask(taskName)) return false
-    if (!taskName.startsWith(":")) return true
-    return isTaskUnderModule(taskName, ":app") ||
-        isTaskUnderModule(taskName, ":rikkahub")
-}
-
-val shouldIncludeRikkaHubComposite =
-    requestedGradleTasks.isEmpty() || requestedGradleTasks.any(::mayNeedRikkaHubComposite)
-
 // 让 composite build 的 Android 工程也能找到 SDK（避免单独配置时失败）
 if (shouldIncludeTreeSitterComposite) {
     ensureIncludedBuildLocalProperties(file("external/tina-android-tree-sitter"))
@@ -145,21 +135,10 @@ if (shouldIncludeTreeSitterComposite) {
     logger.lifecycle("Skipping tina-android-tree-sitter included build for tasks that do not consume it.")
 }
 
-val rikkahubBuildDir = file("external/rikkahub")
-if (shouldIncludeRikkaHubComposite && rikkahubBuildDir.isDirectory) {
-    ensureIncludedBuildLocalProperties(rikkahubBuildDir)
-    includeBuild(rikkahubBuildDir) {
-        dependencySubstitution {
-            substitute(module("me.rerere.rikkahub:rikkahub-embedded")).using(project(":embedded"))
-        }
-    }
-} else if (!rikkahubBuildDir.isDirectory) {
-    logger.lifecycle("Skipping RikkaHub included build because external/rikkahub is missing.")
-} else {
-    logger.lifecycle("Skipping RikkaHub included build for tasks that do not consume rikkahub-embedded.")
-}
-
 dependencyResolutionManagement {
+    versionCatalogs {
+        create("aiLibs") { from(files("gradle/ai.versions.toml")) }
+    }
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     val preferOfficialRepositories = System.getenv("CI").equals("true", ignoreCase = true)
     repositories {
@@ -194,6 +173,10 @@ dependencyResolutionManagement {
 
 rootProject.name = "TinaIDE"
 include(":app")
+
+// TinaIDE AI shares the host build and plugins. Only :ai:chat is an app dependency.
+include(":ai:chat", ":ai:providers", ":ai:common", ":ai:highlight")
+include(":ai:material3", ":ai:search", ":ai:speech", ":ai:workspace")
 
 // ===== 基础层 =====
 include(":core:cmake")

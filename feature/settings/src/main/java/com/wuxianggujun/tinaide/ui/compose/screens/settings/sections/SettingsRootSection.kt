@@ -121,7 +121,7 @@ internal fun SettingsRootSection(onNavigateTo: (SettingsRoute) -> Unit) {
             showDivider = true
         )
         SettingsMenuItemWithIcon(
-            imageVector = TinaTabIcons.RikkaHub,
+            imageVector = TinaTabIcons.Ai,
             iconBackgroundColor = AiIconColor,
             title = stringResource(Strings.settings_title_ai),
             subtitle = stringResource(Strings.settings_desc_ai),

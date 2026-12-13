@@ -36,7 +36,7 @@ TinaIDE 是面向手机和平板的移动端 IDE。运行时按职责分层：
 - 终端与 Linux 环境：可选 Ubuntu 24.04 rootfs + PRoot 终端
 - Git 集成：状态、提交、分支、拉取、推送、冲突处理、SSH / HTTPS 凭据
 - 文件预览：Markdown、图片、Hex、Diff、大文件文本，JSON 等文本类文件可走文本预览
-- 内嵌 RikkaHub：AI 聊天、模型、渠道和 MCP 设置由 RikkaHub 维护（GPL / AGPL 组合分发要求见 [许可证](#许可证)）
+- 集成式 AI 助手：聊天、模型、渠道和 MCP 由 TinaIDE 的 `ai/` 模块提供（GPL / AGPL 分发要求见 [许可证](#许可证)）
 - 插件系统：主题、代码片段、LSP / 菜单扩展
 - X11 图形桌面（开发中）：集成 termux-x11 的 Android 原生 X server，在 `:x11` 独立进程运行 Ubuntu 桌面。**尚未在真机验证 XFCE 桌面**
 
@@ -134,7 +134,7 @@ pwsh ./tools/build-apk.ps1 -Variant release -AllAbi
 
 ### 5. 按实践路线学习
 
-应用内 **教程** 提供[完整学习路线](feature/help/src/main/assets/help/getting-started.md)：IDE 操作、C++ 基础与多文件、标准库与 RAII、CMake、vcpkg、SDL3 图形、AI 协作模拟练习。课程使用 Android 原生工具链，中英文正文离线提供；帮助页保留参数速查和排错。AI 练习使用静态模拟数据，真实服务由用户在 RikkaHub 中配置自己的 API 和 Key。
+应用内 **教程** 提供[完整学习路线](feature/help/src/main/assets/help/getting-started.md)：IDE 操作、C++ 基础与多文件、标准库与 RAII、CMake、vcpkg、SDL3 图形、AI 协作模拟练习。课程使用 Android 原生工具链，中英文正文离线提供；帮助页保留参数速查和排错。AI 练习使用静态模拟数据，真实服务由用户在 TinaIDE AI 中配置自己的模型提供商和 API Key。
 
 ## 当前运行时模型
 
@@ -221,12 +221,9 @@ TinaIDE 以 **GPL-3.0-or-later** 分发。
 文本备份在 [`docs/third-party-notices/TinaIDE-Custom-License-v1.0-superseded.txt`](docs/third-party-notices/TinaIDE-Custom-License-v1.0-superseded.txt)。
 改用 GPL-3.0 的直接原因是集成 termux-x11 提供的 Android 原生 X server（GPL-3.0）。
 
-### 分发前必读：RikkaHub 的 AGPL 许可与对应源码
+### 分发前必读：AI 集成源码的 AGPL 许可与对应源码
 
-`external/rikkahub` 已于 2026-11-01 同步作者的纯 **AGPL-3.0** 许可变更，
-解除原非商业与用户数附加限制。TinaIDE 的 GPL 部分和 RikkaHub 的 AGPL 部分
-依两份许可证第 13 条组合，各自保留原许可；依据见
-[`RikkaHub 许可审查`](docs/licensing/rikkahub-agpl-review.md)。
+`ai/` 内集成的上游来源代码保留纯 **AGPL-3.0-only** 许可及版权声明；TinaIDE 自有代码继续适用 GPL-3.0-or-later。两部分依 GPL / AGPL 第 13 条组合，各自保留原许可。来源、提交与哈希核验见 [`RikkaHub 许可审查`](docs/licensing/rikkahub-agpl-review.md) 与 [`ai/README.md`](ai/README.md)。分发时须保留 `ai/LICENSE` 并提供对应源码。
 
 对外分发 APK 时须保留许可/版权与修改记录，提供匹配该产物的完整源码和构建脚本；
 适用时履行 AGPL 远程网络交互的源码提供义务。Release 页给出精确提交与递归检出命令，

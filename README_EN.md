@@ -45,8 +45,7 @@ Basic C/C++ build, run, and clangd completion no longer require PRoot.
 - **Plugin System**: Themes, snippets, menu extensions, LSP plugins, and script
   / hybrid plugins
 - **File Preview**: Built-in preview for Markdown/JSON/images/Hex and more
-- **Embedded RikkaHub**: AI chat, models, providers, and MCP settings are
-  handled by RikkaHub inside TinaIDE (distribution restrictions apply, see [License](#license))
+- **Integrated AI assistant**: chat, models, providers, and MCP are maintained as TinaIDE `ai/` source modules (see [License](#license))
 - **X11 Desktop (work in progress)**: Integrates the termux-x11 native X server
   and runs an Ubuntu desktop in a separate `:x11` process.
   **Not yet verified on a physical device.**
@@ -85,7 +84,7 @@ Follow the complete [fmt tutorial](feature/help/src/main/assets/help/en/vcpkg-gu
 
 ### Practical learning path
 
-The offline [learning path](feature/help/src/main/assets/help/en/getting-started.md) covers IDE operation, C++ basics and ownership, CMake, vcpkg, SDL3 graphics, and mock AI collaboration. Learn provides ordered exercises; Help provides reference material. Examples use the native Android toolchain. AI lessons use static mock data; real requests use the provider, API, and key configured by the user in RikkaHub.
+The offline [learning path](feature/help/src/main/assets/help/en/getting-started.md) covers IDE operation, C++ basics and ownership, CMake, vcpkg, SDL3 graphics, and mock AI collaboration. Learn provides ordered exercises; Help provides reference material. Examples use the native Android toolchain. AI lessons use static mock data; real requests use the provider, API, and key configured by the user in TinaIDE AI.
 
 ### LSP Language Services
 
@@ -265,18 +264,18 @@ superseded; its text is archived at
 [`docs/third-party-notices/TinaIDE-Custom-License-v1.0-superseded.txt`](docs/third-party-notices/TinaIDE-Custom-License-v1.0-superseded.txt).
 The relicensing was required to integrate the termux-x11 native X server (GPL-3.0).
 
-### Read before distributing: RikkaHub AGPL and corresponding source
+### Read before distributing: TinaIDE AI AGPL and corresponding source
 
 On 2026-11-01 the fork backported the author's plain **AGPL-3.0** license change,
 removing the former non-commercial and user-count restrictions. The GPL-covered
-TinaIDE parts and AGPL-covered RikkaHub parts retain their respective licenses
+TinaIDE parts and AGPL-covered AI source derived from RikkaHub retain their respective licenses
 when combined under section 13. See the [recorded review](docs/licensing/rikkahub-agpl-review.md)
-for the upstream commit, exact license hash, and scope.
+for the upstream commit, exact license hash, and scope. The integrated AI source is included in the repository under `ai/`; the generated source archive contains these files.
 
 Distribution must preserve license, copyright, and modification notices and provide
 complete corresponding source and build scripts matching the APK. Meet AGPL's
 remote-network source obligations where applicable. Release pages include the
-exact commit and recursive checkout instructions; ordinary source ZIPs omit submodules.
+exact commit and recursive checkout instructions for remaining repository submodules; ordinary source ZIPs omit those submodules but include the `ai/` source directory.
 Run `python tools/checks/check_distribution.py` before distribution. Passing this
 license check does not replace Release device acceptance testing.
 
