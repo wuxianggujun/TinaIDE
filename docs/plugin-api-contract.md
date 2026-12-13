@@ -20,7 +20,7 @@
 | `optionalPermissions` | 否 | 稳定 | 按需授权声明。用户可在插件详情页单项授予或撤销；未显式授予时调用会被拒绝。 |
 | `activationEvents` | 否 | 稳定 | 仅适用于 LSP 插件；apiVersion 1 支持 `onLanguage:<languageId>`，且语言必须由 `languageServers` 声明。 |
 | `contributions.commands` / `menus` | 否 | 稳定 | 已用于命令与菜单贡献。 |
-| `contributions.panels` | 否 | 稳定 | `script` / `hybrid` 可声明文本面板，并通过 `tina.panels.*` 发布内容。 |
+| `contributions.panels` | 否 | 稳定 | `script` / `hybrid` 可声明纯文本面板；默认放在编辑器底部，也可用 `placement: "sidebar"` 放入 IDE 侧栏。侧栏面板必须声明 `ui.sidebar` 权限。 |
 | `requires` | 否 | 稳定 | 依赖声明提示字段；宿主解析并展示/诊断提示，但不检测真实安装状态，也不自动安装依赖。 |
 | `configuration` | 否 | 稳定 | 插件配置 schema；宿主在插件详情页自动生成设置 UI，并提供 `tina.config.*` 读写。 |
 | `locales` | 否 | 稳定 | 插件用户可见元数据的多语言覆盖文件；宿主按当前 Locale 自动选择。 |
@@ -116,6 +116,7 @@ locale 文件只覆盖用户可见字段，不覆盖 `id`、`version`、`type`�
 | 剪贴板读 | `clipboard.read` | L1 | 需要授权。 |
 | 剪贴板写 | `clipboard.write` | L1 | 需要授权。 |
 | 通知 | `ui.notification` | L0 | 仍需 manifest 声明。 |
+| IDE 侧栏面板 | `ui.sidebar` | L1 | 允许在 IDE 侧栏展示并更新插件声明的纯文本面板。 |
 | 网络白名单访问 | `network.fetch` | L2 | 受 `networkHosts` 约束。 |
 | 非受限网络 | `network.unrestricted` | L3 | 高风险。 |
 | 本地存储 | `storage.local` | L2 | 需要授权。 |
@@ -282,13 +283,17 @@ locale 文件只覆盖用户可见字段，不覆盖 `id`、`version`、`type`�
 
 | API | 权限 | 稳定性 | 行为 |
 | --- | --- | --- | --- |
-| `setContent(panelId, text)` | 无 | 稳定 | 替换当前插件指定面板的文本内容。 |
-| `appendContent(panelId, text)` | 无 | 稳定 | 追加文本。合并后的 UTF-8 内容不得超过 256 KiB。 |
-| `clear(panelId)` | 无 | 稳定 | 清除面板内容。 |
+| `setContent(panelId, text)` | 底部无需；侧栏需 `ui.sidebar` | 稳定 | 替换当前插件指定面板的文本内容。 |
+| `appendContent(panelId, text)` | 底部无需；侧栏需 `ui.sidebar` | 稳定 | 追加文本。合并后的 UTF-8 内容不得超过 256 KiB。 |
+| `clear(panelId)` | 底部无需；侧栏需 `ui.sidebar` | 稳定 | 清除面板内容。 |
 
 面板内容仅保存在宿主进程内存中；插件禁用、卸载、隔离或 runtime process 死亡时立即清理，
 插件重新激活后应自行重新发布。插件不能写入其他插件或未声明的面板，面板只渲染可选择、可滚动的纯文本，
 不会执行 HTML、Markdown、Lua 或动态 UI 代码。
+
+面板可选 `placement`：省略或 `"bottom"` 时显示在编辑器底部；`"sidebar"` 时显示在编辑器侧栏。
+侧栏面板必须在 `permissions` 或 `optionalPermissions` 中声明 `ui.sidebar`；可选声明仍需用户单独授权。
+撤销权限后侧栏入口会隐藏，宿主会清理该面板已发布的内容。
 
 当前 schema 约束：
 

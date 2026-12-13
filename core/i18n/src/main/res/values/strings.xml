@@ -364,6 +364,7 @@
   <string name="plugin_permission_high_risk">高风险权限</string>
   <string name="plugin_permission_medium_risk">中风险权限</string>
   <string name="plugin_permission_low_risk">低风险权限</string>
+  <string name="plugin_permission_sidebar_description">允许插件在 IDE 侧边栏显示和更新其纯文本面板。</string>
   <string name="plugin_permission_no_risk">基础权限</string>
   <string name="plugin_permission_high_risk_warning">此插件请求高风险权限，可能访问系统文件或执行命令。请确保您信任此插件来源。</string>
   <string name="plugin_permission_confirm_high_risk">我了解风险，继续安装</string>
@@ -2757,6 +2758,8 @@
   <string name="bottom_panel_plugins">插件</string>
   <string name="plugin_panel_tab_label">%1$s · %2$s</string>
   <string name="plugin_panel_empty">插件尚未发布面板内容。</string>
+  <string name="plugin_error_panel_placement_invalid">面板 %1$s 的位置“%2$s”无效；仅支持 bottom 或 sidebar。</string>
+  <string name="plugin_error_sidebar_permission_missing">侧边栏面板必须声明 ui.sidebar 权限。</string>
 
   <!-- BookmarksContent -->
   <string name="bookmarks_empty">暂无书签</string>
@@ -2810,6 +2813,7 @@
   <string name="drawer_tab_files_title">文件</string>
   <string name="drawer_tab_symbols_title">符号</string>
   <string name="drawer_tab_git_title">Git</string>
+  <string name="drawer_tab_plugins_title">插件</string>
   <string name="drawer_tab_rikkahub_title">AI</string>
 
   <string name="rikkahub_title">RikkaHub</string>

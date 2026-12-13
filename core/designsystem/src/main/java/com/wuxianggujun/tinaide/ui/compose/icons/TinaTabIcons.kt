@@ -3,6 +3,7 @@ package com.wuxianggujun.tinaide.ui.compose.icons
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -21,6 +22,9 @@ object TinaTabIcons {
 
     val Git: ImageVector
         get() = Icons.Default.AccountTree
+
+    val Plugins: ImageVector
+        get() = Icons.Default.Extension
 
     val RikkaHub: ImageVector
         get() = Icons.Default.SmartToy

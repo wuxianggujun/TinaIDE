@@ -17,6 +17,7 @@
 - **LSP 插件**：通过插件安装语言服务器，提供代码补全、诊断等功能（`type: "lsp"`）
 - **脚本 / hybrid 插件**：Lua 运行时、权限确认、日志与宿主 API 边界
 - **插件文本面板**：manifest 声明、脚本发布内容、底部面板展示与生命周期清理
+- **插件侧栏面板**：通过 `ui.sidebar` 权限将已声明的纯文本面板放入 IDE 抽屉，并在撤权或插件停用后隐藏/清理
 - 内置兜底插件（assets 自动安装；当前包含基础项目模板与 C/C++ snippets）
 
 > 为满足 Google Play 合规性：当前仍不支持动态加载 DEX；脚本 / hybrid
@@ -163,7 +164,7 @@ my-plugin/
 - `configuration`：插件配置 schema（宿主在插件详情页自动生成设置 UI）
 - `contributions.fileIcons`：文件树/标签页文件图标（按扩展名或文件名匹配，`priority` 决定覆盖顺序）
 - `manifest.type = "script" / "hybrid"`：Lua 脚本运行时（需权限确认；不支持 DEX）
-- `contributions.panels`：脚本 / hybrid 文本面板；内容由 `tina.panels.*` 发布，在编辑器底部“插件”面板展示
+- `contributions.panels`：脚本 / hybrid 纯文本面板；内容由 `tina.panels.*` 发布，默认显示于编辑器底部；声明 `placement: "sidebar"` 并申请 `ui.sidebar` 后显示于 IDE 侧栏
 - `manifest.capabilities`：宿主能力门控声明；只在 `type: "system"` 且已启用时生效
 - 插件安装/卸载/启用/禁用（本地目录）
 

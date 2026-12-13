@@ -194,7 +194,11 @@ private fun PermissionItem(permission: PluginPermission) {
                 color = MaterialTheme.colorScheme.onSurface
             )
             Text(
-                text = permission.description,
+                text = if (permission == PluginPermission.UI_SIDEBAR) {
+                    stringResource(Strings.plugin_permission_sidebar_description)
+                } else {
+                    permission.description
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

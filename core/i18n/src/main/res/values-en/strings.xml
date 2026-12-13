@@ -295,6 +295,7 @@
   <string name="plugin_permission_high_risk">High Risk Permissions</string>
   <string name="plugin_permission_medium_risk">Medium Risk Permissions</string>
   <string name="plugin_permission_low_risk">Low Risk Permissions</string>
+  <string name="plugin_permission_sidebar_description">Allows the plugin to show and update its plain-text panel in the IDE sidebar.</string>
   <string name="plugin_permission_no_risk">Basic Permissions</string>
   <string name="plugin_permission_high_risk_warning">This plugin requests high-risk permissions and may access system files or execute commands. Please ensure you trust this plugin source.</string>
   <string name="plugin_permission_confirm_high_risk">I understand the risks, continue</string>
@@ -2138,6 +2139,7 @@
   <string name="drawer_tab_files_title">Files</string>
   <string name="drawer_tab_symbols_title">Symbols</string>
   <string name="drawer_tab_git_title">Git</string>
+  <string name="drawer_tab_plugins_title">Plugins</string>
   <string name="drawer_tab_rikkahub_title">AI</string>
 
   <string name="rikkahub_title">RikkaHub</string>
@@ -3093,6 +3095,8 @@ kept=%3$d bytes
   <string name="bottom_panel_plugins">Plugins</string>
   <string name="plugin_panel_tab_label">%1$s · %2$s</string>
   <string name="plugin_panel_empty">The plugin has not published panel content yet.</string>
+  <string name="plugin_error_panel_placement_invalid">Panel %1$s has invalid placement “%2$s”; only bottom or sidebar is supported.</string>
+  <string name="plugin_error_sidebar_permission_missing">A sidebar panel must declare the ui.sidebar permission.</string>
   <string name="bottom_panel_symbols">Symbols</string>
   <string name="btn_confirm_cancel_install">Confirm Cancel</string>
   <string name="btn_continue_install">Continue Installation</string>

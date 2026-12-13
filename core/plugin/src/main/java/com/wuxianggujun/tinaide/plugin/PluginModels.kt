@@ -226,8 +226,14 @@ data class PluginFileIcon(
 data class PluginPanel(
     val id: String,
     val title: String,
-    val icon: String? = null
+    val icon: String? = null,
+    val placement: String = PluginPanelPlacement.BOTTOM,
 )
+
+object PluginPanelPlacement {
+    const val BOTTOM = "bottom"
+    const val SIDEBAR = "sidebar"
+}
 
 /** A manifest-declared text panel exposed by an enabled script or hybrid plugin. */
 data class ResolvedPluginPanel(
@@ -236,6 +242,7 @@ data class ResolvedPluginPanel(
     val panelId: String,
     val title: String,
     val icon: String? = null,
+    val placement: String = PluginPanelPlacement.BOTTOM,
 ) {
     val key: PluginPanelKey = PluginPanelKey(pluginId, panelId)
 }

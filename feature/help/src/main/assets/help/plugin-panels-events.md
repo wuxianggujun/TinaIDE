@@ -12,14 +12,16 @@
     "panels": [
       {
         "id": "status",
-        "title": "Plugin Status"
+        "title": "Plugin Status",
+        "placement": "sidebar"
       }
     ]
-  }
+  },
+  "optionalPermissions": ["ui.sidebar"]
 }
 ```
 
-插件启用后，编辑器底部会出现“插件”页签。每个插件最多声明 16 个面板；面板 ID 必须在当前插件内唯一。
+插件启用并授予 `ui.sidebar` 后，IDE 侧栏会出现“插件”页签。用户撤销权限后，该页签会隐藏。省略 `placement` 或使用 `"bottom"` 时仍显示在编辑器底部；每个插件最多声明 16 个面板，面板 ID 必须在当前插件内唯一。
 
 ## 三个面板 API
 
@@ -107,7 +109,7 @@ tina.events.emit("custom", { reason = "startup" })
 ## 验证步骤
 
 1. 热安装并启用插件
-2. 打开编辑器，确认底部出现“插件”页签和 `status` 面板
+2. 打开编辑器，确认底部“插件”页签或项目抽屉中的“插件”页签出现 `status` 面板（侧栏模式需授予 `ui.sidebar`）
 3. 打开项目、保存文件、触发诊断，确认摘要变化
 4. 禁用插件，确认面板内容被清理
 5. 重新启用，确认面板从初始状态重新建立
