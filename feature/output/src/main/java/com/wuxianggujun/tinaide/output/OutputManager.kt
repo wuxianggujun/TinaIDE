@@ -14,24 +14,13 @@ class OutputManager(
 ) : IOutputManager {
 
     private val bufferLock = Any()
-    private val channelBuffers = EnumMap<IOutputManager.OutputChannel, StringBuilder>(IOutputManager.OutputChannel::class.java)
-
-    // 增加缓冲区大小到10MB，支持更多输出
-    private val maxBufferChars = 10 * 1024 * 1024 // 10MB 级别的字符数
+    private val channelBuffers = EnumMap<IOutputManager.OutputChannel, ChannelHistory>(IOutputManager.OutputChannel::class.java)
     private val listeners = CopyOnWriteArrayList<IOutputManager.OutputListener>()
 
     override fun appendOutput(text: String, channel: IOutputManager.OutputChannel) {
         synchronized(bufferLock) {
-            val buffer = channelBuffers.getOrPut(channel) { StringBuilder() }
-            buffer.append(text)
-            // 当缓冲区超过限制时，保留后半部分（保留更多最新内容）
-            if (buffer.length > maxBufferChars) {
-                // 保留最后 75% 的内容，删除前 25%
-                val keepStart = buffer.length - (maxBufferChars * 3 / 4)
-                val deletedLines = buffer.substring(0, keepStart).count { it == '\n' }
-                buffer.delete(0, maxOf(0, keepStart))
-                // 在开头添加提示信息
-                buffer.insert(0, Strings.output_truncated_lines.strOr(context, deletedLines) + "\n")
+            if (text.isNotEmpty()) {
+                appendHistory(channelBuffers.getOrPut(channel) { ChannelHistory() }, text)
             }
         }
         listeners.forEach { it.onOutputAppended(text, channel) }
@@ -39,14 +28,20 @@ class OutputManager(
 
     override fun clearOutput(channel: IOutputManager.OutputChannel) {
         synchronized(bufferLock) {
-            channelBuffers[channel]?.setLength(0)
+            // Removing the history also releases its backing array after a large build.
+            channelBuffers.remove(channel)
         }
         listeners.forEach { it.onOutputCleared(channel) }
     }
 
     override fun getOutput(channel: IOutputManager.OutputChannel): String {
         synchronized(bufferLock) {
-            return channelBuffers[channel]?.toString() ?: ""
+            val history = channelBuffers[channel] ?: return ""
+            if (history.notice.isEmpty()) return history.text.toString()
+            return buildString(history.notice.length + history.text.length) {
+                append(history.notice)
+                append(history.text)
+            }
         }
     }
 
@@ -56,5 +51,46 @@ class OutputManager(
 
     override fun removeOutputListener(listener: IOutputManager.OutputListener) {
         listeners.remove(listener)
+    }
+
+    private fun appendHistory(history: ChannelHistory, text: String) {
+        val buffer = history.text
+        val totalChars = buffer.length.toLong() + text.length
+        var incomingStart = 0
+        if (totalChars + history.notice.length > MAX_HISTORY_CHARS) {
+            // Trim before append: a single huge callback must never grow the history to its full size.
+            val discardChars = totalChars - RETAINED_HISTORY_CHARS
+            var discardExisting = minOf(discardChars, buffer.length.toLong()).toInt()
+            incomingStart = (discardChars - discardExisting).toInt()
+            if (discardExisting < buffer.length) {
+                if (buffer[discardExisting].isLowSurrogate()) discardExisting++
+            } else if (incomingStart < text.length && text[incomingStart].isLowSurrogate()) {
+                incomingStart++
+            }
+            history.omittedLines += countLineFeeds(buffer, discardExisting) + countLineFeeds(text, incomingStart)
+            buffer.delete(0, discardExisting)
+            history.notice = Strings.output_truncated_lines.strOr(context, history.omittedLines) + "\n"
+        }
+        buffer.append(text, incomingStart, text.length)
+    }
+
+    private fun countLineFeeds(text: CharSequence, endExclusive: Int): Long {
+        var count = 0L
+        for (index in 0 until endExclusive) {
+            if (text[index] == '\n') count++
+        }
+        return count
+    }
+
+    private class ChannelHistory {
+        val text = StringBuilder()
+        var omittedLines = 0L
+        var notice = ""
+    }
+
+    private companion object {
+        // Only used to restore the recent UI history. Live listeners still receive the complete input.
+        const val MAX_HISTORY_CHARS = 512 * 1024
+        const val RETAINED_HISTORY_CHARS = MAX_HISTORY_CHARS * 3 / 4
     }
 }

@@ -9,9 +9,6 @@
 [submodule "external/termux-proot"]
 	path = external/termux-proot
 	url = https://github.com/wuxianggujun/Android-Proot-Builder.git
-[submodule "external/rikkahub"]
-	path = external/rikkahub
-	url = https://github.com/wuxianggujun/rikkahub.git
 [submodule "external/termux-x11"]
 	path = external/termux-x11
 	url = https://github.com/wuxianggujun/termux-x11.git

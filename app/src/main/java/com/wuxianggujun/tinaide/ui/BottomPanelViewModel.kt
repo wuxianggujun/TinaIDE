@@ -3,20 +3,21 @@ package com.wuxianggujun.tinaide.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.wuxianggujun.tinaide.core.compile.BuildLogEntry
-import com.wuxianggujun.tinaide.core.compile.BuildLogLevel
 import com.wuxianggujun.tinaide.core.lsp.Diagnostic
 import com.wuxianggujun.tinaide.output.IOutputManager
 import com.wuxianggujun.tinaide.ui.compose.components.BottomPanelTab
+import com.wuxianggujun.tinaide.ui.runtime.GRAPHICAL_LOG_MAX_LINE_CHARS
 import com.wuxianggujun.tinaide.ui.runtime.LogDocument
 import com.wuxianggujun.tinaide.ui.runtime.LogEntry
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * 底部面板 ViewModel
@@ -33,6 +34,7 @@ import kotlinx.coroutines.launch
 class BottomPanelViewModel(
     application: Application,
     private val outputManager: IOutputManager,
+    private val outputDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) : AndroidViewModel(application) {
 
     // ============ UI 状态 ============
@@ -50,6 +52,15 @@ class BottomPanelViewModel(
     private val pendingBuildOutput = StringBuilder()
     private val pendingRunOutput = StringBuilder()
     private val outputFlushScheduled = AtomicBoolean(false)
+    private var buildOutputGeneration = 0L
+    private var runOutputGeneration = 0L
+
+    private data class OutputBatch(
+        val buildText: String,
+        val runText: String,
+        val buildGeneration: Long,
+        val runGeneration: Long,
+    )
 
     // ============ 监听器 ============
 
@@ -57,10 +68,9 @@ class BottomPanelViewModel(
      * 构建日志监听器
      *
      * 逻辑：
-     * - 过滤 BUILD 通道
-     * - 移除末尾换行符
-     * - 检测日志级别（ERROR/WARN/SUCCESS/INFO/DEBUG）
-     * - 添加到构建日志列表
+     * - 分别累计 BUILD / RUN 通道的有界待刷新文本
+     * - 后台解析后批量更新对应日志与计数
+     * - 清空时使该通道仍在解析的旧批次失效
      */
     private val buildLogListener = object : IOutputManager.OutputListener {
         override fun onOutputAppended(text: String, channel: IOutputManager.OutputChannel) {
@@ -76,8 +86,14 @@ class BottomPanelViewModel(
         override fun onOutputCleared(channel: IOutputManager.OutputChannel) {
             synchronized(pendingOutputLock) {
                 when (channel) {
-                    IOutputManager.OutputChannel.BUILD -> pendingBuildOutput.setLength(0)
-                    IOutputManager.OutputChannel.RUN -> pendingRunOutput.setLength(0)
+                    IOutputManager.OutputChannel.BUILD -> {
+                        buildOutputGeneration++
+                        pendingBuildOutput.setLength(0)
+                    }
+                    IOutputManager.OutputChannel.RUN -> {
+                        runOutputGeneration++
+                        pendingRunOutput.setLength(0)
+                    }
                 }
                 viewModelScope.launch(Dispatchers.Main.immediate) {
                     val document = if (channel == IOutputManager.OutputChannel.BUILD) buildLog else runOutput
@@ -91,8 +107,8 @@ class BottomPanelViewModel(
     // ============ 初始化 ============
 
     init {
-        appendParsedOutput(outputManager.getOutput(IOutputManager.OutputChannel.BUILD), buildLog)
-        appendParsedOutput(outputManager.getOutput(IOutputManager.OutputChannel.RUN), runOutput)
+        buildLog.append(displayEntries(outputManager.getOutput(IOutputManager.OutputChannel.BUILD)))
+        runOutput.append(displayEntries(outputManager.getOutput(IOutputManager.OutputChannel.RUN)))
         // 注册监听器
         outputManager.addOutputListener(buildLogListener)
     }
@@ -166,45 +182,40 @@ class BottomPanelViewModel(
         if (!outputFlushScheduled.compareAndSet(false, true)) return
         viewModelScope.launch(Dispatchers.Main.immediate) {
             delay(OUTPUT_FLUSH_INTERVAL_MS)
-            val (buildText, runText) = synchronized(pendingOutputLock) {
-                val pending = pendingBuildOutput.toString() to pendingRunOutput.toString()
+            val batch = synchronized(pendingOutputLock) {
+                val pending = OutputBatch(
+                    pendingBuildOutput.toString(), pendingRunOutput.toString(),
+                    buildOutputGeneration, runOutputGeneration,
+                )
                 pendingBuildOutput.setLength(0)
                 pendingRunOutput.setLength(0)
-                outputFlushScheduled.set(false)
                 pending
             }
-            appendParsedOutput(buildText, buildLog)
-            appendParsedOutput(runText, runOutput)
+            val (buildEntries, runEntries) = withContext(outputDispatcher) {
+                displayEntries(batch.buildText) to displayEntries(batch.runText)
+            }
+            val hasPendingOutput = synchronized(pendingOutputLock) {
+                // A clear can arrive while this batch is being parsed in the background.
+                if (batch.buildGeneration == buildOutputGeneration) {
+                    buildLog.append(buildEntries)
+                }
+                if (batch.runGeneration == runOutputGeneration) {
+                    runOutput.append(runEntries)
+                }
+                outputFlushScheduled.set(false)
+                pendingBuildOutput.isNotEmpty() || pendingRunOutput.isNotEmpty()
+            }
+            if (hasPendingOutput) scheduleOutputFlush()
         }
     }
 
-    private fun appendPendingOutput(buffer: StringBuilder, text: String) {
-        buffer.append(text)
-        if (buffer.length > MAX_PENDING_OUTPUT_CHARS) {
-            // 仅限制尚未渲染的 UI 队列；OutputManager 的完整有界缓冲不受影响。
-            buffer.delete(0, buffer.length - MAX_PENDING_OUTPUT_CHARS / 2)
-        }
-    }
-
-    private fun appendParsedOutput(text: String, document: LogDocument) {
-        if (text.isEmpty()) return
-        // Bound restoration before allocating entries or formatting timestamps.
-        val lines = ArrayDeque<String>()
-        text.takeLast(MAX_PENDING_OUTPUT_CHARS).lineSequence().forEach { line ->
-            if (line.isBlank()) return@forEach
-            if (lines.size == MAX_UI_LOG_ENTRIES) lines.removeFirst()
-            lines.addLast(line)
-        }
-        document.append(lines.map { line ->
-            val level = BuildLogLevel.detect(line)
-            val entry = BuildLogEntry.create(level, line)
-            LogEntry(level.name.first(), "${entry.formattedTime}  $line")
-        })
+    private fun displayEntries(text: String): List<LogEntry> = parseLatestOutputEntries(text).map { entry ->
+        val prefix = "${entry.formattedTime}  "
+        val start = safeLogTailStart(entry.message, (entry.message.length + prefix.length - GRAPHICAL_LOG_MAX_LINE_CHARS).coerceAtLeast(0))
+        LogEntry(entry.level.name.first(), prefix + entry.message.substring(start))
     }
 
     private companion object {
         private const val OUTPUT_FLUSH_INTERVAL_MS = 32L
-        private const val MAX_UI_LOG_ENTRIES = 3_000
-        private const val MAX_PENDING_OUTPUT_CHARS = 512 * 1_024
     }
 }

@@ -21,8 +21,6 @@ permissions:
 
 env:
   VERSION: ${{ github.ref_type == 'tag' && github.ref_name || format('dev-{0}', github.sha) }}
-  TINA_TOOLCHAIN_RELEASE_REPO: 'wuxianggujun/TinaIDE'
-  TINA_TOOLCHAIN_RELEASE_TAG: 'toolchain-v0.2.4'
   TS_CLI_BUILD_FROM_SOURCE: 'false'
   GRADLE_OPTS: "-Xmx8g -XX:MaxMetaspaceSize=1536m -XX:+HeapDumpOnOutOfMemoryError -Dfile.encoding=UTF-8 -XX:+UseG1GC -XX:-UseGCOverheadLimit"
 
@@ -31,8 +29,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-      - name: Checkout reviewed component license
-        run: git submodule update --init --depth 1 -- external/rikkahub
       - name: Verify APK distribution is allowed
         run: python3 tools/checks/check_distribution.py
 
@@ -500,15 +496,15 @@ jobs:
           set -euo pipefail
           {
             printf '\n## Corresponding Source / 对应源码\n\n'
-            printf 'TinaIDE: GPL-3.0-or-later; RikkaHub: AGPL-3.0 (combined under section 13).\n\n'
+            printf 'TinaIDE: GPL-3.0-or-later. TinaIDE AI (based on RikkaHub): AGPL-3.0-only (combined under section 13).\n\n'
             printf '[Source and build instructions](https://github.com/%s/tree/%s)\n\n' "$SOURCE_REPOSITORY" "$SOURCE_REVISION"
-            printf 'The GitHub-generated source ZIP omits submodules. Fetch the exact source, including RikkaHub and native components, at no charge:\n\n'
+            printf 'AI source is in ai/. The GitHub-generated source ZIP omits other submodules. Fetch the exact source including native components at no charge:\n\n'
             printf '```bash\n'
             printf 'git clone https://github.com/%s.git TinaIDE\n' "$SOURCE_REPOSITORY"
             printf 'git -C TinaIDE checkout %s\n' "$SOURCE_REVISION"
             printf 'git -C TinaIDE submodule update --init --recursive\n'
             printf '```\n\n'
-            printf 'See `COPYRIGHT.md`, `NOTICE.md`, `external/rikkahub/LICENSE`, and `docs/开发指南.md` in that checkout for licenses and build instructions.\n'
+            printf 'See `COPYRIGHT.md`, `NOTICE.md`, `ai/LICENSE`, and `docs/开发指南.md` in that checkout for licenses and build instructions.\n'
           } >> release_notes.md
 
       - name: Download arm64 release APK artifact

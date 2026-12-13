@@ -2,7 +2,9 @@
 
 The Storage page manages optional Linux rootfs profiles, imports, MT Manager access, and storage cleanup.
 
-TinaIDE still uses the native tina-toolchain with an Android sysroot for its default C/C++ build and LSP path. Linux/PRoot is an optional environment for terminal, debugging, and compatible guest workflows.
+The default C/C++ build and LSP use the native tina-toolchain and Android sysroot. They require neither Ubuntu nor Shizuku authorization. PRoot is optional for terminal, debugging, and other guest workflows.
+
+**Can I switch to uProot for speed?** There is no uProot switch in this build. The current Ubuntu userspace failed to start under uProot on a 16 KiB x86_64 emulator, and no comparable speedup has been verified. Keep your existing Ubuntu profile; do not replace its launch files.
 
 ## Linux system section
 
@@ -49,7 +51,7 @@ Protected profiles cannot be renamed or deleted. The active profile does not sho
 
 ## MT Manager access
 
-MT access is enabled by default and is limited to TinaIDE-owned data, Android/data, Android/obb, and user_de_data paths. It does not grant access to every application or the whole device. Disable it when it is not needed.
+Enabled by default, this document provider makes TinaIDE's own data, Android/data, Android/obb, and user_de_data directories available to document clients such as MT Manager through Android URI grants. It does not give TinaIDE access to other apps or the whole device. Disable the provider if you do not need it.
 
 ## Storage cleanup
 

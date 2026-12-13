@@ -42,7 +42,7 @@ description: TinaIDE Compose UI、主题、导航和国际化开发指南。用�
 - 推荐入口：`Strings.some_text.str()` 或 `Strings.some_text.strOr(context)`。
 - 带参数文本用资源占位符，不要字符串拼接。
 - 新增字符串至少同步维护 `values/strings.xml` 与 `values-en/strings.xml`。
-- 工具、设置、插件等 feature 可能有自己的 `*ResAliases.kt`，新增前先检索既有别名；RikkaHub 内部页面的资源与别名留在 `external/rikkahub` 子模块。
+- 工具、设置、插件等 feature 可能有自己的 `*ResAliases.kt`，新增前先检索既有别名；TinaIDE AI 内部页面的资源与别名留在 `ai/chat/src/main/res` 和 AI 模块自身的 `*ResAliases.kt`。
 
 ## 修改流程
 

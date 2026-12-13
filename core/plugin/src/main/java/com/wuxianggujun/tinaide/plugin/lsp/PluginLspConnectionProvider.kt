@@ -104,12 +104,7 @@ class PluginLspConnectionProvider(
         check(linuxEnvironment.isAvailable()) { "Linux environment is unavailable" }
 
         // 合并环境变量
-        val mergedEnv = buildMap {
-            // 添加 PATH 以确保能找到用户安装的工具
-            put("PATH", "/root/.local/bin:/usr/local/bin:/usr/bin:/bin")
-            // 添加配置的环境变量
-            putAll(env)
-        }
+        val mergedEnv = LspGuestEnvironment.variables + env
         val guestWorkingDir = linuxEnvironment.toGuestPath(workingDir)
         verifyServerCommandAvailable(
             command = command,
@@ -165,7 +160,7 @@ class PluginLspConnectionProvider(
         // start() 为同步 API；探测必须在 IO 调度器上，避免误占主线程。
         val probeResult = runBlocking(Dispatchers.IO) {
             linuxEnvironment.execute(
-                command = listOf("/bin/sh", "-lc", "command -v $escapedCommand >/dev/null 2>&1"),
+                command = listOf("/bin/sh", "-c", "command -v $escapedCommand >/dev/null 2>&1"),
                 workDir = guestWorkingDir,
                 env = env,
                 timeout = COMMAND_PROBE_TIMEOUT_MS,

@@ -15,4 +15,4 @@ Use this Help page as a reference index:
 - vcpkg integration: [Using vcpkg with CMake](vcpkg-guide.md).
 - When something fails, keep the first actionable error, file name, build target, and actual output, then consult [Build and run](build-project.md).
 
-**Tutorials** is for sequential practice, checkoffs, and resuming progress. **Help** is for searchable feature references, options, and troubleshooting. Projects manages workspaces; Market manages plugins, built-in packages, and vcpkg. RikkaHub in the editor sidebar independently manages AI models, providers, and keys; simulated course conversations do not send live requests.
+**Tutorials** is for sequential practice, checkoffs, and resuming progress. **Help** is for searchable feature references, options, and troubleshooting. Projects manages workspaces; Market manages plugins, built-in packages, and vcpkg. The TinaIDE AI assistant is available in the editor sidebar; configure your own model provider for live requests. Simulated course conversations do not send live requests.

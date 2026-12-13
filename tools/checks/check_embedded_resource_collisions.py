@@ -14,16 +14,8 @@ DEFAULT_HOST_RES_ROOTS = (
 )
 
 DEFAULT_EMBEDDED_RES_ROOTS = (
-    "external/rikkahub/*/src/main/res",
+    "ai/*/src/main/res",
 )
-
-ALLOWED_COLLISIONS = {
-    ("mipmap", "ic_launcher"),
-    ("mipmap", "ic_launcher_foreground"),
-    ("xml", "backup_rules"),
-    ("xml", "data_extraction_rules"),
-    ("xml", "file_paths"),
-}
 
 
 ResourceOrigins = dict[tuple[str, str], set[str]]
@@ -32,7 +24,7 @@ ResourceOrigins = dict[tuple[str, str], set[str]]
 def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
-            "Check host TinaIDE resources against embedded RikkaHub resources. "
+            "Check TinaIDE resources against AI module resources. "
             "Unexpected shared names can make Android resource merging replace "
             "host strings such as the launcher label."
         )
@@ -119,7 +111,7 @@ def collect_resources(repo_root: Path, res_roots: list[Path]) -> ResourceOrigins
     origins: ResourceOrigins = defaultdict(set)
     for res_root in res_roots:
         for path in sorted(res_root.rglob("*")):
-            if not path.is_file() or path.suffix != ".xml":
+            if not path.is_file() or path.name.startswith("."):
                 continue
             collect_file_resource(path, repo_root, origins)
     return dict(origins)
@@ -159,12 +151,9 @@ def main() -> int:
     host_resources = collect_resources(root, host_roots)
     embedded_resources = collect_resources(root, embedded_roots)
 
-    collisions = sorted((set(host_resources) & set(embedded_resources)) - ALLOWED_COLLISIONS)
+    collisions = sorted(set(host_resources) & set(embedded_resources))
     if not collisions:
-        print(
-            "OK: no unexpected host/embedded resource collisions "
-            f"({len(ALLOWED_COLLISIONS)} allowed names)."
-        )
+        print("OK: no host/AI resource collisions.")
         return 0
 
     print("Unexpected host/embedded Android resource collisions:")
@@ -174,7 +163,7 @@ def main() -> int:
         print_origins("embedded", embedded_resources[key])
 
     print()
-    print("Rename host-owned resources with a tina/tinaide prefix, or add a tightly justified allowlist entry.")
+    print("Rename the conflicting resource with a unique module prefix.")
     return 1
 
 

@@ -25,14 +25,9 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -41,26 +36,21 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import timber.log.Timber
 
-class PluginMarketplaceApi private constructor(
+class PluginMarketplaceApi internal constructor(
     private val indexUrls: List<RegistryUrl>,
     private val indexClient: OkHttpClient,
     private val downloadClient: OkHttpClient,
     private val customGitHubProxyPrefix: String? = null,
-) {
+    private val currentHostVersion: String? = null,
+) : PluginCatalogSource {
     private val json = JsonSerializer.default
     private val indexMutex = Mutex()
-    private val detailMutexes = ConcurrentHashMap<String, Mutex>()
-    private val detailFetchSemaphore = Semaphore(MAX_CONCURRENT_DETAIL_REQUESTS)
     @Volatile
     private var cachedIndex: LoadedPluginRegistryCatalog? = null
-    private val cachedDetails = ConcurrentHashMap<String, PluginDetail>()
-    private var currentHostVersion: String? = null
 
     companion object {
         private const val TAG = "PluginMarketplaceApi"
-        private const val MAX_PAGE_SIZE = 100
         private const val MAX_REGISTRY_JSON_BYTES = 8 * 1024 * 1024
-        private const val MAX_CONCURRENT_DETAIL_REQUESTS = 4
         private val CONTENT_RANGE_REGEX = Regex("^bytes\\s+(\\d+)-(\\d+)/(\\d+|\\*)$", RegexOption.IGNORE_CASE)
 
         fun create(context: Context): PluginMarketplaceApi {
@@ -71,91 +61,19 @@ class PluginMarketplaceApi private constructor(
                 indexClient = GitHubRegistryHttpClientFactory.probe(appContext),
                 downloadClient = GitHubRegistryHttpClientFactory.download(appContext),
                 customGitHubProxyPrefix = settings.customMirrorPrefix,
-            ).also { api ->
-                api.currentHostVersion = PluginCompatibility.resolveCurrentAppVersion(appContext)
-            }
+                currentHostVersion = PluginCompatibility.resolveCurrentAppVersion(appContext),
+            )
         }
     }
 
-    suspend fun listPlugins(
-        page: Int = 1,
-        limit: Int = 20,
-        category: String? = null,
-        search: String? = null,
-        sort: String? = null,
-    ): ApiResult<PluginListData> = withContext(Dispatchers.IO) {
-        val index = when (val indexResult = loadIndex()) {
-            is ApiResult.Success -> indexResult.data
-            is ApiResult.Error -> return@withContext indexResult
-            is ApiResult.NetworkError -> return@withContext indexResult
-        }
-        val filteredEntries = index.plugins
-            .asSequence()
-            .filter { plugin -> category.isNullOrBlank() || plugin.category == category }
-            .filter { plugin ->
-                val query = search?.trim().orEmpty()
-                query.isBlank() ||
-                    plugin.name.contains(query, ignoreCase = true) ||
-                    plugin.pluginId.contains(query, ignoreCase = true) ||
-                    plugin.description?.contains(query, ignoreCase = true) == true ||
-                    plugin.tags.any { it.contains(query, ignoreCase = true) }
-            }
-            .sortedWith(pluginSortComparator(sort))
-            .toList()
-        val detailResults = coroutineScope {
-            filteredEntries.map { entry ->
-                async {
-                    detailFetchSemaphore.withPermit {
-                        entry to resolvePluginDetail(index, entry.pluginId)
-                    }
-                }
-            }.awaitAll()
-        }
-        val filtered = buildList {
-            for ((entry, detailResult) in detailResults) {
-                val detail = when (detailResult) {
-                    is ApiResult.Success -> detailResult.data
-                    is ApiResult.Error -> return@withContext detailResult
-                    is ApiResult.NetworkError -> return@withContext detailResult
-                }
-                val latest = detail.latestCompatibleVersionEntry(currentHostVersion)
-                    ?: continue
-                add(entry to latest.version)
-            }
-        }
+    override suspend fun fetchCatalog(): ApiResult<List<PluginRegistryCatalogEntry>> =
+        loadIndex(refresh = true).map { it.catalog.plugins }
 
-        val safeLimit = limit.coerceIn(1, MAX_PAGE_SIZE)
-        val safePage = page.coerceAtLeast(1)
-        val total = filtered.size
-        val totalPages = if (total == 0) 1 else ((total + safeLimit - 1) / safeLimit)
-        val offset = ((safePage - 1L) * safeLimit).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-        val pageItems = filtered
-            .drop(offset)
-            .take(safeLimit)
-            .map { (entry, latestVersion) -> entry.toSummary(latestVersion) }
-
-        ApiResult.Success(
-            PluginListData(
-                plugins = pageItems,
-                pagination = Pagination(
-                    page = safePage,
-                    limit = safeLimit,
-                    total = total.toLong(),
-                    totalPages = totalPages,
-                ),
-            ),
-        )
-    }
-
-    suspend fun getPluginDetail(pluginId: String): ApiResult<PluginDetail> = withContext(Dispatchers.IO) {
-        when (val indexResult = loadIndex()) {
-            is ApiResult.Success -> when (val detailResult = resolvePluginDetail(indexResult.data, pluginId)) {
-                is ApiResult.Success -> ApiResult.Success(detailResult.data.compatibleWith(currentHostVersion))
-                is ApiResult.Error -> detailResult
-                is ApiResult.NetworkError -> detailResult
-            }
-            is ApiResult.Error -> indexResult
-            is ApiResult.NetworkError -> indexResult
+    override suspend fun getPluginDetail(pluginId: String): ApiResult<PluginDetail> = withContext(Dispatchers.IO) {
+        when (val index = loadIndex()) {
+            is ApiResult.Success -> resolvePluginDetail(index.data, pluginId).map { it.compatibleWith(currentHostVersion) }
+            is ApiResult.Error -> index
+            is ApiResult.NetworkError -> index
         }
     }
 
@@ -173,7 +91,7 @@ class PluginMarketplaceApi private constructor(
                 else -> return@mapNotNull null
             }
             val latest = remote.latestCompatibleVersionEntry(currentHostVersion) ?: return@mapNotNull null
-            if (!isNewerVersion(latest.version, installed.version)) return@mapNotNull null
+            if (!PluginMarketplaceInstallStateResolver.canInstallVersion(latest.version, installed.version)) return@mapNotNull null
             PluginUpdateInfo(
                 pluginId = installed.pluginId,
                 currentVersion = installed.version,
@@ -260,10 +178,10 @@ class PluginMarketplaceApi private constructor(
         }
     }
 
-    private suspend fun loadIndex(): ApiResult<LoadedPluginRegistryCatalog> = withContext(Dispatchers.IO) {
-        cachedIndex?.let { return@withContext ApiResult.Success(it) }
+    private suspend fun loadIndex(refresh: Boolean = false): ApiResult<LoadedPluginRegistryCatalog> = withContext(Dispatchers.IO) {
+        if (!refresh) cachedIndex?.let { return@withContext ApiResult.Success(it) }
         indexMutex.withLock {
-            cachedIndex?.let { return@withLock ApiResult.Success(it) }
+            if (!refresh) cachedIndex?.let { return@withLock ApiResult.Success(it) }
             val result = loadIndexFromUrls(indexUrls, "v3") { body, registryUrl ->
                 val catalog = json.decodeFromString<PluginRegistryCatalog>(body)
                 require(catalog.schemaVersion == GitHubRegistryConfig.REGISTRY_SCHEMA_VERSION) {
@@ -271,10 +189,10 @@ class PluginMarketplaceApi private constructor(
                 }
                 LoadedPluginRegistryCatalog(
                     catalog = catalog,
-                    baseUrl = registryUrl.endpoint.baseUrl,
                     endpoint = registryUrl.endpoint,
                 )
             }
+            coroutineContext.ensureActive()
             if (result is ApiResult.Success) {
                 cachedIndex = result.data
             }
@@ -282,7 +200,7 @@ class PluginMarketplaceApi private constructor(
         }
     }
 
-    private fun loadIndexFromUrls(
+    private suspend fun loadIndexFromUrls(
         urls: List<RegistryUrl>,
         schemaLabel: String,
         decode: (body: String, registryUrl: RegistryUrl) -> LoadedPluginRegistryCatalog,
@@ -295,7 +213,7 @@ class PluginMarketplaceApi private constructor(
                         .url(registryUrl.url)
                         .get()
                         .build()
-                ).execute()
+                ).executeCancellable()
                 response.use { resp ->
                     if (!resp.isSuccessful) {
                         lastError = ApiResult.Error(
@@ -317,10 +235,13 @@ class PluginMarketplaceApi private constructor(
                     )
                     return ApiResult.Success(index)
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: ResponseBodyTooLargeException) {
                 Timber.tag(TAG).w("Plugin registry %s response exceeded size limit via %s", schemaLabel, registryUrl.endpoint.name)
                 lastError = ApiResult.Error(-1, Strings.error_response_parse_failed.str())
             } catch (e: IOException) {
+                coroutineContext.ensureActive()
                 Timber.tag(TAG).w(e, "Load plugin registry %s failed via %s", schemaLabel, registryUrl.endpoint.name)
                 lastError = ApiResult.NetworkError(e.message ?: Strings.error_network_connection_failed.str())
             } catch (e: Exception) {
@@ -335,20 +256,17 @@ class PluginMarketplaceApi private constructor(
         index: LoadedPluginRegistryCatalog,
         pluginId: String,
     ): ApiResult<PluginDetail> {
-        val entry = index.catalog.plugins
-            .firstOrNull { it.pluginId == pluginId || it.id == pluginId }
+        val entry = index.byId[pluginId]
             ?: return ApiResult.Error(404, Strings.plugin_marketplace_error_plugin_not_found.str(pluginId))
 
         val detailUrl = entry.detailUrl
             ?: return ApiResult.Error(-1, Strings.plugin_marketplace_error_download_url_missing.str(pluginId))
 
-        cachedDetails[entry.pluginId]?.let { return ApiResult.Success(it) }
-        cachedDetails[entry.id]?.let { return ApiResult.Success(it) }
+        index.cachedDetails[entry.pluginId]?.let { return ApiResult.Success(it) }
 
-        val detailMutex = detailMutexes.computeIfAbsent(entry.pluginId) { Mutex() }
+        val detailMutex = index.detailMutexes.computeIfAbsent(entry.pluginId) { Mutex() }
         return detailMutex.withLock {
-            cachedDetails[entry.pluginId]?.let { return@withLock ApiResult.Success(it) }
-            cachedDetails[entry.id]?.let { return@withLock ApiResult.Success(it) }
+            index.cachedDetails[entry.pluginId]?.let { return@withLock ApiResult.Success(it) }
             var lastError: ApiResult<PluginDetail>? = null
             for (candidateUrl in GitHubRegistryConfig.registryResourceUrlCandidates(
                 urlOrPath = detailUrl,
@@ -361,7 +279,7 @@ class PluginMarketplaceApi private constructor(
                             .url(candidateUrl)
                             .get()
                             .build()
-                    ).execute()
+                    ).executeCancellable()
                     response.use { resp ->
                         if (!resp.isSuccessful) {
                             lastError = ApiResult.Error(
@@ -376,18 +294,22 @@ class PluginMarketplaceApi private constructor(
                             return@use
                         }
                         val detail = json.decodeFromString<PluginDetail>(body)
-                        if (detail.pluginId != entry.pluginId || detail.id != entry.id) {
-                            lastError = ApiResult.Error(-1, "Plugin detail id does not match registry entry")
+                        if (detail.pluginId != entry.pluginId || detail.id != entry.id || detail.versions.any { it.version.isBlank() }) {
+                            Timber.tag(TAG).w("Invalid identity or empty release version for plugin: %s", pluginId)
+                            lastError = ApiResult.Error(-1, Strings.error_response_parse_failed.str())
                             return@use
                         }
-                        cachedDetails[detail.pluginId] = detail
-                        cachedDetails[detail.id] = detail
+                        coroutineContext.ensureActive()
+                        index.cachedDetails[detail.pluginId] = detail
                         return@withLock ApiResult.Success(detail)
                     }
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: ResponseBodyTooLargeException) {
                     Timber.tag(TAG).w("Plugin detail response exceeded size limit: %s", pluginId)
                     lastError = ApiResult.Error(-1, Strings.error_response_parse_failed.str())
                 } catch (e: IOException) {
+                    coroutineContext.ensureActive()
                     Timber.tag(TAG).w(e, "Load plugin detail failed: %s", pluginId)
                     lastError = ApiResult.NetworkError(e.message ?: Strings.error_network_connection_failed.str())
                 } catch (e: Exception) {
@@ -568,24 +490,6 @@ class PluginMarketplaceApi private constructor(
 
     private data class ContentRange(val start: Long, val end: Long, val total: Long?)
 
-    private fun pluginSortComparator(sort: String?): Comparator<PluginRegistryCatalogEntry> = when (sort) {
-        PluginSortType.NEWEST.value -> compareByDescending { it.createdAt }
-        PluginSortType.UPDATED.value -> compareByDescending { it.updatedAt }
-        else -> compareByDescending { it.updatedAt }
-    }
-
-    private fun isNewerVersion(remote: String, local: String): Boolean {
-        val remoteParts = remote.split(".", "-", "_").mapNotNull { it.toIntOrNull() }
-        val localParts = local.split(".", "-", "_").mapNotNull { it.toIntOrNull() }
-        for (index in 0 until maxOf(remoteParts.size, localParts.size)) {
-            val left = remoteParts.getOrElse(index) { 0 }
-            val right = localParts.getOrElse(index) { 0 }
-            if (left > right) return true
-            if (left < right) return false
-        }
-        return remote != local
-    }
-
     private fun calculateSha256(file: File): String {
         val digest = MessageDigest.getInstance("SHA-256")
         file.inputStream().use { input ->
@@ -608,13 +512,21 @@ data class PluginRegistryCatalog(
     val plugins: List<PluginRegistryCatalogEntry> = emptyList(),
 )
 
-data class LoadedPluginRegistryCatalog(
+private class LoadedPluginRegistryCatalog(
     val catalog: PluginRegistryCatalog,
-    val baseUrl: String,
-    val endpoint: RegistryEndpoint = RegistryEndpoint(name = "Registry", baseUrl = baseUrl),
+    val endpoint: RegistryEndpoint,
 ) {
-    val plugins: List<PluginRegistryCatalogEntry>
-        get() = catalog.plugins
+    // Both registry IDs address the same entry. Reject ambiguous aliases rather than resolving the wrong plugin.
+    val byId = buildMap {
+        for (entry in catalog.plugins) {
+            require(entry.id.isNotBlank() && entry.pluginId.isNotBlank())
+            require(put(entry.pluginId, entry) == null)
+            if (entry.id != entry.pluginId) require(put(entry.id, entry) == null)
+        }
+    }
+    // A refreshed index can point to a different detail file for the same plugin.
+    val cachedDetails = ConcurrentHashMap<String, PluginDetail>()
+    val detailMutexes = ConcurrentHashMap<String, Mutex>()
 }
 
 @Serializable
@@ -638,7 +550,7 @@ data class PluginRegistryCatalogEntry(
     @SerialName("updated_at")
     val updatedAt: String = "",
 ) {
-    fun toSummary(compatibleLatestVersion: String? = latestVersion): PluginSummary = PluginSummary(
+    internal fun toSummary(compatibleLatestVersion: String): PluginSummary = PluginSummary(
         id = id,
         pluginId = pluginId,
         name = name,

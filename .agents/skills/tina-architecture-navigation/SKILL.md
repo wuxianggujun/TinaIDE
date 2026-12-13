@@ -21,7 +21,7 @@ description: TinaIDE 项目架构导航。用于理解模块边界、启动入�
 - `app/` 是启动、导航、DI 装配和跨模块协调层；不要把领域逻辑继续塞进 Activity 或 Host。
 - `feature/*` 是用户可见功能切片，例如设置、工作区、编辑器、帮助、预览相关功能。
 - `core/*` 是无界面复用能力和运行时基础设施，例如 i18n、designsystem、storage、security、database、compile、lsp、plugin、tree-sitter。
-- `external/*` 保持第三方源码或本地 fork 边界，改动前先确认是否为上游同步代码。
+- `external/*` 保持 git submodule 或第三方源码边界；深度集成的 AI 普通 library 位于 `ai/`，由主构建直接管理。
 - `tools/*` 放模板、校验、构建辅助脚本；不要把运行时代码放到这里。
 - `build-logic/` 放 Gradle convention plugin；已有 ABI 聚合、版本、R8、Tree-sitter、toolchain assets 等构建逻辑时优先复用。
 
@@ -38,7 +38,7 @@ description: TinaIDE 项目架构导航。用于理解模块边界、启动入�
 - `MainPortalActivity` 是启动门户，`MainActivity` 是项目编辑器工作区。
 - `TinaApplication` 有多进程分流；`:toolchain`、`:crash`、用户 native runtime 进程不能误初始化主进程服务。
 - 默认编译/LSP 依赖 native tina-toolchain + Android sysroot；PRoot 是可选 Linux 环境，不是默认路径。
-- AI 聊天、模型、渠道和 MCP 由内嵌 RikkaHub 维护；TinaIDE 主仓库只维护打包、入口和宿主边界。
+- AI 业务库位于 `ai/`，主 APK 直接依赖 `:ai:chat`；`app/` 负责入口和宿主桥接，领域实现留在 AI library 内。
 - 主界面没有全局统一 `NavHost`；首页是 `MainScreen` Tab + Activity/回调式导航。
 - 新增用户可见文案必须走 `core/i18n` 资源和封装。
 

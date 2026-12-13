@@ -83,7 +83,7 @@ class LspToolchainInstallerTest {
     }
 
     @Test
-    fun `system install should use current apt package override`() = runBlocking {
+    fun `system install should use current apt package override`(): Unit = runBlocking {
         val environment = RecordingLinuxEnvironment()
         val installer = LspToolchainInstaller(
             context = context,
@@ -109,15 +109,16 @@ class LspToolchainInstallerTest {
         assertThat(result.isSuccess).isTrue()
         assertThat(environment.commands.map { it.command })
             .containsExactly(
-                listOf("apt-get", "update"),
+                listOf("apt-get", "update", "-o", "APT::Update::Error-Mode=any"),
                 listOf("apt-get", "install", "-y", "python3", "python3-pip"),
+                listOf("dpkg-query", "-W", "-f=\${Package}\t\${Version}\t\${db:Status-Status}\t\${db:Status-Eflag}\n", "python3", "python3-pip"),
                 listOf("/bin/sh", "-c", "python3 --version"),
             )
             .inOrder()
     }
 
     @Test
-    fun `system install should fall back to generic packages when manager override is absent`() = runBlocking {
+    fun `system install should fall back to generic packages when manager override is absent`(): Unit = runBlocking {
         val environment = RecordingLinuxEnvironment()
         val installer = LspToolchainInstaller(
             context = context,
@@ -142,13 +143,14 @@ class LspToolchainInstallerTest {
             .containsExactly(
                 listOf("dnf", "makecache"),
                 listOf("dnf", "install", "-y", "nodejs", "npm"),
+                listOf("rpm", "-q", "--queryformat", "%{NAME}\t%{VERSION}-%{RELEASE}\n", "nodejs", "npm"),
                 listOf("/bin/sh", "-c", "node --version"),
             )
             .inOrder()
     }
 
     @Test
-    fun `system install should fail when active package manager is unknown`() = runBlocking {
+    fun `system install should fail when active package manager is unknown`(): Unit = runBlocking {
         val environment = RecordingLinuxEnvironment()
         val installer = LspToolchainInstaller(
             context = context,
@@ -171,7 +173,63 @@ class LspToolchainInstallerTest {
     }
 
     @Test
-    fun `install should stop when linux distro health has required failures`() = runBlocking {
+    fun `pip network failure should not retry the same package download`(): Unit = runBlocking {
+        val environment = RecordingLinuxEnvironment(
+            executionResults = listOf(
+                LinuxExecutionResult(
+                    exitCode = 1,
+                    stdout = "",
+                    stderr = "Temporary failure resolving pypi.org",
+                    durationMs = 1,
+                ),
+            ),
+        )
+        val installer = LspToolchainInstaller(
+            context = context,
+            linuxEnvironmentProvider = StaticLinuxEnvironmentProvider(environment),
+        )
+
+        val result = installer.install(
+            config = pipToolchainConfig(),
+            progress = {},
+        )
+
+        assertThat(result.isFailure).isTrue()
+        assertThat(result.exceptionOrNull()).hasMessageThat().contains("Temporary failure resolving pypi.org")
+        assertThat(environment.commands.map { it.command }).containsExactly(
+            listOf("pip3", "install", "--user", "--break-system-packages", "python-lsp-server"),
+        )
+    }
+
+    @Test
+    fun `pip should retry without compatibility flag only when pip rejects that flag`(): Unit = runBlocking {
+        val environment = RecordingLinuxEnvironment(
+            executionResults = listOf(
+                LinuxExecutionResult(1, "", "no such option: --break-system-packages", 1),
+                LinuxExecutionResult(1, "", "fallback install failed", 1),
+            ),
+        )
+        val installer = LspToolchainInstaller(
+            context = context,
+            linuxEnvironmentProvider = StaticLinuxEnvironmentProvider(environment),
+        )
+
+        val result = installer.install(
+            config = pipToolchainConfig(),
+            progress = {},
+        )
+
+        assertThat(result.isFailure).isTrue()
+        assertThat(result.exceptionOrNull()).hasMessageThat().contains("no such option: --break-system-packages")
+        assertThat(result.exceptionOrNull()).hasMessageThat().contains("fallback install failed")
+        assertThat(environment.commands.map { it.command }).containsExactly(
+            listOf("pip3", "install", "--user", "--break-system-packages", "python-lsp-server"),
+            listOf("pip3", "install", "--user", "python-lsp-server"),
+        ).inOrder()
+    }
+
+    @Test
+    fun `install should stop when linux distro health has required failures`(): Unit = runBlocking {
         val environment = RecordingLinuxEnvironment()
         val installer = LspToolchainInstaller(
             context = context,
@@ -207,7 +265,7 @@ class LspToolchainInstallerTest {
     }
 
     @Test
-    fun `legacy package manager toolchain types should be rejected`() = runBlocking {
+    fun `legacy package manager toolchain types should be rejected`(): Unit = runBlocking {
         val environment = RecordingLinuxEnvironment()
         val installer = LspToolchainInstaller(
             context = context,
@@ -230,7 +288,7 @@ class LspToolchainInstallerTest {
     }
 
     @Test
-    fun `install should preserve coroutine cancellation`() = runBlocking {
+    fun `install should preserve coroutine cancellation`(): Unit = runBlocking {
         val environment = RecordingLinuxEnvironment(CancellationException("cancelled"))
         val installer = LspToolchainInstaller(
             context = context,
@@ -255,7 +313,7 @@ class LspToolchainInstallerTest {
     }
 
     @Test
-    fun `download transaction should publish staged toolchain`() = runBlocking {
+    fun `download transaction should publish staged toolchain`(): Unit = runBlocking {
         val targetDir = temporaryFolder.root.resolve("opt/toolchain")
         val transaction = LspDownloadInstallTransaction(
             targetDir = targetDir,
@@ -279,7 +337,7 @@ class LspToolchainInstallerTest {
     }
 
     @Test
-    fun `download transaction should restore managed target on rollback`() = runBlocking {
+    fun `download transaction should restore managed target on rollback`(): Unit = runBlocking {
         val targetDir = temporaryFolder.root.resolve("opt/toolchain").apply { mkdirs() }
         targetDir.resolve("bin/server").apply {
             parentFile.mkdirs()
@@ -304,7 +362,7 @@ class LspToolchainInstallerTest {
     }
 
     @Test
-    fun `download transaction should reject unmanaged nonempty target`() = runBlocking {
+    fun `download transaction should reject unmanaged nonempty target`(): Unit = runBlocking {
         val targetDir = temporaryFolder.root.resolve("usr/local/bin").apply { mkdirs() }
         targetDir.resolve("unrelated").writeText("keep")
         val transaction = LspDownloadInstallTransaction(
@@ -326,7 +384,7 @@ class LspToolchainInstallerTest {
     }
 
     @Test
-    fun `download transaction should recover old target after interrupted upgrade`() = runBlocking {
+    fun `download transaction should recover old target after interrupted upgrade`(): Unit = runBlocking {
         val targetDir = temporaryFolder.root.resolve("opt/interrupted-upgrade").apply { mkdirs() }
         targetDir.resolve("bin/server").apply {
             parentFile.mkdirs()
@@ -363,7 +421,7 @@ class LspToolchainInstallerTest {
     }
 
     @Test
-    fun `download transaction should restore backup from matching operation`() = runBlocking {
+    fun `download transaction should restore backup from matching operation`(): Unit = runBlocking {
         val targetDir = temporaryFolder.root.resolve("opt/matching-upgrade").apply { mkdirs() }
         targetDir.resolve("bin/server").apply {
             parentFile.mkdirs()
@@ -409,7 +467,7 @@ class LspToolchainInstallerTest {
     }
 
     @Test
-    fun `download transaction should remove interrupted first install`() = runBlocking {
+    fun `download transaction should remove interrupted first install`(): Unit = runBlocking {
         val targetDir = temporaryFolder.root.resolve("opt/interrupted-first-install")
         val interrupted = LspDownloadInstallTransaction(
             targetDir = targetDir,
@@ -439,6 +497,124 @@ class LspToolchainInstallerTest {
         }
     }
 
+    @Test
+    fun `system readiness should not skip pip when only python is installed`(): Unit = runBlocking {
+        val environment = RecordingLinuxEnvironment(
+            executionResults = listOf(LinuxExecutionResult(1, "python3\t3.12.3\tinstalled\tok\n", "python3-pip is not installed", 1)),
+        )
+        val installer = LspToolchainInstaller(
+            context = context,
+            linuxEnvironmentProvider = StaticLinuxEnvironmentProvider(environment),
+            packageManagerResolver = { RootfsPackageManager.APT },
+        )
+
+        assertThat(installer.isInstalled(pythonSystemToolchainConfig())).isFalse()
+        assertThat(environment.commands.map { it.command }).containsExactly(
+            listOf("dpkg-query", "-W", "-f=\${Package}\t\${Version}\t\${db:Status-Status}\t\${db:Status-Eflag}\n", "python3", "python3-pip"),
+        )
+    }
+
+    @Test
+    fun `system readiness should reject interrupted pip package despite a recorded version`(): Unit = runBlocking {
+        val environment = RecordingLinuxEnvironment(
+            executionResults = listOf(
+                LinuxExecutionResult(0, "python3\t3.12.3\tinstalled\tok\npython3-pip\t24.0\thalf-configured\tok\n", "", 1),
+                LinuxExecutionResult(0, "Python 3.12.3\n", "", 1),
+            ),
+        )
+        val installer = LspToolchainInstaller(
+            context = context,
+            linuxEnvironmentProvider = StaticLinuxEnvironmentProvider(environment),
+            packageManagerResolver = { RootfsPackageManager.APT },
+        )
+
+        assertThat(installer.isInstalled(pythonSystemToolchainConfig())).isFalse()
+        assertThat(environment.commands).hasSize(1)
+    }
+
+    @Test
+    fun `system readiness should check all packages and runtime version`(): Unit = runBlocking {
+        val environment = RecordingLinuxEnvironment(
+            executionResults = listOf(
+                LinuxExecutionResult(0, "python3\t3.12.3\tinstalled\tok\npython3-pip\t24.0\tinstalled\tok\n", "", 1),
+                LinuxExecutionResult(0, "Python 3.12.3\n", "", 1),
+            ),
+        )
+        val installer = LspToolchainInstaller(
+            context = context,
+            linuxEnvironmentProvider = StaticLinuxEnvironmentProvider(environment),
+            packageManagerResolver = { RootfsPackageManager.APT },
+        )
+
+        assertThat(installer.isInstalled(pythonSystemToolchainConfig())).isTrue()
+        assertThat(environment.commands).hasSize(2)
+        assertThat(environment.commands.last().command).isEqualTo(listOf("/bin/sh", "-c", "python3 --version"))
+    }
+
+    @Test
+    fun `system install should stop and retain output when package index update fails`(): Unit = runBlocking {
+        val environment = RecordingLinuxEnvironment(
+            executionResults = listOf(LinuxExecutionResult(100, "Failed to fetch index", "Certificate verification failed", 1)),
+        )
+        val installer = LspToolchainInstaller(
+            context = context,
+            linuxEnvironmentProvider = StaticLinuxEnvironmentProvider(environment),
+            packageManagerResolver = { RootfsPackageManager.APT },
+        )
+
+        val result = installer.install(pythonSystemToolchainConfig(), progress = {})
+
+        assertThat(result.isFailure).isTrue()
+        assertThat(result.exceptionOrNull()).hasMessageThat().contains("Failed to fetch index")
+        assertThat(result.exceptionOrNull()).hasMessageThat().contains("Certificate verification failed")
+        assertThat(environment.commands.map { it.command }).containsExactly(
+            listOf("apt-get", "update", "-o", "APT::Update::Error-Mode=any"),
+        )
+    }
+
+    @Test
+    fun `pip install and verification should share user executable path and home`(): Unit = runBlocking {
+        val environment = RecordingLinuxEnvironment(
+            executionResults = listOf(
+                LinuxExecutionResult(0, "Successfully installed python-lsp-server", "", 1),
+                LinuxExecutionResult(0, "pylsp 1.13.1", "", 1),
+            ),
+        )
+        val installer = LspToolchainInstaller(
+            context = context,
+            linuxEnvironmentProvider = StaticLinuxEnvironmentProvider(environment),
+        )
+
+        assertThat(installer.install(pipToolchainConfig(), progress = {}).isSuccess).isTrue()
+        assertThat(environment.commands.map { it.command }).containsExactly(
+            listOf("pip3", "install", "--user", "--break-system-packages", "python-lsp-server"),
+            listOf("/bin/sh", "-c", "pylsp --version"),
+        ).inOrder()
+        environment.commands.forEach { command ->
+            assertThat(command.env["HOME"]).isEqualTo("/root")
+            assertThat(command.env["PATH"]?.split(':')).contains("/root/.local/bin")
+        }
+        assertThat(environment.commands.first().env).isEqualTo(environment.commands.last().env)
+    }
+
+    private fun pythonSystemToolchainConfig() = LspToolchainConfig(
+        id = "python3",
+        name = "Python 3",
+        type = "system",
+        packagesByManager = mapOf("apt" to listOf("python3", "python3-pip")),
+        verifyCommand = "python3 --version",
+        verifyPattern = "Python 3\\.",
+    )
+
+    private fun pipToolchainConfig() = LspToolchainConfig(
+        id = "pylsp",
+        name = "Python Language Server",
+        type = "pip",
+        packages = listOf("python-lsp-server"),
+        verifyCommand = "pylsp --version",
+        verifyPattern = "pylsp",
+    )
+
     private class StaticLinuxEnvironmentProvider(
         private val environment: LinuxEnvironment,
     ) : LinuxEnvironmentProvider {
@@ -455,6 +631,7 @@ class LspToolchainInstallerTest {
 
     private class RecordingLinuxEnvironment(
         private val executionFailure: Throwable? = null,
+        private val executionResults: List<LinuxExecutionResult> = emptyList(),
     ) : LinuxEnvironment {
         val commands = mutableListOf<RecordedCommand>()
 
@@ -469,9 +646,16 @@ class LspToolchainInstallerTest {
         ): LinuxExecutionResult {
             executionFailure?.let { throw it }
             commands += RecordedCommand(command, workDir, env, timeout, stdin)
-            return LinuxExecutionResult(
+            val installedPackages = when (command.firstOrNull()) {
+                "dpkg-query" -> command.drop(3)
+                "rpm" -> command.drop(4)
+                else -> emptyList()
+            }
+            return executionResults.getOrNull(commands.lastIndex) ?: LinuxExecutionResult(
                 exitCode = 0,
-                stdout = "",
+                stdout = installedPackages.joinToString("\n") {
+                    if (command.firstOrNull() == "dpkg-query") "$it\t1.0\tinstalled\tok" else "$it\t1.0"
+                },
                 stderr = "",
                 durationMs = 1,
             )

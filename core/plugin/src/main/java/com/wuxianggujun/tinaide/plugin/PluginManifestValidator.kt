@@ -173,6 +173,19 @@ internal object PluginManifestValidator {
             require(panel.title.isNotBlank() && panel.title.length <= MAX_PANEL_TITLE_LENGTH) {
                 Strings.plugin_error_panel_title_invalid.strOr(context, panel.id)
             }
+            require(panel.placement == PluginPanelPlacement.BOTTOM ||
+                panel.placement == PluginPanelPlacement.SIDEBAR
+            ) {
+                Strings.plugin_error_panel_placement_invalid.strOr(context, panel.id, panel.placement)
+            }
+        }
+        if (panels.any { panel -> panel.placement == PluginPanelPlacement.SIDEBAR }) {
+            val requestsSidebarPermission = PluginPermission.UI_SIDEBAR in
+                (PluginPermission.parseList(manifest.permissions) +
+                    PluginPermission.parseList(manifest.optionalPermissions))
+            require(requestsSidebarPermission) {
+                Strings.plugin_error_sidebar_permission_missing.strOr(context)
+            }
         }
     }
 

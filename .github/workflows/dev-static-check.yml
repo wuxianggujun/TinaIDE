@@ -22,8 +22,6 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  TINA_TOOLCHAIN_RELEASE_REPO: 'wuxianggujun/TinaIDE'
-  TINA_TOOLCHAIN_RELEASE_TAG: 'toolchain-v0.2.4'
   TS_CLI_BUILD_FROM_SOURCE: 'false'
   GRADLE_OPTS: "-Xmx4g -XX:MaxMetaspaceSize=1g -XX:+HeapDumpOnOutOfMemoryError -Dfile.encoding=UTF-8 -XX:+UseParallelGC"
 
@@ -52,8 +50,11 @@ jobs:
       - name: Run maintenance checks
         run: python3 tools/checks/check_all.py
 
-      - name: Test CMake tools asset restoration
+      - name: Test CMake pruning and toolchain restoration
         run: python3 -m unittest discover -s tools/cmake -p 'test_*.py'
+
+      - name: Test native debugger packaging
+        run: python3 -m unittest discover -s tools/debugger -p 'test_*.py'
 
       - name: Test distribution policy and device result checks
         run: |
@@ -70,7 +71,7 @@ jobs:
 
       - name: Restore tina-toolchain assets
         if: steps.scope.outputs.run_regression != 'false'
-        run: bash tools/ci/restore-tina-toolchain-assets.sh arm64
+        run: bash tools/ci/restore-tina-toolchain-assets.sh arm64 x86_64
 
       - name: Set up JDK 17
         if: steps.scope.outputs.run_regression != 'false'
@@ -118,12 +119,15 @@ jobs:
             :core:apk-builder:testDebugUnitTest \
             :core:security:testDebugUnitTest :core:storage:testDebugUnitTest :core:git:testDebugUnitTest \
             :core:plugin:testDebugUnitTest :feature:help:testDebugUnitTest :feature:tutorial:testDebugUnitTest \
+            :feature:settings:testDebugUnitTest --tests "*CompilerArchiveStagingTest" --tests "*LogArchiveUploadTest" \
+            --tests "*PluginMarketplaceSectionSupportTest" --tests "*SettingsScreenSupportTest" \
+            --tests "*MicrophonePermissionItemTest" \
             --no-daemon --configure-on-demand \
             -Dorg.gradle.internal.http.connectionTimeout=120000 \
             -Dorg.gradle.internal.http.socketTimeout=120000 \
             -Dorg.gradle.internal.repository.max.retries=4
 
-      - name: Run host lifecycle, split editor, storage, and graphics overlay regression tests
+      - name: Run host lifecycle, marketplace, split editor, storage, and graphics overlay regression tests
         if: steps.scope.outputs.run_regression != 'false'
         run: |
           ./gradlew -Ptina.devAbi=arm64 -Ptina.buildProotFromSource=false \
@@ -132,6 +136,8 @@ jobs:
             --tests "*CodeEditorRuntimeTest" --tests "*CodeEditorRuntimeLifecycleTest" \
             --tests "*CodeBlockHighlightingTest" --tests "*TinaCodeEditorSemanticTokenMappingTest" \
             --tests "*CompileActionsHelperTest" \
+            --tests "*CompactSearchInteractionTest" --tests "*MarketCatalogItemInteractionTest" \
+            --tests "*MarketCatalogNavigationTest" --tests "*MarketScreenPluginStateSupportTest" \
             --tests "*EditorFontSizeHostIntegrationTest" --tests "*EditorContainerStateTest" \
             --tests "*EditorSplitPaneStateTest" --tests "*SplitEditorSessionStorageTest" \
             --tests "*GraphicalOverlayWindowStateTest" --tests "*GraphicalRuntimeOverlayTest" \
@@ -141,6 +147,29 @@ jobs:
             --tests "*GraphicalRuntimeLogDocumentTest" --tests "*GraphicalRuntimeLogcatTest" \
             --tests "*GraphicalRuntimeLogPolicyTest" --tests "*GraphicalRuntimeLogSearchTest" \
             --no-daemon --configure-on-demand \
+            -Dorg.gradle.internal.http.connectionTimeout=120000 \
+            -Dorg.gradle.internal.http.socketTimeout=120000 \
+            -Dorg.gradle.internal.repository.max.retries=4
+
+      - name: Run drawer safe area and keyboard regression tests
+        if: steps.scope.outputs.run_regression != 'false'
+        run: |
+          ./gradlew -Ptina.devAbi=arm64 -Ptina.buildProotFromSource=false \
+            :app:testArm64DebugUnitTest \
+            --tests "*SwipeableDrawerInsetsTest" --tests "*SwipeableDrawerStateTest" \
+            -I tools/testing/single-worker-tests.init.gradle \
+            --no-daemon --configure-on-demand --console=plain \
+            -Dorg.gradle.internal.http.connectionTimeout=120000 \
+            -Dorg.gradle.internal.http.socketTimeout=120000 \
+            -Dorg.gradle.internal.repository.max.retries=4
+
+      - name: Run TinaIDE AI regression tests
+        if: steps.scope.outputs.run_regression != 'false'
+        run: |
+          ./gradlew -Ptina.devAbi=arm64 -Ptina.buildProotFromSource=false \
+            :ai:chat:testDebugUnitTest \
+            -I tools/testing/single-worker-tests.init.gradle \
+            --no-daemon --configure-on-demand --console=plain \
             -Dorg.gradle.internal.http.connectionTimeout=120000 \
             -Dorg.gradle.internal.http.socketTimeout=120000 \
             -Dorg.gradle.internal.repository.max.retries=4
@@ -157,6 +186,8 @@ jobs:
             core/*/build/reports/tests/testDebugUnitTest/
             feature/editor/build/test-results/testDebugUnitTest/
             feature/editor/build/reports/tests/testDebugUnitTest/
+            feature/settings/build/test-results/testDebugUnitTest/
+            feature/settings/build/reports/tests/testDebugUnitTest/
             core/plugin/build/test-results/testDebugUnitTest/
             core/plugin/build/reports/tests/testDebugUnitTest/
             feature/help/build/test-results/testDebugUnitTest/
@@ -165,6 +196,8 @@ jobs:
             feature/tutorial/build/reports/tests/testDebugUnitTest/
             app/build/test-results/testArm64DebugUnitTest/
             app/build/reports/tests/testArm64DebugUnitTest/
+            ai/chat/build/test-results/testDebugUnitTest/
+            ai/chat/build/reports/tests/testDebugUnitTest/
           if-no-files-found: ignore
           retention-days: 14
 

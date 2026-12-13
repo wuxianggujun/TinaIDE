@@ -21,8 +21,20 @@ internal fun Breakpoint.setCommand(): String = buildString {
 /** LLDB assigns its own ids. Keep unchanged breakpoints installed so their counters survive edits. */
 internal class LldbBreakpoints {
     private val installed = mutableMapOf<Breakpoint, Long>()
+    private var initialized = false
 
     suspend fun sync(store: BreakpointStore, command: suspend (String) -> String) {
+        // Reconcile leftover LLDB entries once. Later edits must preserve hit counters.
+        if (!initialized) {
+            val ids = command("breakpoint list").lineSequence().mapNotNull {
+                listedId.find(it)?.groupValues?.get(1)?.toLongOrNull()
+            }.distinct()
+            for (id in ids) {
+                val result = command("breakpoint delete $id")
+                check(!result.contains("error:", ignoreCase = true)) { result.trim() }
+            }
+            initialized = true
+        }
         val enabled = store.getEnabled().map { it.configuration() }.toSet()
         for (point in installed.keys - enabled) {
             val output = command("breakpoint delete ${installed.getValue(point)}")

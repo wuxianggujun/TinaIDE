@@ -21,7 +21,7 @@
 - [`LICENSE`](../LICENSE)：GPL-3.0 全文
 - [`COPYRIGHT.md`](../COPYRIGHT.md)：SPDX 标识符、变更原因与分发要求
 - [`NOTICE.md`](../NOTICE.md)：第三方组件与许可证清单
-- [`RikkaHub 许可审查`](licensing/rikkahub-agpl-review.md)：纯 AGPL-3.0 同步依据、GPL / AGPL 组合义务及发布校验
+- [`TinaIDE AI 许可审查`](licensing/rikkahub-agpl-review.md)：纯 AGPL-3.0 同步依据、GPL / AGPL 组合义务及发布校验
 
 新增第三方依赖前必须确认许可证与 GPL-3.0 兼容，并同步 `NOTICE.md`。
 
@@ -41,7 +41,7 @@
 - 内建 CMake / Make 语言服务：`core/editor-lsp/src/main/java/com/wuxianggujun/tinaide/core/editorlsp/BuiltinLanguageServiceSession.kt`、`core/editor-lsp/src/main/java/com/wuxianggujun/tinaide/core/editorlsp/CMakeLanguageServiceSession.kt`、`core/editor-lsp/src/main/java/com/wuxianggujun/tinaide/core/editorlsp/MakeLanguageServiceSession.kt`
 - LSP 会话与连接提供者：`core/lsp/src/main/java/com/wuxianggujun/tinaide/core/lsp/LspClientSession.kt`
 - 插件 LSP：`core/plugin/src/main/java/com/wuxianggujun/tinaide/plugin/lsp/LspPluginManager.kt`
-- RikkaHub 入口：`app/src/main/java/com/wuxianggujun/tinaide/ui/compose/components/DrawerContent.kt`、`app/src/main/java/com/wuxianggujun/tinaide/settings/SettingsActivity.kt`、`external/rikkahub/embedded`
+- TinaIDE AI：`app/src/main/java/com/wuxianggujun/tinaide/ui/compose/components/DrawerContent.kt`、`app/src/main/java/com/wuxianggujun/tinaide/settings/SettingsActivity.kt`、`ai/chat`
 - 帮助文档入口：`feature/help/src/main/java/com/wuxianggujun/tinaide/core/help/HelpRepository.kt`、`feature/help/src/main/assets/help/*.md`、`feature/help/src/main/assets/help/en/*.md`
 - PRoot / Linux 环境：`core/proot/src/main/java/com/wuxianggujun/tinaide/core/proot/PRootBootstrap.kt`、`core/proot/src/main/java/com/wuxianggujun/tinaide/core/proot/LinuxDistroCatalogRepository.kt`、`core/proot/src/main/java/com/wuxianggujun/tinaide/core/proot/RemoteLinuxDistroManifestSource.kt`、`core/linux-distro/src/main/assets/linux-distro/manifest.json`
 - X11 图形桌面与 `:x11` 进程边界：`core/linux-desktop/src/main/AndroidManifest.xml`、`core/linux-desktop/src/main/java/com/wuxianggujun/tinaide/core/linuxdesktop/LinuxDesktopServiceImpl.kt`、`core/linux-desktop/src/main/java/com/wuxianggujun/tinaide/core/linuxdesktop/X11SocketLayout.kt`、`core/linux-desktop/README.md`
@@ -109,7 +109,7 @@
 - 编辑器语言服务不是单一路径：C/C++ 走 `clangd`，CMake / Make 走内建语言服务，其他语言可走插件 LSP。
 - App 首次启动默认只安装内置运行资产；只有显式进入 Linux 环境相关流程时，才会通过自研 Linux 发行版管理器安装 rootfs 与 guest toolchain。
 - X11 图形桌面代码路径完整，但**尚未在真机验证 XFCE 桌面**；它跑在 `:x11` 独立进程，不要按已交付功能对待。
-- 项目以 GPL-3.0-or-later 分发；RikkaHub 已同步纯 AGPL-3.0，旧附加限制已解除。分发仍需许可全文和对应源码，依据见 [许可审查](licensing/rikkahub-agpl-review.md)。
+- 项目以 GPL-3.0-or-later 分发；TinaIDE AI 集成源码采用纯 AGPL-3.0，旧附加限制已解除。分发仍需许可全文和对应源码，依据见 [许可审查](licensing/rikkahub-agpl-review.md)。
 - 设计、规划、Docker 与工具脚本文档的可信层级，以 [文档状态与生命周期](documentation-status.md) 为准。
 
 ## 说明

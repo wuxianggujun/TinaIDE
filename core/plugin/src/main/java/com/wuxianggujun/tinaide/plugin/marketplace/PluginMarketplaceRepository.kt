@@ -18,7 +18,10 @@ import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.withContext
 import timber.log.Timber
 
@@ -35,7 +38,7 @@ class PluginMarketplaceRepository(
     private val context: Context,
     private val api: PluginMarketplaceApi = PluginMarketplaceApi.create(context.applicationContext),
     private val pluginManager: PluginManager = PluginManager.getInstance(context)
-) {
+) : PluginCatalogSource by api {
     companion object {
         private const val TAG = "PluginMarketRepo"
     }
@@ -59,16 +62,6 @@ class PluginMarketplaceRepository(
 
     val pluginStateFlow: StateFlow<PluginStateSnapshot>
         get() = pluginManager.pluginStateFlow
-
-    suspend fun listPlugins(
-        page: Int = 1,
-        limit: Int = 20,
-        category: String? = null,
-        search: String? = null,
-        sort: String? = null
-    ): ApiResult<PluginListData> = api.listPlugins(page, limit, category, search, sort)
-
-    suspend fun getPluginDetail(pluginId: String): ApiResult<PluginDetail> = api.getPluginDetail(pluginId)
 
     suspend fun checkUpdates(): ApiResult<CheckUpdateData> {
         val installed = pluginManager.listInstalledPlugins()
@@ -219,10 +212,14 @@ class PluginMarketplaceRepository(
         pending.packageFile.delete()
     }
 
-    fun getInstalledVersion(pluginId: String): String? = pluginManager.getInstalledVersion(pluginId)
+    fun canInstall(plugin: PluginSummary): Boolean =
+        PluginMarketplaceInstallStateResolver.canInstallVersion(plugin.latestVersion, pluginManager.getInstalledVersion(plugin.pluginId))
 
-    fun resolveInstallState(plugins: List<PluginSummary>): PluginMarketplaceInstallState = PluginMarketplaceInstallStateResolver.resolve(
-        plugins = plugins,
-        installedVersions = pluginManager.pluginStateFlow.value.installedVersions,
-    )
+    fun observeInstallState(catalog: StateFlow<PluginCatalogState>): Flow<PluginMarketplaceInstallState> =
+        combine(catalog, pluginStateFlow) { snapshot, local ->
+            PluginMarketplaceInstallStateResolver.resolve(
+                plugins = snapshot.details.values.filterIsInstance<CatalogDetail.Ready>().map { it.summary },
+                installedVersions = local.installedVersions,
+            )
+        }.distinctUntilChanged()
 }

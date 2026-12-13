@@ -42,6 +42,52 @@ class VcpkgCatalogStoreTest {
         assertThat(source.calls).isEqualTo(0)
     }
 
+    @Test fun firstInstallExtractsBundledSourcesWithoutNetworkAndReusesThem() = runTest {
+        val root = temporary.newFolder()
+        val source = Source(newRevision).apply { failure = java.io.IOException("offline") }
+        val archive = javaClass.getResourceAsStream("/vcpkg/valid.tar.gz")!!.use { it.readBytes() }
+        val checksum = MessageDigest.getInstance("SHA-256").digest(archive).joinToString("") { "%02x".format(it) }
+        val catalog = VcpkgCatalogStore.encode(VcpkgCatalogSnapshot(newRevision, checksum,
+            listOf(VcpkgPort("fmt", "2", "Format library", "")))).toByteArray(Charsets.UTF_8)
+        var opens = 0
+        val store = VcpkgCatalogStore(root, { catalog.inputStream() }, source,
+            { opens++; archive.inputStream() })
+
+        val prepared = store.ensureSources()
+
+        assertThat(File(prepared, "scripts/buildsystems/vcpkg.cmake").isFile).isTrue()
+        assertThat(File(prepared, ".tina-source-ready").readText()).isEqualTo(newRevision)
+        assertThat(store.ensureSources()).isEqualTo(prepared)
+        assertThat(source.calls).isEqualTo(0)
+        assertThat(opens).isEqualTo(1)
+        assertThat(File(root, "archives/$newRevision.tar.gz").readBytes()).isEqualTo(archive)
+    }
+
+    @Test fun invalidBundledSourcesFailWithoutDownloadingOrPublishing() = runTest {
+        val root = temporary.newFolder()
+        val source = Source(oldRevision)
+        val store = VcpkgCatalogStore(root, { seed.inputStream() }, source,
+            { "corrupt bundled archive".byteInputStream() })
+
+        assertThat(runCatching { store.ensureSources() }.isFailure).isTrue()
+
+        assertThat(source.calls).isEqualTo(0)
+        assertThat(File(root, "archives/$oldRevision.tar.gz").exists()).isFalse()
+        assertThat(File(root, "sources/$oldRevision").exists()).isFalse()
+        assertThat(root.listFiles()!!.none { it.name.startsWith(".sources-") }).isTrue()
+    }
+
+    @Test fun updatedRevisionUsesNetworkInsteadOfUnrelatedBundledArchive() = runTest {
+        val root = temporary.newFolder()
+        val source = Source(newRevision)
+        val store = VcpkgCatalogStore(root, { seed.inputStream() }, source,
+            { error("Do not use the bundled archive for another revision") })
+
+        assertThat(store.update().revision).isEqualTo(newRevision)
+        assertThat(File(store.ensureSources(), "scripts/buildsystems/vcpkg.cmake").isFile).isTrue()
+        assertThat(source.calls).isEqualTo(2)
+    }
+
     @Test fun updatePublishesMetadataAndReusesArchiveForDeferredSourcePreparation() = runTest {
         val root = temporary.newFolder()
         val source = Source(newRevision)

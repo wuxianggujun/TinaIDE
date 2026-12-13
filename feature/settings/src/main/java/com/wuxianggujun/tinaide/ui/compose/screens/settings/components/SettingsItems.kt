@@ -25,6 +25,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -57,6 +58,7 @@ private object SettingsSizes {
 
     /** 箭头透明度 */
     const val ARROW_ALPHA = 0.5f
+    const val DISABLED_ALPHA = 0.38f
 
     /** 值文本最大宽度 */
     val valueMaxWidth = 120.dp
@@ -184,13 +186,15 @@ fun SettingsClickableItem(
     subtitle: String? = null,
     value: String? = null,
     onClick: () -> Unit,
-    showDivider: Boolean = true
+    showDivider: Boolean = true,
+    enabled: Boolean = true,
 ) {
     Column {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable(onClick = onClick)
+                .clickable(enabled = enabled, onClick = onClick)
+                .alpha(if (enabled) 1f else SettingsSizes.DISABLED_ALPHA)
                 .padding(horizontal = TinaSpacing.xl, vertical = TinaSpacing.mdLg),
             verticalAlignment = Alignment.CenterVertically
         ) {

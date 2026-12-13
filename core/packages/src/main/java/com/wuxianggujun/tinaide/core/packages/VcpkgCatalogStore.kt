@@ -30,9 +30,11 @@ class VcpkgCatalogStore internal constructor(
     private val directory: File,
     private val bundledCatalog: () -> InputStream,
     private val source: VcpkgCatalogSource,
+    private val bundledArchive: (() -> InputStream)? = null,
 ) {
     constructor(context: Context) : this(ProjectPaths.getVcpkgRoot(context),
-        { context.assets.open("vcpkg/catalog.json") }, VcpkgCatalogSource.github(context))
+        { context.assets.open("vcpkg/catalog.json") }, VcpkgCatalogSource.github(context),
+        { context.assets.open("vcpkg/sources.tar_gz") })
 
     private val cache get() = File(directory, "catalog.json")
 
@@ -168,6 +170,34 @@ class VcpkgCatalogStore internal constructor(
             }
         }
         val next = File(staging, "source.tar.gz")
+        val bundled = bundledArchive?.let { readBundled() }
+        if (bundled != null && revision == bundled.revision) {
+            val operation = currentCoroutineContext()
+            bundledArchive!!.invoke().use { input ->
+                next.outputStream().use { output ->
+                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                    var copied = 0L
+                    while (true) {
+                        operation.ensureActive()
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        copied += count
+                        if (copied > SOURCE_LIMITS.maxArchiveBytes) throw VcpkgException(Strings.vcpkg_download_invalid)
+                        output.write(buffer, 0, count)
+                    }
+                    progress(copied, copied)
+                }
+            }
+            val hash = hashArchive(next)
+            if (hash != bundled.archiveSha256 || expectedHash != null && hash != expectedHash) {
+                throw VcpkgException(Strings.vcpkg_download_invalid)
+            }
+            val ports = validateArchive(next, revision, collectPorts)
+            check(archive.parentFile!!.isDirectory || archive.parentFile!!.mkdirs())
+            operation.ensureActive()
+            atomicReplace(next, archive)
+            return VerifiedArchive(archive, hash, ports)
+        }
         lateinit var verified: VerifiedArchive
         source.download(revision, next, progress) { downloaded ->
             val hash = hashArchive(downloaded)

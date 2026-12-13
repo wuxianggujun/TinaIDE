@@ -80,7 +80,9 @@ class SelfHostedLinuxDistroRuntime(
 
     fun isDistroInstalled(distroId: String): Boolean {
         requireSupportedDistro(distroId)
-        return manager.isInstalled(distroId)
+        val profile = profileStore.getActiveProfileForDistro(distroId)
+            ?: syncInstalledProfiles().firstOrNull { installation -> installation.distroId == distroId }
+        return profile?.let(profileStore::isInstalled) == true
     }
 
     /**
@@ -116,7 +118,14 @@ class SelfHostedLinuxDistroRuntime(
         operationMutex.withLock {
             runCatchingPreservingCancellation {
                 val displayName = resolveDisplayName(distroId)
-                val result = manager.install(
+                // A bootstrap retry repairs the existing guest. Resolving a newer
+                // archive here can replace its installed packages and user files.
+                val existing = if (reinstall) null else manager.listInstalled().firstOrNull { installation ->
+                    installation.distroId == distroId &&
+                        (releaseId == null || installation.releaseId == releaseId) &&
+                        (installation.architecture == null || installation.architecture == architecture)
+                }
+                val installation = existing ?: manager.install(
                     distroId = distroId,
                     architecture = architecture,
                     releaseId = releaseId,
@@ -128,7 +137,8 @@ class SelfHostedLinuxDistroRuntime(
                     ) {
                         progress(installProgress.toRuntimeProgress(displayName))
                     }
-                }
+                }.installation
+                val rootfsDir = File(installation.rootfsPath)
                 progress(
                     InstallProgress(
                         phase = Phase.CONFIGURING,
@@ -136,7 +146,7 @@ class SelfHostedLinuxDistroRuntime(
                         message = Strings.linux_distro_install_phase_configuring.strOr(appContext),
                     )
                 )
-                bootstrapInstallation(result.installation, result.rootfsDir, progress)
+                bootstrapInstallation(installation, rootfsDir, progress)
                 progress(
                     InstallProgress(
                         phase = Phase.REGISTERING,
@@ -144,7 +154,7 @@ class SelfHostedLinuxDistroRuntime(
                         message = Strings.linux_distro_install_phase_registering.strOr(appContext),
                     )
                 )
-                val savedProfile = registerInstallation(result.installation, makeActive = true)
+                val savedProfile = registerInstallation(installation, makeActive = true)
                 progress(
                     InstallProgress(
                         phase = Phase.COMPLETED,
@@ -177,6 +187,16 @@ class SelfHostedLinuxDistroRuntime(
         rootfsDir: File,
         progress: (InstallProgress) -> Unit,
     ) {
+        // Invalidate the old marker first. A failed repair must never leave a
+        // previously successful rootfs looking usable.
+        try {
+            RootfsBootstrapStateStore.clear(rootfsDir)
+            AndroidTrustStoreCaBundle.installInto(rootfsDir)
+        } catch (error: Exception) {
+            if (error is CancellationException) throw error
+            throw IllegalStateException(Strings.linux_distro_bootstrap_prepare_failed.strOr(appContext), error)
+        }
+
         val packageManager = LinuxDistroRootfsProfileMapper.run {
             installation.packageManager.toRootfsPackageManager()
         }
@@ -189,6 +209,12 @@ class SelfHostedLinuxDistroRuntime(
             packageManager = packageManager,
         ) { bootstrapProgress ->
             progress(bootstrapProgress.toRuntimeProgress())
+        }
+        try {
+            RootfsBootstrapStateStore.markComplete(rootfsDir)
+        } catch (error: Exception) {
+            if (error is CancellationException) throw error
+            throw IllegalStateException(Strings.linux_distro_bootstrap_state_write_failed.strOr(appContext), error)
         }
     }
 

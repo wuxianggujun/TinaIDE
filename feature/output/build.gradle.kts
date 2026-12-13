@@ -6,6 +6,10 @@ plugins {
 android {
     namespace = "com.wuxianggujun.tinaide.feature.output"
     buildFeatures { compose = true }
+
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+    }
 }
 
 dependencies {

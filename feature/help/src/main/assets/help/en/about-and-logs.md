@@ -5,8 +5,8 @@ The About page contains version information, community links, diagnostic tools, 
 ## Licenses and source code
 
 Open **Settings → About → Open-source components and licenses**, then select **TinaIDE** or
-**RikkaHub (TinaIDE embedded)** to read the bundled GPL / AGPL license text offline and open the source repository.
-RikkaHub now uses upstream's plain AGPL-3.0 license, without the former non-commercial or user-count restrictions.
+**TinaIDE AI** to read the bundled GPL / AGPL license text offline and open the TinaIDE source repository.
+The upstream-derived source remains under AGPL-3.0-only, without the former non-commercial or user-count restrictions.
 Distribution still requires source matching the APK. Use the recursive checkout instructions on the Release page;
 GitHub's ordinary source ZIP does not include submodules.
 

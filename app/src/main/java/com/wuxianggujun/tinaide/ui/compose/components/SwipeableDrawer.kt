@@ -10,9 +10,11 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.absolutePadding
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.MaterialTheme
@@ -28,11 +30,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -265,7 +269,9 @@ fun rememberSwipeableDrawerState(
         save = { state -> listOf(!state.isDocked && state.isOpen, state.selectedTab.name, state.dockExpanded) },
         restore = { saved ->
             val restoredTab = (saved.getOrNull(1) as? String)
-                ?.let { name -> DrawerTab.entries.firstOrNull { it.name == name } }
+                ?.let { name ->
+                    if (name == "RIKKAHUB") DrawerTab.AI else DrawerTab.entries.firstOrNull { it.name == name }
+                }
                 ?: DrawerTab.FILES
             SwipeableDrawerState(
                 initialOpen = saved.firstOrNull() as? Boolean ?: initialOpen,
@@ -325,10 +331,14 @@ fun SwipeableDrawer(
 ) {
     val density = LocalDensity.current
     val edgeWidthPx = with(density) { edgeWidth.toPx() }
+    // The host owns system/cutout avoidance; descendants still receive IME insets.
+    val drawerInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
+    val drawerStartInsetPx = drawerInsets.getLeft(density, LocalLayoutDirection.current).toFloat()
     // 从 state 获取当前宽度，转换为 Dp
     val currentDrawerWidth = with(density) { state.drawerWidthPx.toDp() }
     val right = state.isDocked && dockRight
-    val reserved = if (state.isDocked && state.isOpen) currentDrawerWidth else 0.dp
+    val sideInsetPx = if (right) drawerInsets.getRight(density, LocalLayoutDirection.current).toFloat() else drawerStartInsetPx
+    val reserved = if (state.isDocked && state.isOpen) currentDrawerWidth + with(density) { sideInsetPx.toDp() } else 0.dp
 
     Box(modifier = modifier.fillMaxSize()) {
         // 主内容
@@ -393,7 +403,7 @@ fun SwipeableDrawer(
                             }
                         )
                     }
-                    .pointerInput(state) {
+                    .pointerInput(state, drawerStartInsetPx) {
                         // 点击遮罩关闭
                         awaitPointerEventScope {
                             while (true) {
@@ -401,7 +411,7 @@ fun SwipeableDrawer(
                                 if (event.changes.any { it.pressed }) {
                                     val change = event.changes.first()
                                     // 如果点击在侧滑栏外部，关闭侧滑栏
-                                    if (change.position.x > state.offsetX) {
+                                    if (change.position.x > drawerStartInsetPx + state.offsetX) {
                                         change.consume()
                                         state.close()
                                     }
@@ -412,25 +422,30 @@ fun SwipeableDrawer(
             )
         }
 
-        // 侧滑栏
-        // 使用 systemBars 来同时处理状态栏和导航栏的安全区域
-        // 这样可以避免底部标签栏与系统小白条重叠
+        // Apply safe insets before constraining the pane to its content width. Otherwise a
+        // landscape cutout can consume most of the 300dp pane inside a nested TopAppBar.
         Box(
             modifier = Modifier
-                .align(if (right) AbsoluteAlignment.TopRight else AbsoluteAlignment.TopLeft)
-                .absoluteOffset {
-                    val shift = (state.drawerWidthPx - state.offsetX).roundToInt()
-                    IntOffset(if (right) shift else -shift, 0)
-                }
-                .then(if (state.isClosed) Modifier.clearAndSetSemantics {} else Modifier)
-                .width(currentDrawerWidth)
-                .fillMaxHeight()
-                .shadow(if (state.isDocked || state.isClosed) 0.dp else 16.dp)
-                .background(MaterialTheme.colorScheme.surface)
-                .windowInsetsPadding(WindowInsets.systemBars)
-                .then(if (state.isDocked) Modifier else Modifier.drawerDragGesture(state))
+                .fillMaxSize()
+                .windowInsetsPadding(drawerInsets)
+                .clipToBounds()
         ) {
-            drawerContent()
+            Box(
+                modifier = Modifier
+                    .align(if (right) AbsoluteAlignment.TopRight else AbsoluteAlignment.TopLeft)
+                    .absoluteOffset {
+                        val shift = (state.drawerWidthPx - state.offsetX).roundToInt()
+                        IntOffset(if (right) shift else -shift, 0)
+                    }
+                    .then(if (state.isClosed) Modifier.clearAndSetSemantics {} else Modifier)
+                    .width(currentDrawerWidth)
+                    .fillMaxHeight()
+                    .shadow(if (state.isDocked || state.isClosed) 0.dp else 16.dp)
+                    .background(MaterialTheme.colorScheme.surface)
+                    .then(if (state.isDocked) Modifier else Modifier.drawerDragGesture(state))
+            ) {
+                drawerContent()
+            }
         }
     }
 }

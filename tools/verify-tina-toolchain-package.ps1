@@ -329,22 +329,47 @@ if ($script:Failures.Count -eq 0) {
                 # Guard against shipping unstripped CMake tools: `cmake --install` emits
                 # ctest/cpack next to cmake, and stripping only cmake once left ~360MB of
                 # .debug_info in the x86_64 package. Stripped they are ~12MB each.
-                Write-Step "checking cmake tool sizes (strip guard)"
-                $sizeMap = Get-TarEntrySizeMap $archivePath
-                $stripCeilingBytes = 40MB
-                foreach ($tool in @("cmake", "ctest", "cpack")) {
-                    $toolEntry = "$root/bin/$tool"
-                    if (-not (Test-EntryExact $entries $toolEntry)) { continue }
-                    if (-not $sizeMap.ContainsKey($toolEntry)) {
-                        Add-Failure "could not read size for $toolEntry from tar listing (strip guard cannot run)"
-                        continue
-                    }
-                    $toolSize = $sizeMap[$toolEntry]
-                    $toolMb = [math]::Round($toolSize / 1MB, 2)
-                    if ($toolSize -gt $stripCeilingBytes) {
-                        Add-Failure "$toolEntry is ${toolMb}MB (> 40MB); looks unstripped - check STRIP_TOOLS_BINARIES in scripts/build-android-tools.sh"
+                if ($props.ContainsKey("tools") -and -not $props.ContainsKey("full")) {
+                    Write-Step "checking LLVM base contains no duplicate CMake distribution"
+                    $cmakeFiles = @(
+                        "bin/cmake", "bin/ctest", "bin/cpack", "CMAKE_VERSION",
+                        "share/aclocal/cmake.m4",
+                        "share/bash-completion/completions/cmake",
+                        "share/bash-completion/completions/ctest",
+                        "share/bash-completion/completions/cpack",
+                        "share/emacs/site-lisp/cmake-mode.el",
+                        "share/vim/vimfiles/indent/cmake.vim",
+                        "share/vim/vimfiles/syntax/cmake.vim"
+                    )
+                    $duplicates = @($entries | Where-Object {
+                        $_.StartsWith("$root/") -and (
+                            ($_.Substring($root.Length + 1).TrimEnd('/') -in $cmakeFiles) -or
+                            ($_.Substring($root.Length + 1) -match '^(share|doc)/cmake-[^/]+(/|$)')
+                        )
+                    })
+                    if ($duplicates.Count -gt 0) {
+                        Add-Failure "LLVM base contains $($duplicates.Count) duplicate CMake entries; run tools/cmake/prune_llvm_base.py"
                     } else {
-                        Write-Ok "$toolEntry size ok: ${toolMb}MB"
+                        Write-Ok "LLVM base contains no superseded CMake files"
+                    }
+                } else {
+                    Write-Step "checking cmake tool sizes (strip guard)"
+                    $sizeMap = Get-TarEntrySizeMap $archivePath
+                    $stripCeilingBytes = 40MB
+                    foreach ($tool in @("cmake", "ctest", "cpack")) {
+                        $toolEntry = "$root/bin/$tool"
+                        if (-not (Test-EntryExact $entries $toolEntry)) { continue }
+                        if (-not $sizeMap.ContainsKey($toolEntry)) {
+                            Add-Failure "could not read size for $toolEntry from tar listing (strip guard cannot run)"
+                            continue
+                        }
+                        $toolSize = $sizeMap[$toolEntry]
+                        $toolMb = [math]::Round($toolSize / 1MB, 2)
+                        if ($toolSize -gt $stripCeilingBytes) {
+                            Add-Failure "$toolEntry is ${toolMb}MB (> 40MB); looks unstripped - check STRIP_TOOLS_BINARIES in scripts/build-android-tools.sh"
+                        } else {
+                            Write-Ok "$toolEntry size ok: ${toolMb}MB"
+                        }
                     }
                 }
 
@@ -416,7 +441,7 @@ if ($script:Failures.Count -eq 0 -and $props.ContainsKey("tools") -and -not $pro
                 Write-Ok "CMake version=$cmakeVersion"
             }
             $cmakeSeries = ($cmakeVersion -split '\.')[0..1] -join '.'
-            foreach ($relativePath in @("Modules/CMake.cmake", "tinaide-build.json")) {
+            foreach ($relativePath in @("Modules/CMake.cmake", "Licenses/LICENSE.rst", "Licenses/Utilities/cmcurl/COPYING", "tinaide-build.json")) {
                 if (-not (Test-EntryExact $toolsEntries "$root/share/cmake-$cmakeSeries/$relativePath")) {
                     Add-Failure "tools layer missing CMake data: $relativePath"
                 }

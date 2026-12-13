@@ -3,6 +3,7 @@ package com.wuxianggujun.tinaide.core.compile.strategy
 import android.content.Context
 import com.wuxianggujun.tinaide.core.compile.AndroidCppRuntimeLinkage
 import com.wuxianggujun.tinaide.core.compile.AndroidLinkerCompatibilityFlags
+import com.wuxianggujun.tinaide.core.compile.BoundedBuildOutput
 import com.wuxianggujun.tinaide.core.compile.BuildDiagnostic
 import com.wuxianggujun.tinaide.core.compile.BuildDiagnosticParser
 import com.wuxianggujun.tinaide.core.compile.BuildOptions
@@ -11,6 +12,7 @@ import com.wuxianggujun.tinaide.core.compile.BuildResourceCleaner
 import com.wuxianggujun.tinaide.core.compile.BuildSystem
 import com.wuxianggujun.tinaide.core.compile.CompileTimeoutConfig
 import com.wuxianggujun.tinaide.core.compile.CompilerType
+import com.wuxianggujun.tinaide.core.compile.NativeBuildProcessGroup
 import com.wuxianggujun.tinaide.core.compile.NativeSysrootPreparer
 import com.wuxianggujun.tinaide.core.compile.TargetInfo
 import com.wuxianggujun.tinaide.core.compile.artifact.Artifact
@@ -293,7 +295,6 @@ class SingleFileStrategy(
             addAll(extraLdLibs)
         }
 
-        val outputBuilder = StringBuilder()
         val onProgress: (String) -> Unit = { line ->
             emitter.tryEmit(BuildEvent.Build.CompileProgress(line))
         }
@@ -303,9 +304,9 @@ class SingleFileStrategy(
             timeout = sharedTimeoutConfig.getMakeBuildTimeout(),
             options = options,
         ) { line ->
-            outputBuilder.appendLine(line)
             onProgress(line)
         }
+        val outputBuilder = BoundedBuildOutput().append(result.output)
         if (result.exitCode != 0 && isExecStyleFailure(result.output)) {
             appendClangTraceDiagnostics(command, ctx.projectRoot, sharedTimeoutConfig.getEnvCheckTimeout(), options, outputBuilder, onProgress)
             appendPhasedCompileDiagnostics(command, mainSource, ctx.projectRoot, sharedTimeoutConfig.getEnvCheckTimeout(), options, outputBuilder, onProgress)
@@ -405,7 +406,8 @@ class SingleFileStrategy(
         val args = command.drop(1)
         val fullCommand = NativeExecutableRunner.buildCommand(executable = executable, args = args)
 
-        val processBuilder = ProcessBuilder(fullCommand).apply {
+        val processGroup = NativeBuildProcessGroup(fullCommand, commandTempDir)
+        val processBuilder = ProcessBuilder(processGroup.command).apply {
             directory(workingDir)
             NativeExecutableRunner.configureEnvironment(
                 this,
@@ -435,6 +437,7 @@ class SingleFileStrategy(
             processBuilder = processBuilder,
             commandLabel = "single-file:${File(executable).name}",
             timeoutMs = timeout,
+            onTerminate = processGroup::terminate,
             onOutputLine = { line ->
                 onOutput?.invoke(line)
                 Timber.tag(TAG).v(line)
@@ -473,7 +476,7 @@ class SingleFileStrategy(
         workingDir: File,
         timeout: Long,
         options: BuildOptions,
-        outputBuilder: StringBuilder,
+        outputBuilder: BoundedBuildOutput,
         onProgress: ((String) -> Unit)?,
     ) {
         val traceCommand = originalCommand + listOf("-v", "-###")
@@ -498,7 +501,7 @@ class SingleFileStrategy(
         workingDir: File,
         timeout: Long,
         options: BuildOptions,
-        outputBuilder: StringBuilder,
+        outputBuilder: BoundedBuildOutput,
         onProgress: ((String) -> Unit)?,
     ) {
         if (originalCommand.isEmpty()) return
@@ -581,7 +584,7 @@ class SingleFileStrategy(
             arg.startsWith("-O")
     }
 
-    private fun emitDiagLine(outputBuilder: StringBuilder, onProgress: ((String) -> Unit)?, line: String) {
+    private fun emitDiagLine(outputBuilder: BoundedBuildOutput, onProgress: ((String) -> Unit)?, line: String) {
         outputBuilder.appendLine(line)
         onProgress?.invoke(line)
     }

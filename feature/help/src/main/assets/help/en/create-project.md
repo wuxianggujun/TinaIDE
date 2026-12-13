@@ -28,9 +28,11 @@ The wizard offers two source locations:
 - **Public directory** stores source code under `Documents/TinaIDE`. Files remain after TinaIDE is uninstalled and are directly accessible to file managers and other tools.
 - **Private directory** stores source code in TinaIDE's app data. It needs no file permission, but Android removes it when the app is uninstalled.
 
-Android 10 requires the storage read/write permission for public projects. Android 11 and later require **All files access** in system settings. Return to TinaIDE after granting access, then tap **Create project** again.
+If you only create private projects, you can dismiss the public-folder prompt on the Projects page. If you choose the public folder and tap **Create project**, Android 9/10 requests storage read/write access; Android 11 and later opens the **All files access** settings. Return to the open wizard after granting access and creation continues without a second tap.
 
-If Android reports that access is granted but a public project still cannot be created, retry the same template in the private directory. A successful private project confirms that the template and toolchain are healthy; then check that external storage is mounted, has enough free space, and that Android or the device manager has not revoked TinaIDE's file access.
+If you decline, the wizard does not change the destination automatically. Choose **Use private folder**, review the new location, then tap **Create project**. Choose **Cancel** to keep the original location without creating anything.
+
+If the same template can be created in the private folder but not in the public one, check that external storage is mounted, has enough free space, and that the system has not revoked public-folder access. Creating a project does not by itself test the compiler.
 
 ## Templates
 
@@ -57,6 +59,10 @@ Designed for Android native libraries and JNI/NDK experiments. The template norm
 ## Import an existing project
 
 Use local import for projects copied to the device or stored externally. Use Git import to clone a repository. Configure HTTPS credentials or SSH keys under **Settings → Git** before cloning a private repository.
+
+For a local import, choose the **destination** first, then select the **source** folder or archive in the system picker. The picker grants access to that source. Importing into the private folder does not require all-files access. If public-folder access is denied, you can explicitly switch to the private folder or cancel the import.
+
+Normally you edit an imported copy, leaving the source untouched. If access expires during import, reopen the picker and select the source again. For a cloud file, make sure the provider can read it; enabling all-files access is not a substitute for selecting it again.
 
 Archive import accepts ZIP, TAR, TAR.GZ, TAR.XZ, and TAR.ZST. Limits are 50,000 entries,
 1 GiB expanded data, 256 MiB for the source archive or one file, and 64 path levels.

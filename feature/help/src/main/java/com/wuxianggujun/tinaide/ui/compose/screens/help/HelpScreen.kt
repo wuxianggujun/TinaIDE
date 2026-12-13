@@ -30,9 +30,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -159,24 +157,16 @@ private fun HelpDocumentList(
     onClearSearch: () -> Unit,
     onDocumentClick: (HelpDocument) -> Unit
 ) {
-    var searchQuery by remember { mutableStateOf(uiState.searchQuery) }
+    val searchQuery = uiState.searchQuery
 
     Column(modifier = Modifier.fillMaxSize()) {
         // 搜索框
         TinaSearchField(
             value = searchQuery,
-            onValueChange = {
-                searchQuery = it
-                onSearch(it)
-            },
+            onValueChange = onSearch,
             placeholder = stringResource(Strings.help_search_hint),
-            onClearClick = {
-                searchQuery = ""
-                onClearSearch()
-            },
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = TinaSpacing.xl, vertical = TinaSpacing.md)
+            onClearClick = onClearSearch,
+            modifier = Modifier.padding(horizontal = TinaSpacing.pageHorizontal, vertical = TinaSpacing.xxs),
         )
 
         // 搜索结果或分类列表

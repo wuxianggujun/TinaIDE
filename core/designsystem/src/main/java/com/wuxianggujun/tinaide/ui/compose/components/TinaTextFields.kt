@@ -2,7 +2,6 @@ package com.wuxianggujun.tinaide.ui.compose.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
@@ -17,13 +16,14 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -223,129 +223,89 @@ fun TinaTextField(
     )
 }
 
-/**
- * 搜索输入框
- *
- * @param value 输入值
- * @param onValueChange 值变化回调
- * @param modifier 修饰符
- * @param placeholder 占位符文本
- * @param leadingIcon 前置图标
- * @param trailingIcon 后置图标
- * @param onClearClick 清除按钮点击回调（当有值时自动显示清除按钮）
- * @param enabled 是否启用
- */
+private val SearchFieldMaxWidth = 400.dp
+private val SearchTouchTarget = 48.dp
+private val SearchIconSize = 18.dp
+
+/** A compact list or toolbar filter. Only its background is inset, never its touch targets. */
 @Composable
 fun TinaSearchField(
     value: String,
     onValueChange: (String) -> Unit,
     modifier: Modifier = Modifier,
     placeholder: String = stringResource(Strings.tina_search_placeholder),
-    leadingIcon: @Composable (() -> Unit)? = null,
+    leadingIcon: @Composable (() -> Unit)? = {
+        Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(SearchIconSize))
+    },
     trailingIcon: @Composable (() -> Unit)? = null,
     onClearClick: (() -> Unit)? = null,
-    enabled: Boolean = true
-) {
-    TinaTextField(
-        value = value,
-        onValueChange = onValueChange,
-        modifier = modifier.fillMaxWidth(),
-        placeholder = placeholder,
-        singleLine = true,
-        enabled = enabled,
-        leadingIcon = leadingIcon,
-        trailingIcon = if (value.isNotEmpty() && onClearClick != null) {
-            {
-                IconButton(onClick = onClearClick) {
-                    Icon(
-                        imageVector = Icons.Default.Clear,
-                        contentDescription = stringResource(Strings.content_desc_clear_input)
-                    )
-                }
-            }
-        } else {
-            trailingIcon
-        },
-    )
-}
-
-/**
- * 顶栏内联搜索条
- *
- * 与 [TinaSearchField] 的区别：更矮（40dp）、无描边、全圆角胶囊、填充底色，专供 TopAppBar
- * 标题槽使用，避免在顶栏里出现「框中框」。
- *
- * @param value 输入值
- * @param onValueChange 值变化回调
- * @param modifier 修饰符
- * @param placeholder 占位符文本
- * @param onClearClick 清除按钮点击回调（当有值时自动显示清除按钮）
- * @param enabled 是否启用
- */
-@Composable
-fun TinaInlineSearchField(
-    value: String,
-    onValueChange: (String) -> Unit,
-    modifier: Modifier = Modifier,
-    placeholder: String = stringResource(Strings.tina_search_placeholder),
-    onClearClick: (() -> Unit)? = null,
     enabled: Boolean = true,
+    onSearch: (() -> Unit)? = null,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val colors = MaterialTheme.colorScheme
-    val textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface)
+    val keyboard = LocalSoftwareKeyboardController.current
+    val shape = RoundedCornerShape(TinaShapes.TextFieldCorner)
+    val textStyle = MaterialTheme.typography.bodyMedium
+    val showClear = value.isNotEmpty() && (trailingIcon == null || onClearClick != null)
     BasicTextField(
         value = value,
         onValueChange = onValueChange,
-        modifier = modifier
-            .fillMaxWidth()
-            .heightIn(min = 40.dp)
-            .clip(RoundedCornerShape(percent = 50))
-            .background(if (focused) colors.surfaceContainerHighest else colors.surfaceContainerLow),
+        modifier = modifier.widthIn(max = SearchFieldMaxWidth).fillMaxWidth()
+            .semantics { contentDescription = placeholder },
         enabled = enabled,
         singleLine = true,
         interactionSource = interaction,
         cursorBrush = SolidColor(colors.primary),
-        textStyle = textStyle,
+        textStyle = textStyle.copy(color = colors.onSurface.copy(alpha = if (enabled) 1f else 0.38f)),
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(onSearch = {
+            onSearch?.invoke()
+            keyboard?.hide()
+        }),
         decorationBox = { innerTextField ->
-            Row(
-                modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Search,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                    tint = colors.onSurfaceVariant,
+            Box {
+                Box(
+                    Modifier.matchParentSize().padding(vertical = TinaSpacing.sm)
+                        .background(colors.surfaceContainerHigh, shape)
+                        .then(if (focused) Modifier.border(1.dp, colors.primary, shape) else Modifier),
                 )
-                Box(modifier = Modifier.weight(1f)) {
-                    if (value.isEmpty()) {
-                        Text(
+                Row(
+                    modifier = Modifier.fillMaxWidth().heightIn(min = SearchTouchTarget).padding(
+                        start = TinaSpacing.lg,
+                        end = if (showClear || trailingIcon != null) 0.dp else TinaSpacing.lg,
+                    ),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (leadingIcon != null) {
+                        CompositionLocalProvider(LocalContentColor provides colors.onSurfaceVariant) { leadingIcon() }
+                        Spacer(Modifier.width(TinaSpacing.sm))
+                    }
+                    Box(Modifier.weight(1f).padding(vertical = TinaSpacing.sm)) {
+                        if (value.isEmpty()) Text(
                             text = placeholder,
                             style = textStyle,
                             color = colors.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        innerTextField()
                     }
-                    innerTextField()
-                }
-                if (value.isNotEmpty() && onClearClick != null) {
-                    Box(
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clip(RoundedCornerShape(percent = 50))
-                            .clickable(onClick = onClearClick),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Clear,
-                            contentDescription = stringResource(Strings.content_desc_clear_input),
-                            modifier = Modifier.size(18.dp),
-                            tint = colors.onSurfaceVariant,
-                        )
+                    if (showClear) {
+                        IconButton(
+                            onClick = onClearClick ?: { onValueChange("") },
+                            enabled = enabled,
+                            modifier = Modifier.size(SearchTouchTarget),
+                        ) {
+                            Icon(
+                                Icons.Default.Clear,
+                                contentDescription = stringResource(Strings.content_desc_clear_input),
+                                modifier = Modifier.size(SearchIconSize),
+                            )
+                        }
+                    } else {
+                        trailingIcon?.invoke()
                     }
                 }
             }

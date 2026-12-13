@@ -36,6 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,14 +51,18 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.wuxianggujun.tinaide.core.commands.HostCommandExecutor
 import com.wuxianggujun.tinaide.core.git.GitStatus
 import com.wuxianggujun.tinaide.core.i18n.Strings
+import com.wuxianggujun.tinaide.plugin.PluginPanelContentStore
 import com.wuxianggujun.tinaide.plugin.PluginManager
+import com.wuxianggujun.tinaide.plugin.script.PluginPermission
+import com.wuxianggujun.tinaide.plugin.script.PluginPermissionManager
 import com.wuxianggujun.tinaide.ui.compose.icons.TinaTabIcons
 import com.wuxianggujun.tinaide.ui.compose.state.editor.EditorContainerState
 import java.io.File
-import me.rerere.rikkahub.RikkaHubEmbeddedChatPane
+import com.wuxianggujun.tinaide.ai.TinaAiChatPane
 
 internal class DrawerFileCallbacks(
     val onFileClick: (File) -> Unit,
@@ -98,10 +103,10 @@ internal fun DrawerContent(
     drawerOpen: Boolean = true,
     selectedDrawerTab: DrawerTab? = null,
     onDrawerTabSelected: ((DrawerTab) -> Unit)? = null,
+    gitError: String? = null,
 ) {
     // 未外部控制时保留本地 Tab，兼容预览/单测
     var localDrawerTab by remember { mutableStateOf(DrawerTab.FILES) }
-    val drawerTab = selectedDrawerTab ?: localDrawerTab
     val setDrawerTab: (DrawerTab) -> Unit = { tab ->
         if (onDrawerTabSelected != null) {
             onDrawerTabSelected(tab)
@@ -110,20 +115,46 @@ internal fun DrawerContent(
         }
     }
     val context = LocalContext.current
+    val pluginState by pluginManager.pluginStateFlow.collectAsStateWithLifecycle()
+    val permissionManager = remember(context) { PluginPermissionManager.getInstance(context) }
+    val permissionGrants by permissionManager.grantsFlow.collectAsStateWithLifecycle()
+    val panelContents by PluginPanelContentStore.contents.collectAsStateWithLifecycle()
+    val sidebarPanels = remember(pluginState.resolvedSidebarPanels, permissionGrants) {
+        pluginState.resolvedSidebarPanels.filter { panel ->
+            PluginPermission.UI_SIDEBAR in permissionGrants[panel.pluginId].orEmpty()
+        }
+    }
+    LaunchedEffect(pluginState.resolvedSidebarPanels, sidebarPanels) {
+        val availableKeys = sidebarPanels.mapTo(linkedSetOf()) { panel -> panel.key }
+        pluginState.resolvedSidebarPanels
+            .asSequence()
+            .map { panel -> panel.key }
+            .filterNot(availableKeys::contains)
+            .forEach(PluginPanelContentStore::clear)
+    }
+    val requestedDrawerTab = selectedDrawerTab ?: localDrawerTab
+    val drawerTab = if (requestedDrawerTab == DrawerTab.PLUGINS && sidebarPanels.isEmpty()) {
+        DrawerTab.FILES
+    } else {
+        requestedDrawerTab
+    }
+    LaunchedEffect(requestedDrawerTab, drawerTab) {
+        if (requestedDrawerTab != drawerTab) setDrawerTab(drawerTab)
+    }
     val activity = remember(context) { context.findActivity() }
     val density = LocalDensity.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val keyboardVisible = WindowInsets.ime.getBottom(density) > 0
-    val showDrawerTabBar = drawerTab != DrawerTab.RIKKAHUB || !keyboardVisible
+    val showDrawerTabBar = drawerTab != DrawerTab.AI || !keyboardVisible
 
-    RikkaHubDrawerSoftInputModeEffect(
+    AiDrawerSoftInputModeEffect(
         activity = activity,
-        enabled = drawerOpen && drawerTab == DrawerTab.RIKKAHUB
+        enabled = drawerOpen && drawerTab == DrawerTab.AI
     )
 
     Column(modifier = modifier.fillMaxSize()) {
-        if (drawerTab != DrawerTab.RIKKAHUB) {
+        if (drawerTab != DrawerTab.AI) {
             DrawerHeader(
                 drawerTab = drawerTab,
                 projectName = projectName,
@@ -170,6 +201,9 @@ internal fun DrawerContent(
             DrawerTab.GIT -> {
                 DrawerGitPanelContent(
                     status = gitStatus,
+                    isLoading = gitIsLoading,
+                    error = gitError,
+                    onRefresh = gitCallbacks.onRefresh,
                     onStageFile = gitCallbacks.onStageFile,
                     onUnstageFile = gitCallbacks.onUnstageFile,
                     onStageAll = gitCallbacks.onStageAll,
@@ -187,13 +221,21 @@ internal fun DrawerContent(
                 )
             }
 
-            DrawerTab.RIKKAHUB -> {
+            DrawerTab.PLUGINS -> {
+                PluginPanelsContent(
+                    panels = sidebarPanels,
+                    contents = panelContents,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+
+            DrawerTab.AI -> {
                 Box(modifier = Modifier.weight(1f)) {
-                    RikkaHubEmbeddedChatPane(
+                    TinaAiChatPane(
                         modifier = Modifier.fillMaxSize()
                     )
                     if (keyboardVisible) {
-                        RikkaHubKeyboardDismissButton(
+                        AiKeyboardDismissButton(
                             onClick = {
                                 focusManager.clearFocus(force = true)
                                 keyboardController?.hide()
@@ -213,13 +255,14 @@ internal fun DrawerContent(
             DrawerTabBar(
                 selectedTab = drawerTab,
                 onTabSelected = setDrawerTab,
+                showPluginTab = sidebarPanels.isNotEmpty(),
             )
         }
     }
 }
 
 @Composable
-private fun RikkaHubKeyboardDismissButton(
+private fun AiKeyboardDismissButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -240,7 +283,7 @@ private fun RikkaHubKeyboardDismissButton(
 }
 
 @Composable
-private fun RikkaHubDrawerSoftInputModeEffect(
+private fun AiDrawerSoftInputModeEffect(
     activity: Activity?,
     enabled: Boolean,
 ) {
@@ -277,7 +320,7 @@ private fun DrawerHeader(
     onAddFileClick: () -> Unit,
     onGitRefresh: () -> Unit
 ) {
-    if (drawerTab == DrawerTab.RIKKAHUB) return
+    if (drawerTab == DrawerTab.AI) return
 
     val actionIconButtonColors = IconButtonDefaults.iconButtonColors(
         contentColor = MaterialTheme.colorScheme.onSurface
@@ -302,7 +345,8 @@ private fun DrawerHeader(
             DrawerTab.FILES -> projectName
             DrawerTab.SYMBOLS -> stringResource(Strings.drawer_tab_symbols_title)
             DrawerTab.GIT -> stringResource(Strings.drawer_title_source_control)
-            DrawerTab.RIKKAHUB -> ""
+            DrawerTab.PLUGINS -> stringResource(Strings.drawer_tab_plugins_title)
+            DrawerTab.AI -> ""
         }
         Text(
             text = headerTitle,
@@ -326,6 +370,8 @@ private fun DrawerHeader(
 
             DrawerTab.SYMBOLS -> Unit
 
+            DrawerTab.PLUGINS -> Unit
+
             DrawerTab.GIT -> {
                 IconButton(
                     onClick = onGitRefresh,
@@ -347,7 +393,7 @@ private fun DrawerHeader(
                 }
             }
 
-            DrawerTab.RIKKAHUB -> Unit
+            DrawerTab.AI -> Unit
         }
     }
 }
@@ -355,9 +401,13 @@ private fun DrawerHeader(
 @Composable
 private fun DrawerTabBar(
     selectedTab: DrawerTab,
-    onTabSelected: (DrawerTab) -> Unit
+    onTabSelected: (DrawerTab) -> Unit,
+    showPluginTab: Boolean,
 ) {
     val selectedIconBackgroundShape = RoundedCornerShape(12.dp)
+    val visibleTabs = remember(showPluginTab) {
+        DrawerTab.entries.filter { tab -> tab != DrawerTab.PLUGINS || showPluginTab }
+    }
     CompositionLocalProvider(LocalRippleConfiguration provides null) {
         NavigationBar(
             modifier = Modifier
@@ -368,13 +418,14 @@ private fun DrawerTabBar(
             tonalElevation = 0.dp,
             windowInsets = WindowInsets(0)
         ) {
-            DrawerTab.entries.forEach { tab ->
+            visibleTabs.forEach { tab ->
                 val selected = selectedTab == tab
                 val icon = when (tab) {
                     DrawerTab.FILES -> TinaTabIcons.Files
                     DrawerTab.SYMBOLS -> TinaTabIcons.Symbols
                     DrawerTab.GIT -> TinaTabIcons.Git
-                    DrawerTab.RIKKAHUB -> TinaTabIcons.RikkaHub
+                    DrawerTab.PLUGINS -> TinaTabIcons.Plugins
+                    DrawerTab.AI -> TinaTabIcons.Ai
                 }
                 val tabTitle = stringResource(tab.titleRes)
 

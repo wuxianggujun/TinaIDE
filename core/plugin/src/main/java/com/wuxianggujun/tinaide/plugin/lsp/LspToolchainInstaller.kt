@@ -156,9 +156,26 @@ class LspToolchainInstaller(
         if (!linuxEnvironment.isAvailable()) return@withContext false
 
         try {
+            // A runtime version check alone cannot prove that every declared system package is present.
+            if (config.normalizedType() == "system") {
+                val packageManager = packageManagerResolver(linuxEnvironment)
+                val packages = config.resolvePackages(packageManager)
+                if (packageManager == RootfsPackageManager.UNKNOWN || packages.isEmpty() ||
+                    !LspToolchainPackagePolicy.areValid("system", packages)
+                ) return@withContext false
+                val packageNames = packages.map { it.substringBefore('=') }
+                val installedVersions = GuestSystemPackageManager.queryInstalledVersions(
+                    linuxEnvironment = linuxEnvironment,
+                    packageManager = packageManager,
+                    packages = packageNames,
+                    timeoutMs = VERIFY_TIMEOUT_MS,
+                )
+                if (packageNames.any { installedVersions[it].isNullOrBlank() }) return@withContext false
+            }
             val result = linuxEnvironment.execute(
                 command = listOf("/bin/sh", "-c", config.verifyCommand),
                 workDir = "/",
+                env = LspGuestEnvironment.variables,
                 timeout = VERIFY_TIMEOUT_MS
             )
 
@@ -224,8 +241,15 @@ class LspToolchainInstaller(
         )
 
         if (updateResult.exitCode != 0) {
-            Timber.tag(TAG).w("%s update failed: %s", packageManager, updateResult.stderr)
-            // 继续尝试安装，可能缓存仍然可用
+            return Result.failure(
+                RuntimeException(
+                    Strings.lsp_toolchain_error_index_update_failed.strOr(
+                        context,
+                        packageManager.displayName(),
+                        updateResult.combinedOutput.ifBlank { Strings.error_unknown.strOr(context) },
+                    )
+                )
+            )
         }
 
         progress(
@@ -417,34 +441,55 @@ class LspToolchainInstaller(
         val result = linuxEnvironment.execute(
             command = command,
             workDir = "/",
+            env = LspGuestEnvironment.variables,
             timeout = PIP_INSTALL_TIMEOUT_MS
         )
 
         if (result.exitCode != 0) {
-            // 部分 pip 环境不支持 --break-system-packages。
+            if (!isUnsupportedBreakSystemPackagesOption(result.combinedOutput)) {
+                return pipInstallFailure(result.combinedOutput)
+            }
+
+            // 仅旧版 pip 明确不认识该选项时重试，避免网络或包错误触发重复下载。
             val fallbackCommand = mutableListOf("pip3", "install", "--user")
             fallbackCommand.addAll(packages)
 
             val fallbackResult = linuxEnvironment.execute(
                 command = fallbackCommand,
                 workDir = "/",
+                env = LspGuestEnvironment.variables,
                 timeout = PIP_INSTALL_TIMEOUT_MS
             )
 
             if (fallbackResult.exitCode != 0) {
-                return Result.failure(
-                    RuntimeException(
-                        Strings.lsp_toolchain_error_pip_failed.strOr(
-                            context,
-                            fallbackResult.stderr.ifBlank { fallbackResult.stdout },
-                        )
-                    )
-                )
+                val attemptDetails = listOf(result.combinedOutput, fallbackResult.combinedOutput)
+                    .filter(String::isNotBlank)
+                    .joinToString("\n")
+                return pipInstallFailure(attemptDetails)
             }
         }
 
         return verifyAndReturn(config, progress)
     }
+
+    private fun isUnsupportedBreakSystemPackagesOption(output: String): Boolean {
+        if (!output.contains("--break-system-packages", ignoreCase = true)) return false
+        return listOf(
+            "no such option",
+            "unknown option",
+            "unrecognized argument",
+            "invalid choice",
+        ).any { marker -> output.contains(marker, ignoreCase = true) }
+    }
+
+    private fun pipInstallFailure(details: String): Result<Unit> = Result.failure(
+        RuntimeException(
+            Strings.lsp_toolchain_error_pip_failed.strOr(
+                context,
+                details.ifBlank { Strings.error_unknown.strOr(context) },
+            )
+        )
+    )
 
     private suspend fun installNpm(
         config: LspToolchainConfig,
@@ -476,6 +521,7 @@ class LspToolchainInstaller(
         val result = linuxEnvironment.execute(
             command = command,
             workDir = "/",
+            env = LspGuestEnvironment.variables,
             timeout = PIP_INSTALL_TIMEOUT_MS
         )
 

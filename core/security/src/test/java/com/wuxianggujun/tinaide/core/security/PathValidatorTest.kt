@@ -102,6 +102,24 @@ class PathValidatorTest {
         assertThat(validator.isGuestPathAllowed("/")).isFalse()
     }
 
+    @Test
+    fun public_project_guest_paths_are_allowed() {
+        assertThat(validator.isGuestPathAllowed("/external-projects/demo/main.c")).isTrue()
+        assertThat(validator.isGuestWorkDirAllowed("/external-projects/demo")).isTrue()
+    }
+
+    @Test
+    fun public_project_paths_reject_prefix_lookalikes_and_traversal() {
+        listOf(
+            "/external-projects-backup/demo",
+            "/external-projects/../etc/passwd",
+            "/external-projects/demo/../../storage/emulated/0",
+        ).forEach { path ->
+            assertThat(validator.isGuestPathAllowed(path)).isFalse()
+            assertThat(validator.isGuestWorkDirAllowed(path)).isFalse()
+        }
+    }
+
     // ==================== Guest 禁止路径测试 ====================
 
     @Test
@@ -231,7 +249,7 @@ class PathValidatorTest {
     @Test
     fun `getAllowedGuestPrefixes returns expected prefixes`() {
         val prefixes = validator.getAllowedGuestPrefixes()
-        assertThat(prefixes).containsExactly("/workspace", "/projects", "/tmp", "/home")
+        assertThat(prefixes).containsExactly("/workspace", "/projects", "/external-projects", "/tmp", "/home")
     }
 
     @Test

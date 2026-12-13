@@ -1,6 +1,5 @@
 package com.wuxianggujun.tinaide.ui.wizard
 
-import android.widget.Toast
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.slideInHorizontally
@@ -25,6 +24,7 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -36,13 +36,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.wuxianggujun.tinaide.core.config.NewProjectSourceLocation
 import com.wuxianggujun.tinaide.core.i18n.Strings
-import com.wuxianggujun.tinaide.core.i18n.strOr
 import com.wuxianggujun.tinaide.project.AndroidApiLevel
 import com.wuxianggujun.tinaide.project.CppStandard
 import com.wuxianggujun.tinaide.project.ProjectBuildSystem
 import com.wuxianggujun.tinaide.project.ProjectTemplateOption
 import com.wuxianggujun.tinaide.project.getDisplayName
 import com.wuxianggujun.tinaide.storage.compose.rememberStoragePermissionRequester
+import com.wuxianggujun.tinaide.ui.compose.components.TinaConfirmDialog
 import com.wuxianggujun.tinaide.ui.compose.components.TinaDropdownMenuItem
 import com.wuxianggujun.tinaide.ui.compose.components.TinaExposedDropdownMenu
 import com.wuxianggujun.tinaide.ui.compose.components.TinaLoadingDialog
@@ -74,23 +74,32 @@ fun NewProjectWizardScreen(
     onCreateProject: () -> Unit,
     onBack: () -> Unit
 ) {
-    val context = LocalContext.current
     val selectedTemplate = remember(state.selectedTemplateId, templateOptions) {
         NewProjectWizardSupport.resolveSelectedTemplate(
             selectedTemplateId = state.selectedTemplateId,
             templateOptions = templateOptions,
         )
     }
+    var offerPrivateFolder by rememberSaveable { mutableStateOf(false) }
     val permissionRequester = rememberStoragePermissionRequester { granted ->
+        // A result may arrive after process recreation. Never create from a reset form.
+        if (state.currentStep != 1 || state.projectName.isBlank()) return@rememberStoragePermissionRequester
         if (granted) {
             onCreateProject()
         } else {
-            Toast.makeText(
-                context,
-                Strings.permission_storage_settings.strOr(context),
-                Toast.LENGTH_LONG
-            ).show()
+            offerPrivateFolder = true
         }
+    }
+
+    if (offerPrivateFolder && state.currentStep == 1) {
+        PrivateProjectFallbackDialog(
+            onUsePrivate = {
+                offerPrivateFolder = false
+                onSourceLocationSelected(NewProjectSourceLocation.PRIVATE)
+                // Leave the final Create tap to the user with the new destination visible.
+            },
+            onDismiss = { offerPrivateFolder = false },
+        )
     }
 
     Scaffold(
@@ -227,7 +236,7 @@ fun NewProjectWizardScreen(
                         TinaPrimaryButton(
                             text = stringResource(Strings.wizard_btn_create),
                             onClick = {
-                                if (state.sourceLocation == NewProjectSourceLocation.PUBLIC) {
+                                if (state.projectName.isNotBlank() && state.sourceLocation == NewProjectSourceLocation.PUBLIC) {
                                     permissionRequester.request()
                                 } else {
                                     onCreateProject()
@@ -252,9 +261,18 @@ fun NewProjectWizardScreen(
     }
 }
 
-/**
- * 步骤指示器
- */
+/** Shown only after public storage access was denied; choosing private storage is opt-in. */
+@Composable
+fun PrivateProjectFallbackDialog(onUsePrivate: () -> Unit, onDismiss: () -> Unit) {
+    TinaConfirmDialog(
+        title = stringResource(Strings.project_private_fallback_title),
+        message = stringResource(Strings.project_private_fallback_message),
+        confirmText = stringResource(Strings.project_private_fallback_confirm),
+        onConfirm = onUsePrivate,
+        onDismiss = onDismiss,
+    )
+}
+
 @Composable
 private fun StepIndicator(
     currentStep: Int,

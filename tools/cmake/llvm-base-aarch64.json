@@ -1,0 +1,15 @@
+{
+  "source": "tinaide-toolchain-aarch64-v0.2.4-patched.tar.xz",
+  "source_sha256": "02cd6c313c682160d833ddd8009c6633adca504feadbb376ad774470d021fcac",
+  "base": "tinaide-toolchain-aarch64-v0.2.4-llvm.tar.xz",
+  "sha256": "ec7a85955daa4d30ec36ab0c2fe77348cab27c5cdd8e0cacb5abb87610aafaee",
+  "archive_root": "tinaide-toolchain-aarch64-v0.2.4-patched",
+  "source_compressed_bytes": 82094240,
+  "base_compressed_bytes": 69204456,
+  "removed_entries": 3383,
+  "removed_regular_bytes": 40405792,
+  "retained_entries": 461,
+  "retained_regular_bytes": 368495196,
+  "verification": "All retained file hashes, metadata and link targets match the source",
+  "xz_preset": 6
+}

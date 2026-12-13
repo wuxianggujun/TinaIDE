@@ -80,7 +80,7 @@ class PluginLspConnectionProviderTest {
         assertThat(result.isFailure).isTrue()
         assertThat(result.exceptionOrNull()).isInstanceOf(IllegalStateException::class.java)
         assertThat(environment.executedCommands.map { it.command })
-            .containsExactly(listOf("/bin/sh", "-lc", "command -v pylsp >/dev/null 2>&1"))
+            .containsExactly(listOf("/bin/sh", "-c", "command -v pylsp >/dev/null 2>&1"))
         assertThat(environment.interactiveStarted).isFalse()
         assertThat(stderrLines).containsExactly("LSP server command not found: pylsp")
     }
@@ -177,6 +177,32 @@ class PluginLspConnectionProviderTest {
         assertThat(PluginLspSessionRegistry.register(lease, provider)).isFalse()
     }
 
+    @Test
+    fun `command probe and server process should share user path without login shell reset`() {
+        PluginLspSessionRegistry.activate("pylsp")
+        val environment = RecordingLinuxEnvironment(probeResult = successfulProbe())
+        val provider = PluginLspConnectionProvider(
+            config = lspServerConfig(type = "stdio"),
+            workingDir = "/workspace",
+            projectRoot = "/workspace",
+            linuxEnvironmentProvider = StaticLinuxEnvironmentProvider(environment),
+        )
+
+        try {
+            provider.start()
+
+            val probe = environment.executedCommands.single()
+            val server = requireNotNull(environment.interactiveCommand)
+            assertThat(probe.command.take(2)).containsExactly("/bin/sh", "-c").inOrder()
+            assertThat(server.command.take(2)).containsExactly("/bin/sh", "-c").inOrder()
+            assertThat(probe.env["PATH"]?.split(':')).contains("/root/.local/bin")
+            assertThat(probe.env["HOME"]).isEqualTo("/root")
+            assertThat(server.env).isEqualTo(probe.env)
+        } finally {
+            provider.close()
+        }
+    }
+
     private fun lspServerConfig(type: String): LspServerConfig = LspServerConfig(
         id = "pylsp",
         name = "Python Language Server",
@@ -235,6 +261,7 @@ class PluginLspConnectionProviderTest {
     ) : LinuxEnvironment {
         val executedCommands = mutableListOf<ExecutedCommand>()
         var interactiveStarted = false
+        var interactiveCommand: ExecutedCommand? = null
 
         override fun isAvailable(): Boolean = true
 
@@ -260,6 +287,7 @@ class PluginLspConnectionProviderTest {
             env: Map<String, String>,
         ): LinuxInteractiveProcess {
             interactiveStarted = true
+            interactiveCommand = ExecutedCommand(command, workDir, env, null)
             return interactiveProcess
         }
 

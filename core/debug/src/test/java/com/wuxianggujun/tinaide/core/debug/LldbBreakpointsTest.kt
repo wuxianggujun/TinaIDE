@@ -11,6 +11,7 @@ class LldbBreakpointsTest {
         store.configure(first.id, "x > 2", 3)
         val points = LldbBreakpoints()
         points.sync(store) { command ->
+            if (command == "breakpoint list") return@sync "No breakpoints currently set."
             assertThat(command).isEqualTo("""breakpoint set --file "src/中文 main.cpp" --line 5 --condition "x > 2" --ignore-count 3""")
             "Breakpoint 3: where = app, address = 0xab"
         }

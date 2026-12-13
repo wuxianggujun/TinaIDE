@@ -1,6 +1,6 @@
 ---
 name: tina-testing-debugging
-description: TinaIDE 测试、排障和质量验证指南。用于选择单元测试/仪器测试命令、定位失败原因、验证 editor/RikkaHub 宿主/plugin/database/security 等模块改动，或为文档变更做轻量检查。
+description: TinaIDE 测试、排障和质量验证指南。用于选择单元测试/仪器测试命令、定位失败原因、验证 editor/AI 宿主/plugin/database/security 等模块改动，或为文档变更做轻量检查。
 ---
 
 # TinaIDE 测试与排障
@@ -18,7 +18,7 @@ description: TinaIDE 测试、排障和质量验证指南。用于选择单元�
 ./gradlew :core:text-engine:testDebugUnitTest --no-daemon --console=plain
 ./gradlew :core:editor-view:compileDebugKotlin --no-daemon --console=plain
 ./gradlew :core:editor-view:testDebugUnitTest --tests "com.wuxianggujun.tinaide.core.editorview.EditorPopupComposeSmokeTest" --tests "com.wuxianggujun.tinaide.core.editorview.PopupOverlaySharedAnchorIntegrationTest" --tests "com.wuxianggujun.tinaide.core.editorview.EditorOverlaysIntegrationTest" --no-daemon --console=plain
-./gradlew :rikkahub:embedded:compileDebugKotlin --no-daemon --console=plain
+./gradlew :ai:chat:testDebugUnitTest --no-daemon --console=plain
 ./gradlew :app:testArm64DebugUnitTest --tests "com.example.TestName" --no-daemon --console=plain
 ./gradlew :core:editor-view:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.wuxianggujun.tinaide.core.editorview.EditorCompletionPopupInstrumentationTest,com.wuxianggujun.tinaide.core.editorview.EditorSharedPopupInstrumentationTest --no-daemon --console=plain
 ```
@@ -48,13 +48,13 @@ description: TinaIDE 测试、排障和质量验证指南。用于选择单元�
 ## 覆盖重点
 
 - `editor-kit/editor-view`（宿主路径 `:core:editor-view`）：popup、gesture、overlay、rendering、instrumented editor 行为。
-- RikkaHub 集成：主仓库入口、embedded 编译、侧边栏容器和设置入口。
+- AI 集成：`:ai:chat` 源码、模块编译、侧边栏容器和设置入口。
 - `core/database`：Room DAO、entity、migration 相关行为。
 - `core/security`：`PathValidator`、server config HMAC 校验。
 - `core/plugin`：manifest、权限、脚本 API、LSP plugin、marketplace、host command。
 - `app`：主界面导航、LSP routing、testing screens、plugin bridge。
 - 多数 `core/*` 与 `feature/*` Android library 模块通过 `tina.android.library` convention 自动获得 JUnit、Truth、Robolectric、MockK、coroutines-test；不要仅凭模块 `build.gradle.kts` 未写 `testImplementation` 就重复加依赖。
-- RikkaHub 内部测试应在 `external/rikkahub` 子模块内按其测试约定运行；主仓库默认只要求 embedded 编译和宿主入口验证。
+- AI 源码与测试位于 `ai/` 普通子项目；聊天改动优先运行 `:ai:chat:testDebugUnitTest`，涉及宿主入口再验证 `:app:compileArm64DebugKotlin`。
 
 ## 排障流程
 
@@ -76,5 +76,5 @@ description: TinaIDE 测试、排障和质量验证指南。用于选择单元�
 
 - 代码变更跑目标模块最小测试，再跑该模块的 Kotlin compile；library 使用 `compileDebugKotlin`，不要默认升级到 `app` compile。
 - UI/editor 交互变更补跑 docs/testing 中对应回归命令。
-- RikkaHub 相关主仓库改动至少运行 `./gradlew :rikkahub:embedded:compileDebugKotlin --no-daemon --console=plain`；涉及宿主入口时再跑 `./gradlew :app:compileArm64DebugKotlin --no-daemon --console=plain`。
+- TinaIDE AI 改动至少运行 `./gradlew :ai:chat:testDebugUnitTest --no-daemon --console=plain`；涉及搜索模块再跑 `:ai:search:testDebugUnitTest`，涉及宿主入口时再跑 `./gradlew :app:compileArm64DebugKotlin --no-daemon --console=plain`。
 - 仅文档/skill 变更可做 Markdown 元数据、路径存在性和 `git diff` 检查。

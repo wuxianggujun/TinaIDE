@@ -51,9 +51,29 @@ fun DrawerGitPanelContent(
     onOpenSync: () -> Unit = {},
     onOpenRemotes: () -> Unit = {},
     recentCommitMessages: List<String> = emptyList(),
-    onClearCommitMessageHistory: () -> Unit = {}
+    onClearCommitMessageHistory: () -> Unit = {},
+    error: String? = null,
+    isLoading: Boolean = false,
+    onRefresh: () -> Unit = {},
 ) {
     var commitMessage by remember { mutableStateOf("") }
+
+    if (error != null) {
+        DrawerGitEmptyState(
+            title = stringResource(Strings.git_error_load_failed),
+            subtitle = error,
+            actionText = stringResource(Strings.btn_retry),
+            onAction = onRefresh,
+            modifier = modifier,
+        )
+        return
+    }
+    if (isLoading && !status.isRepository) {
+        Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator()
+        }
+        return
+    }
 
     if (!status.isRepository) {
         NotARepositoryContent(
@@ -712,5 +732,6 @@ enum class DrawerTab(@param:StringRes val titleRes: Int) {
     FILES(Strings.drawer_tab_files_title),
     SYMBOLS(Strings.drawer_tab_symbols_title),
     GIT(Strings.drawer_tab_git_title),
-    RIKKAHUB(Strings.drawer_tab_rikkahub_title)
+    PLUGINS(Strings.drawer_tab_plugins_title),
+    AI(Strings.drawer_tab_ai_title)
 }

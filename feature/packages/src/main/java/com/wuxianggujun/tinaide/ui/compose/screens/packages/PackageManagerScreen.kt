@@ -182,9 +182,7 @@ fun PackageManagerScreen(
                 SearchBar(
                     query = filterState.searchQuery,
                     onQueryChange = viewModel::updateSearchQuery,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = TinaSpacing.xl, vertical = TinaSpacing.md)
+                    modifier = Modifier.padding(horizontal = TinaSpacing.pageHorizontal, vertical = TinaSpacing.xxs)
                 )
 
                 if (uiState.isLoading) {

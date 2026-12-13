@@ -18,13 +18,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SwapVert
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -33,10 +31,14 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
@@ -45,7 +47,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.wuxianggujun.tinaide.core.i18n.Strings
 import com.wuxianggujun.tinaide.core.i18n.strOr
 import com.wuxianggujun.tinaide.search.ProjectSearchResult
-import com.wuxianggujun.tinaide.search.history.SearchHistoryEntry
 import com.wuxianggujun.tinaide.ui.GlobalSearchViewModel
 import java.io.File
 
@@ -77,9 +78,8 @@ fun GlobalSearchScreen(
     val searchHistory by viewModel.searchHistory.collectAsStateWithLifecycle()
     val searchFavorites by viewModel.searchFavorites.collectAsStateWithLifecycle()
 
-    val focusRequester = remember { FocusRequester() }
     val snackbarHostState = remember { SnackbarHostState() }
-    var showHistoryDropdown by remember { mutableStateOf(false) }
+    var activeMenu by remember { mutableStateOf<GlobalSearchMenu?>(null) }
 
     // 显示替换结果
     LaunchedEffect(replaceResult) {
@@ -96,15 +96,66 @@ fun GlobalSearchScreen(
         }
     }
 
-    LaunchedEffect(Unit) {
-        focusRequester.requestFocus()
-    }
-
     Scaffold(
         topBar = {
             TinaTopBar(
-                title = stringResource(Strings.global_search_title),
-                onNavigateBack = onNavigateBack
+                title = {
+                    val focusRequester = remember { FocusRequester() }
+                    TinaSearchField(
+                        value = searchQuery,
+                        onValueChange = viewModel::updateQuery,
+                        modifier = Modifier.focusRequester(focusRequester),
+                        placeholder = stringResource(Strings.global_search_title),
+                        leadingIcon = null,
+                        onClearClick = viewModel::clearSearch,
+                        onSearch = viewModel::searchNow,
+                    )
+                    LaunchedEffect(Unit) { focusRequester.requestFocus() }
+                },
+                onNavigateBack = onNavigateBack,
+                actions = {
+                    Box {
+                        IconButton(onClick = { activeMenu = GlobalSearchMenu.Options }) {
+                            Icon(
+                                Icons.Default.Tune,
+                                contentDescription = stringResource(Strings.content_desc_more_actions),
+                                tint = if (caseSensitive || useRegex || wholeWord || isReplaceMode)
+                                    MaterialTheme.colorScheme.primary else LocalContentColor.current,
+                            )
+                        }
+                        TinaDropdownMenu(
+                            expanded = activeMenu == GlobalSearchMenu.Options,
+                            onDismissRequest = { activeMenu = null },
+                        ) {
+                            TinaDropdownMenuItem(
+                                text = { Text(stringResource(Strings.search_history_title)) },
+                                leadingIcon = { Icon(Icons.Default.History, contentDescription = null) },
+                                onClick = { activeMenu = GlobalSearchMenu.History },
+                            )
+                            TinaDropdownMenuDivider()
+                            SearchOptionItem(stringResource(Strings.option_case_sensitive), caseSensitive, viewModel::toggleCaseSensitive)
+                            SearchOptionItem(stringResource(Strings.option_regex), useRegex, viewModel::toggleRegex)
+                            SearchOptionItem(stringResource(Strings.option_whole_word), wholeWord, viewModel::toggleWholeWord)
+                            SearchOptionItem(stringResource(Strings.btn_toggle_replace), isReplaceMode) {
+                                viewModel.toggleReplaceMode()
+                                activeMenu = null
+                            }
+                        }
+                        SearchHistoryDropdown(
+                            history = searchHistory,
+                            favorites = searchFavorites,
+                            onSelectEntry = {
+                                viewModel.restoreFromHistory(it)
+                                activeMenu = null
+                            },
+                            onToggleFavorite = viewModel::toggleHistoryFavorite,
+                            onDeleteEntry = viewModel::deleteHistoryEntry,
+                            onClearHistory = viewModel::clearNonFavoriteHistory,
+                            expanded = activeMenu == GlobalSearchMenu.History,
+                            onDismiss = { activeMenu = null },
+                        )
+                    }
+                },
             )
         },
         snackbarHost = { SnackbarHost(snackbarHostState) }
@@ -114,35 +165,22 @@ fun GlobalSearchScreen(
                 .fillMaxSize()
                 .padding(paddingValues)
         ) {
-            // 搜索输入区域
-            SearchInputSection(
-                query = searchQuery,
-                onQueryChange = { viewModel.updateQuery(it) },
-                onSearch = { viewModel.searchNow() },
-                onClear = { viewModel.clearSearch() },
-                caseSensitive = caseSensitive,
-                onToggleCaseSensitive = { viewModel.toggleCaseSensitive() },
-                useRegex = useRegex,
-                onToggleRegex = { viewModel.toggleRegex() },
-                wholeWord = wholeWord,
-                onToggleWholeWord = { viewModel.toggleWholeWord() },
-                isReplaceMode = isReplaceMode,
-                onToggleReplaceMode = { viewModel.toggleReplaceMode() },
-                replacementText = replacementText,
-                onReplacementTextChange = { viewModel.updateReplacementText(it) },
-                focusRequester = focusRequester,
-                showHistoryDropdown = showHistoryDropdown,
-                onToggleHistoryDropdown = { showHistoryDropdown = !showHistoryDropdown },
-                searchHistory = searchHistory,
-                searchFavorites = searchFavorites,
-                onSelectHistoryEntry = { entry ->
-                    viewModel.restoreFromHistory(entry)
-                    showHistoryDropdown = false
-                },
-                onToggleHistoryFavorite = { viewModel.toggleHistoryFavorite(it) },
-                onDeleteHistoryEntry = { viewModel.deleteHistoryEntry(it) },
-                onClearHistory = { viewModel.clearNonFavoriteHistory() }
-            )
+            if (isReplaceMode) {
+                TinaTextField(
+                    value = replacementText,
+                    onValueChange = viewModel::updateReplacementText,
+                    modifier = Modifier.padding(horizontal = TinaSpacing.pageHorizontal),
+                    placeholder = stringResource(Strings.hint_replacement_text),
+                    leadingIcon = { Icon(Icons.Default.SwapVert, contentDescription = null) },
+                    trailingIcon = if (replacementText.isEmpty()) null else {
+                        {
+                            IconButton(onClick = { viewModel.updateReplacementText("") }) {
+                                Icon(Icons.Default.Clear, stringResource(Strings.content_desc_clear_input))
+                            }
+                        }
+                    },
+                )
+            }
 
             // 搜索状态/统计
             SearchStatusBar(
@@ -179,146 +217,19 @@ fun GlobalSearchScreen(
     }
 }
 
+private enum class GlobalSearchMenu { Options, History }
+
 @Composable
-private fun SearchInputSection(
-    query: String,
-    onQueryChange: (String) -> Unit,
-    onSearch: () -> Unit,
-    onClear: () -> Unit,
-    caseSensitive: Boolean,
-    onToggleCaseSensitive: () -> Unit,
-    useRegex: Boolean,
-    onToggleRegex: () -> Unit,
-    wholeWord: Boolean,
-    onToggleWholeWord: () -> Unit,
-    isReplaceMode: Boolean,
-    onToggleReplaceMode: () -> Unit,
-    replacementText: String,
-    onReplacementTextChange: (String) -> Unit,
-    focusRequester: FocusRequester,
-    showHistoryDropdown: Boolean,
-    onToggleHistoryDropdown: () -> Unit,
-    searchHistory: List<SearchHistoryEntry>,
-    searchFavorites: List<SearchHistoryEntry>,
-    onSelectHistoryEntry: (SearchHistoryEntry) -> Unit,
-    onToggleHistoryFavorite: (Long) -> Unit,
-    onDeleteHistoryEntry: (Long) -> Unit,
-    onClearHistory: () -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp)
-    ) {
-        // 搜索输入框
-        Box {
-            OutlinedTextField(
-                value = query,
-                onValueChange = onQueryChange,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .focusRequester(focusRequester),
-                placeholder = { Text(stringResource(Strings.hint_search_text)) },
-                leadingIcon = {
-                    Icon(Icons.Default.Search, contentDescription = null)
-                },
-                trailingIcon = {
-                    Row {
-                        // 搜索历史按钮
-                        IconButton(onClick = onToggleHistoryDropdown) {
-                            Icon(
-                                Icons.Default.History,
-                                contentDescription = stringResource(Strings.search_history_title),
-                                tint = if (showHistoryDropdown) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                }
-                            )
-                        }
-                        // 切换替换模式按钮
-                        IconButton(onClick = onToggleReplaceMode) {
-                            Icon(
-                                Icons.Default.SwapVert,
-                                contentDescription = stringResource(Strings.btn_toggle_replace),
-                                tint = if (isReplaceMode) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                }
-                            )
-                        }
-                        if (query.isNotEmpty()) {
-                            IconButton(onClick = onClear) {
-                                Icon(Icons.Default.Clear, stringResource(Strings.action_clear))
-                            }
-                        }
-                    }
-                },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { onSearch() })
-            )
-
-            // 搜索历史下拉菜单
-            SearchHistoryDropdown(
-                history = searchHistory,
-                favorites = searchFavorites,
-                onSelectEntry = onSelectHistoryEntry,
-                onToggleFavorite = onToggleHistoryFavorite,
-                onDeleteEntry = onDeleteHistoryEntry,
-                onClearHistory = onClearHistory,
-                expanded = showHistoryDropdown,
-                onDismiss = onToggleHistoryDropdown
-            )
-        }
-
-        // 替换输入框（仅在替换模式下显示）
-        if (isReplaceMode) {
-            Spacer(modifier = Modifier.height(8.dp))
-            OutlinedTextField(
-                value = replacementText,
-                onValueChange = onReplacementTextChange,
-                modifier = Modifier.fillMaxWidth(),
-                placeholder = { Text(stringResource(Strings.hint_replacement_text)) },
-                leadingIcon = {
-                    Icon(Icons.Default.SwapVert, contentDescription = null)
-                },
-                trailingIcon = {
-                    if (replacementText.isNotEmpty()) {
-                        IconButton(onClick = { onReplacementTextChange("") }) {
-                            Icon(Icons.Default.Clear, stringResource(Strings.action_clear))
-                        }
-                    }
-                },
-                singleLine = true
-            )
-        }
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        // 搜索选项
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            FilterChip(
-                selected = caseSensitive,
-                onClick = onToggleCaseSensitive,
-                label = { Text(stringResource(Strings.option_case_sensitive)) }
-            )
-            FilterChip(
-                selected = useRegex,
-                onClick = onToggleRegex,
-                label = { Text(stringResource(Strings.option_regex)) }
-            )
-            FilterChip(
-                selected = wholeWord,
-                onClick = onToggleWholeWord,
-                label = { Text(stringResource(Strings.option_whole_word)) }
-            )
-        }
-    }
+private fun SearchOptionItem(label: String, checked: Boolean, onClick: () -> Unit) {
+    TinaDropdownMenuItem(
+        text = { Text(label) },
+        leadingIcon = { Checkbox(checked = checked, onCheckedChange = null) },
+        modifier = Modifier.semantics {
+            role = Role.Checkbox
+            toggleableState = ToggleableState(checked)
+        },
+        onClick = onClick,
+    )
 }
 
 @Composable
@@ -335,6 +246,7 @@ private fun SearchStatusBar(
     isReplacing: Boolean = false,
     onReplaceSelected: () -> Unit = {}
 ) {
+    if (!isSearching && query.isEmpty()) return
     Column(
         modifier = Modifier
             .fillMaxWidth()

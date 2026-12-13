@@ -1,4 +1,4 @@
-﻿package com.wuxianggujun.tinaide.core.editorlsp
+package com.wuxianggujun.tinaide.core.editorlsp
 
 import com.wuxianggujun.tinaide.core.lang.CxxFileSupport
 import java.io.File
@@ -28,6 +28,7 @@ private fun File.resolveKnownEditorLanguageId(cHeaderLanguageId: String): String
         ext == "go" -> "go"
         ext == "yaml" || ext == "yml" -> "yaml"
         ext == "toml" -> "toml"
+        CMakeLanguageSupport.isCMakeFile(this) -> "cmake"
         CxxFileSupport.isExtensionlessCxxSystemHeader(this) -> "cpp"
         else -> null
     }

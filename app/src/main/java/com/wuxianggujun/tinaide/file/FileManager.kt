@@ -90,7 +90,6 @@ class FileManager(
 
     override suspend fun openProject(path: String): Project {
         val projectDir = File(path)
-        require(projectDir.exists() && projectDir.isDirectory) { "Invalid project path: $path" }
         val access = storageManager.checkProjectDirAccess(projectDir)
         require(access.canAccess) {
             (access.failureMessageResId ?: Strings.toast_open_failed).strOr(context)
@@ -227,14 +226,13 @@ class FileManager(
             val lastPath = configManager.get(ConfigKeys.CurrentProject)
             if (lastPath.isEmpty()) return null
             val dir = File(lastPath)
-            if (!dir.exists() || !dir.isDirectory) return null
             val access = storageManager.checkProjectDirAccess(dir)
             if (!access.canAccess) {
                 Timber.tag(TAG).w(
                     "Skip restoring inaccessible project: %s",
                     dir.absolutePath
                 )
-                configManager.remove(ConfigKeys.CurrentProject.key)
+                // A revoked grant or unmounted volume is not evidence that the user deleted the project.
                 return null
             }
             val metadata = ProjectMetadataStore.ensure(dir, displayNameFallback = dir.name)

@@ -33,6 +33,9 @@ internal object VcpkgToolScripts {
         appendLine("export SSL_CERT_FILE=$ca")
         val executable = "/system/bin/linker64 ${shellQuote(File(runtime, "bin/$name").absolutePath)}"
         if (name == "git") {
+            // Termux helper packages may carry a build-time /data/data/com.termux system config path.
+            // It is not readable from TinaIDE, and vcpkg does not rely on that device-wide config.
+            appendLine("export GIT_CONFIG_NOSYSTEM=1")
             // Locate the subcommand without changing the original argument list.
             appendLine("git_command=")
             appendLine("git_skip_value=0")

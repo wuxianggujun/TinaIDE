@@ -35,7 +35,10 @@ class PluginStateSnapshotTest {
                     version = "1.0.0",
                     type = PluginTypes.SCRIPT,
                     enabled = true,
-                    panels = listOf(PluginPanel("status", "Status")),
+                    panels = listOf(
+                        PluginPanel("status", "Status"),
+                        PluginPanel("sidebar", "Sidebar", placement = PluginPanelPlacement.SIDEBAR),
+                    ),
                 ),
             )
         )
@@ -65,6 +68,15 @@ class PluginStateSnapshotTest {
                 pluginName = "script.panels",
                 panelId = "status",
                 title = "Status",
+            ),
+        )
+        assertThat(snapshot.resolvedSidebarPanels).containsExactly(
+            ResolvedPluginPanel(
+                pluginId = "script.panels",
+                pluginName = "script.panels",
+                panelId = "sidebar",
+                title = "Sidebar",
+                placement = PluginPanelPlacement.SIDEBAR,
             ),
         )
         assertThat(snapshot.isInstalled("system.disabled")).isTrue()

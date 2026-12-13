@@ -1,0 +1,58 @@
+{
+  "date": "2026-12-08",
+  "timezone": "Asia/Shanghai",
+  "runtime_source_commit": "96a854f62921008ffd8a6b8eca01e264e6f3ee7e",
+  "build": {
+    "tasks": [
+      ":app:assembleArm64Release",
+      ":app:assembleArm64ReleaseAndroidTest"
+    ],
+    "result": "BUILD SUCCESSFUL",
+    "autoIncrementReleaseVersion": false,
+    "instrumentationBuildType": "release",
+    "test_apk_executed": false
+  },
+  "apk": {
+    "apk": "app/build/outputs/apk/arm64/release/TinaIDE-0.19.14-arm64-v8a-release.apk",
+    "apk_bytes": 177564821,
+    "sha256": "018470f44ee7d9e9f4bfbe353db0671db3906ea314140cd8ab3f2cbd7146f1d1",
+    "previous_installed_apk_bytes": 189998183,
+    "apk_reduction_bytes": 12433362,
+    "previous_toolchain_assets_bytes": 94778565,
+    "toolchain_assets_bytes": 81888689,
+    "toolchain_assets_reduction_bytes": 12889876,
+    "layers": {
+      "base": {
+        "name": "tinaide-toolchain-aarch64-v0.2.4-llvm.tar.xz",
+        "bytes": 69204456,
+        "sha256": "ec7a85955daa4d30ec36ab0c2fe77348cab27c5cdd8e0cacb5abb87610aafaee"
+      },
+      "tools": {
+        "name": "tinaide-cmake-aarch64-v4.5.1.tar.xz",
+        "bytes": 12683848,
+        "sha256": "2a7a10f8e09bceda7f0951cb1dfc7b98929d69ed870cc5fb0cb92a793acd7c0f"
+      }
+    },
+    "certificate_sha256": "e1ef5c24ca8349376e6f3ebf0d9b93a7c44c20d7bb9ae2144f053abb649fd45c",
+    "versionName": "0.19.14",
+    "versionCode": 19162,
+    "abi": "arm64-v8a"
+  },
+  "checks": {
+    "distribution_policy": "passed",
+    "native_runtime_architectures": "passed",
+    "bundled_vcpkg_runtime": "passed",
+    "toolchain_archive_hashes": "passed",
+    "legacy_base_absent_from_apk": true
+  },
+  "device": {
+    "model": "PMS110",
+    "install": "Success",
+    "installed_apk_sha256": "018470f44ee7d9e9f4bfbe353db0671db3906ea314140cd8ab3f2cbd7146f1d1",
+    "firstInstallTime_preserved": true,
+    "lastUpdateTime": "2026-12-08 23:27:49",
+    "launch_status": "ok",
+    "launch_activity": "com.wuxianggujun.tinaide.ui.workspace.DependencyInstallActivity",
+    "functional_instrumentation_executed": false
+  }
+}

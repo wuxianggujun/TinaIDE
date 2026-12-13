@@ -77,7 +77,6 @@ class NativeMakeBuildStrategy(
         options: BuildOptions
     ): BuildResult {
         val startTime = System.currentTimeMillis()
-        val outputBuilder = StringBuilder()
         val sysrootApiLevel = options.sysrootApiLevel
         val sysrootProfileId = options.sysrootProfileId
 
@@ -157,7 +156,6 @@ class NativeMakeBuildStrategy(
             timeout = sharedTimeoutConfig.getMakeBuildTimeout(),
             extraEnvironment = packageEnvironment
         ) { line ->
-            outputBuilder.appendLine(line)
             options.onProgress?.invoke(line)
         }
 
@@ -178,7 +176,7 @@ class NativeMakeBuildStrategy(
                 outputPath = executablePath
             )
         } else {
-            val rawOutput = outputBuilder.toString().ifBlank { result.output }
+            val rawOutput = result.output
             Timber.tag(TAG).w("Build failed with exit code ${result.exitCode}")
             Timber.tag(TAG).d("Output: $rawOutput")
 
@@ -402,7 +400,8 @@ class NativeMakeBuildStrategy(
             args = args
         )
 
-        val processBuilder = ProcessBuilder(fullCommand).apply {
+        val processGroup = NativeBuildProcessGroup(fullCommand, commandTempDir)
+        val processBuilder = ProcessBuilder(processGroup.command).apply {
             directory(workingDir)
             com.wuxianggujun.tinaide.core.util.NativeExecutableRunner.configureEnvironment(
                 this,
@@ -433,6 +432,7 @@ class NativeMakeBuildStrategy(
             processBuilder = processBuilder,
             commandLabel = "native-make:${File(executable).name}",
             timeoutMs = timeout,
+            onTerminate = processGroup::terminate,
             onOutputLine = { line ->
                 onOutput?.invoke(line)
                 Timber.tag(TAG).v(line)

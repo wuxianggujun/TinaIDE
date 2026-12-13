@@ -1,11 +1,13 @@
 {
   "id": "com.tinaide.test.dark-theme",
   "name": "Test Dark Theme",
-  "version": "1.0.0",
+  "version": "1.0.1",
+  "apiVersion": 1,
   "description": "A test dark theme plugin for TinaIDE marketplace testing",
-  "author": "TinaIDE Test",
+  "author": {
+    "name": "TinaIDE Test"
+  },
   "type": "config",
-  "minAppVersion": "1.0.0",
   "contributions": {
     "themes": ["theme.json"]
   }

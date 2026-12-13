@@ -2,7 +2,6 @@ package com.wuxianggujun.tinaide.ui.compose.screens.settings.sections
 
 import android.content.Context
 import android.net.Uri
-import android.provider.OpenableColumns
 import com.wuxianggujun.tinaide.core.device.DeviceInfoProvider
 import com.wuxianggujun.tinaide.core.i18n.Strings
 import com.wuxianggujun.tinaide.core.logging.LogArchiveDetector
@@ -30,7 +29,6 @@ import kotlinx.serialization.json.JsonObject
 import timber.log.Timber
 
 private const val TAG = "LogArchiveUpload"
-private const val COPY_BUFFER_BYTES = 64 * 1024
 private val ARCHIVE_CACHE_RETENTION_MILLIS = TimeUnit.DAYS.toMillis(7)
 internal val IMPORTED_ARCHIVE_NAME = Regex("""archive-[0-9]+\.(zip|gz|tar)""")
 private val partialArchiveName = Regex("""import-[0-9]+\.part""")
@@ -52,14 +50,6 @@ internal fun removeExpiredLogArchives(
             (IMPORTED_ARCHIVE_NAME.matches(file.name) || partialArchiveName.matches(file.name)) &&
             file.lastModified() < nowMillis - ARCHIVE_CACHE_RETENTION_MILLIS
     }.forEach(::deleteTemporaryArchive)
-}
-
-internal fun deleteTemporaryArchive(file: File) {
-    try {
-        if (file.exists() && !file.delete()) Timber.tag(TAG).w("Could not remove temporary archive")
-    } catch (error: Exception) {
-        Timber.tag(TAG).w(error, "Could not remove temporary archive")
-    }
 }
 
 /** OpenDocument 的类型过滤；部分文件管理器把压缩包报告为 octet-stream。 */
@@ -119,7 +109,7 @@ internal suspend fun importLogArchive(
                 temp = partial
                 val copied = context.contentResolver.openInputStream(uri)?.use { input ->
                     partial.outputStream().use { output ->
-                        val buffer = ByteArray(COPY_BUFFER_BYTES)
+                        val buffer = ByteArray(ARCHIVE_COPY_BUFFER_BYTES)
                         var total = 0L
                         while (true) {
                             operation.ensureActive()
@@ -232,39 +222,5 @@ internal suspend fun submitLogBundleToAegisHub(
             -1,
             context.getString(Strings.log_upload_attachment_failed, reportId, attachment.message),
         )
-    }
-}
-
-private data class ArchiveMetadata(
-    val displayName: String?,
-    val sizeBytes: Long?,
-)
-
-private fun queryArchiveMetadata(context: Context, uri: Uri): ArchiveMetadata {
-    return try {
-        context.contentResolver.query(
-            uri,
-            arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
-            null,
-            null,
-            null,
-        )?.use { cursor ->
-            if (!cursor.moveToFirst()) return@use ArchiveMetadata(null, null)
-            val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-            val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
-            ArchiveMetadata(
-                displayName = if (nameIndex >= 0) cursor.getString(nameIndex) else null,
-                sizeBytes = if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) {
-                    cursor.getLong(sizeIndex)
-                } else {
-                    null
-                },
-            )
-        } ?: ArchiveMetadata(null, null)
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (error: Exception) {
-        Timber.tag(TAG).w("Could not query archive metadata: %s", error.javaClass.simpleName)
-        ArchiveMetadata(null, null)
     }
 }

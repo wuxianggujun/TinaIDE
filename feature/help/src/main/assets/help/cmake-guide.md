@@ -4,6 +4,8 @@
 
 内置 CMake 为 **4.5.1**，可使用 CMake 4.x 功能。`cmake_minimum_required` 声明的是项目最低版本，不必为了使用新版工具而全部改成 4.x。CMake 4.x 已移除低于 3.5 的策略兼容；遇到该错误时应更新项目或依赖的最低版本与策略，不能只看项目最初由哪个 CMake 版本生成。
 
+工具链只保留一套完整的内置 CMake，包含 CTest、CPack、Modules 和许可证。旧基础包中的重复 CMake 已移除；升级后工具链会重新准备，原有项目源码不会被清理。资源仍随 APK 提供，可离线解包；把解包延迟到使用时只会减少初始解压占用，要缩小 APK 则需要把可选资源改成独立下载或离线导入。
+
 ```cmake
 cmake_minimum_required(VERSION 3.22)
 project(native_lab LANGUAGES CXX)

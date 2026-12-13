@@ -2,12 +2,14 @@ package com.wuxianggujun.tinaide.ui
 
 import android.app.Application
 import com.google.common.truth.Truth.assertThat
+import com.wuxianggujun.tinaide.core.git.GitResult
 import com.wuxianggujun.tinaide.core.git.GitService
 import com.wuxianggujun.tinaide.core.i18n.AppStrings
 import com.wuxianggujun.tinaide.ui.git.GIT_TEST_PROJECT_PATH
 import com.wuxianggujun.tinaide.ui.git.GitMainDispatcherRule
 import com.wuxianggujun.tinaide.ui.git.gitCommit
 import com.wuxianggujun.tinaide.ui.git.stubGitRepositoryLoad
+import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
 import kotlin.time.Duration.Companion.seconds
@@ -81,5 +83,26 @@ class GitViewModelCommitHistoryTest {
             "Refresh Git drawer",
         ).inOrder()
         coVerify(exactly = 1) { gitService.getCommitHistory(GIT_TEST_PROJECT_PATH, 50) }
+    }
+
+    @Test
+    fun `refresh should expose repository read failure and keep last successful status`() = runTest {
+        val gitService = mockk<GitService>(relaxed = true)
+        stubGitRepositoryLoad(gitService, emptyList())
+        val viewModel = GitViewModel(gitService)
+        viewModel.setProjectPath(GIT_TEST_PROJECT_PATH)
+        val previousStatus = withTimeout(5.seconds) {
+            viewModel.status.first { it.isRepository }
+        }
+        coEvery { gitService.getStatus(GIT_TEST_PROJECT_PATH) } returns GitResult.Error("Cannot read repository index")
+
+        viewModel.refresh()
+
+        val error = withTimeout(5.seconds) {
+            viewModel.error.first { it != null }
+        }
+        assertThat(error).isEqualTo("Cannot read repository index")
+        assertThat(viewModel.status.value).isEqualTo(previousStatus)
+        withTimeout(5.seconds) { viewModel.isLoading.first { !it } }
     }
 }

@@ -112,7 +112,7 @@ TinaIDE 是一个面向 Android 设备的轻量级 C/C++ IDE。本文档作为�
 |------|------|----------|
 | 账号与第三方登录 | 开源版不提供账号系统、第三方 SDK 或 OAuth 登录入口 | `ProfileScreen.kt`, `app/build.gradle.kts`, `AndroidManifest.xml` |
 | 激活码系统 | 开源版不提供激活码/许可证激活入口，测试页和兼容壳已删除 | - |
-| AI 使用方式 | 聊天、模型、渠道和 API Key 配置由内嵌 RikkaHub 维护；TinaIDE 主仓库只维护入口和宿主生命周期 | `DrawerContent.kt`, `SettingsActivity.kt`, `external/rikkahub` |
+| AI 使用方式 | 聊天、模型、提供商和 API Key 配置由 `ai/` 模块维护；`app/` 只负责入口、项目上下文和宿主生命周期 | `DrawerContent.kt`, `SettingsActivity.kt`, `ai/chat` |
 | 服务端能力 | 反馈、日志与崩溃统一上报自建 AegisHub；版本更新改为 GitHub Release 自动检查 | `core/network`, `feature/help` |
 | 市场分发 | 插件与依赖包索引改为公开 GitHub Registry，继续保留本地安装、下载历史和插件系统 | `core/plugin`, `core/packages`, `docs/registry` |
 

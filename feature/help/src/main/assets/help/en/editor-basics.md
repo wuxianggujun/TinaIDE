@@ -39,6 +39,8 @@ Back first closes temporary UI: an open dropdown is dismissed, an expanded botto
 - Format the current document
 - Edit multiple files in tabs
 
+Open **project search** in the workspace and enter a term in the top bar. The options button on the right opens search history, case sensitivity, regex, and whole-word matching. Turn on replace mode to show the second field. To find a project by name instead, use the magnifying glass on the home screen’s Projects tab.
+
 ## Language intelligence
 
 Outline displays method signatures and containing scopes supplied by the language server, with signature search. Place the cursor on a method and use the command palette or More menu to show incoming or outgoing calls. Results navigate to call sites or callee definitions. Failed queries are distinct from empty results and can be repeated after reconnection.

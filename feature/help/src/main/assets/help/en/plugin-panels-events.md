@@ -10,14 +10,16 @@ This lesson advances a Script plugin from a one-shot command to a small event-dr
     "panels": [
       {
         "id": "status",
-        "title": "Plugin Status"
+        "title": "Plugin Status",
+        "placement": "sidebar"
       }
     ]
-  }
+  },
+  "optionalPermissions": ["ui.sidebar"]
 }
 ```
 
-After the plugin is enabled, the editor exposes a Plugins bottom tab. A plugin may declare at most 16 panels, and panel IDs must be unique within that plugin.
+After the plugin is enabled and `ui.sidebar` is granted, the IDE drawer exposes a Plugins tab. Revoking the permission hides it. Omit `placement` or use `"bottom"` to keep a panel in the editor bottom area. A plugin may declare at most 16 panels, and panel IDs must be unique within that plugin.
 
 ## Panel APIs
 
@@ -76,7 +78,7 @@ Do not assume panel text survives a restart. Store durable plugin-owned state in
 ## Verification
 
 1. Hot-install and enable the plugin.
-2. Open the editor and confirm the Plugins tab and `status` panel appear.
+2. Open the editor and confirm the `status` panel in the bottom **Plugins** tab or project-drawer **Plugins** tab (sidebar placement requires `ui.sidebar`).
 3. Open a project, save a file, and trigger diagnostics; verify summary updates.
 4. Disable the plugin and confirm panel content is cleared.
 5. Re-enable it and confirm initial state is rebuilt.

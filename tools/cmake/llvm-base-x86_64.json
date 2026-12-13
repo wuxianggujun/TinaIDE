@@ -1,0 +1,15 @@
+{
+  "source": "tinaide-toolchain-x86_64-v0.2.4-patched.tar.xz",
+  "source_sha256": "a51b2306a7ab7bc6d368ea1543654d69e193dc6b51a755d41a621170acd4a94d",
+  "base": "tinaide-toolchain-x86_64-v0.2.4-llvm.tar.xz",
+  "sha256": "f47cba03b62cfca06e4dcbebdee4066eaaffdeb958db5d2f9332769052813add",
+  "archive_root": "tinaide-toolchain-x86_64-v0.2.4-patched",
+  "source_compressed_bytes": 75255220,
+  "base_compressed_bytes": 65315752,
+  "xz_preset": 9,
+  "removed_entries": 3383,
+  "removed_regular_bytes": 43505792,
+  "retained_entries": 422,
+  "retained_regular_bytes": 369564511,
+  "verification": "All retained file hashes, metadata and link targets match the source"
+}

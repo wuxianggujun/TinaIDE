@@ -8,6 +8,7 @@ import java.io.File
 import java.nio.charset.Charset
 import java.text.SimpleDateFormat
 import java.util.Locale
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.eclipse.jgit.api.CreateBranchCommand
@@ -22,7 +23,6 @@ import org.eclipse.jgit.diff.RawText
 import org.eclipse.jgit.diff.RawTextComparator
 import org.eclipse.jgit.lib.ProgressMonitor
 import org.eclipse.jgit.lib.Repository
-import org.eclipse.jgit.storage.file.FileRepositoryBuilder
 import org.eclipse.jgit.transport.RefSpec
 import org.eclipse.jgit.transport.SshTransport
 import org.eclipse.jgit.transport.URIish
@@ -117,9 +117,10 @@ class GitService(context: Context) {
 
     // ── 状态 ──
 
-    suspend fun getStatus(projectPath: String): GitStatus = withContext(Dispatchers.IO) {
+    suspend fun getStatus(projectPath: String): GitResult<GitStatus> = withContext(Dispatchers.IO) {
         try {
-            val repo = openRepo(projectPath) ?: return@withContext GitStatus.NOT_A_REPOSITORY
+            val repo = openRepo(projectPath)
+                ?: return@withContext GitResult.Success(GitStatus.NOT_A_REPOSITORY)
             repo.use {
                 val git = Git(repo)
                 val branch = repo.branch
@@ -137,18 +138,22 @@ class GitService(context: Context) {
                 status.missing.forEach { unstaged.add(GitFileStatus(it, FileStatus.DELETED)) }
                 status.conflicting.forEach { unstaged.add(GitFileStatus(it, FileStatus.MODIFIED)) }
 
-                GitStatus(
-                    isRepository = true,
-                    branch = branch,
-                    staged = staged.sortedBy { it.path },
-                    unstaged = unstaged.sortedBy { it.path },
-                    untracked = untracked,
-                    hasChanges = staged.isNotEmpty() || unstaged.isNotEmpty() || untracked.isNotEmpty()
+                GitResult.Success(
+                    GitStatus(
+                        isRepository = true,
+                        branch = branch,
+                        staged = staged.sortedBy { it.path },
+                        unstaged = unstaged.sortedBy { it.path },
+                        untracked = untracked,
+                        hasChanges = staged.isNotEmpty() || unstaged.isNotEmpty() || untracked.isNotEmpty()
+                    )
                 )
             }
+        } catch (error: CancellationException) {
+            throw error
         } catch (e: Exception) {
             Timber.tag(TAG).w(e, "Failed to get status")
-            GitStatus.NOT_A_REPOSITORY
+            GitResult.Error(e.message ?: Strings.git_error_load_failed.str())
         }
     }
 
@@ -789,12 +794,7 @@ class GitService(context: Context) {
     // ── 内部工具方法 ──
 
     private fun openRepo(projectPath: String): Repository? {
-        val gitDir = File(projectPath, ".git")
-        if (!gitDir.exists()) return null
-        return FileRepositoryBuilder()
-            .setGitDir(gitDir)
-            .readEnvironment()
-            .build()
+        return GitRepositoryOpener.open(projectPath)
     }
 
     private fun <T> notARepo(): GitResult<T> = GitResult.Error("Not a Git repository")

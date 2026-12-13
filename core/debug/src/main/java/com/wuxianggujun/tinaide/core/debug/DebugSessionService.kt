@@ -84,7 +84,8 @@ class DebugSessionService internal constructor(
 
     private val stopRegex = Regex("""(?im)^\s*Process\s+\d+\s+stopped\b""")
     private val launchRegex = Regex("""(?im)^\s*Process\s+\d+\s+launched\b""")
-    private val exitRegex = Regex("""(?im)^\s*Process\s+\d+\s+exited\b""")
+    // A pipe read may end at "exited" or in the middle of the numeric status.
+    private val exitRegex = Regex("""(?im)^[ \t]*Process[ \t]+\d+[ \t]+exited\b[^\r\n]*(?:\r?\n|\r)""")
     private val errorLineRegex = Regex("""(?im)^\s*error:\s*(.+)\s*$""")
 
     init {
@@ -496,7 +497,10 @@ class DebugSessionService internal constructor(
             if (sessionId != sid || debugger !== dbg || _state.value !== pause) return
             val frames = parseBacktrace(btOutput)
             val first = frames.firstOrNull { it.id == 0 }?.sourceLocation()
-            val stopped = if (pause.location == null && first != null) pause.copy(location = first) else pause
+            val reason = if (pause.reason != PauseReason.ENTRY && btOutput.contains("stop reason =", ignoreCase = true)) {
+                parsePauseReason(btOutput)
+            } else pause.reason
+            val stopped = pause.copy(location = first ?: pause.location, reason = reason).takeUnless { it == pause } ?: pause
             if (stopped !== pause && !_state.compareAndSet(pause, stopped)) return
             _callStack.value = frames
 
