@@ -1,6 +1,6 @@
 # TinaIDE Toolchain 构建与同步指南
 
-> 更新日期：2026-12-04
+> 2026-12-14 复核了主工程的资产分层、检出和校验命令。
 
 ## 目标
 
@@ -12,7 +12,7 @@
 - `clang-format`
 - `lld` / `ld.lld`
 - 常用 `llvm-*`
-- 可选构建工具：`cmake`、`ninja`、`make`
+- 构建工具：`cmake`、`ninja`、`make`
 
 当前方案已经完全放弃：
 
@@ -33,22 +33,16 @@
 
 ## 当前产物模型
 
-当前工具链资产分成两层：
+一般开发者先执行 `git lfs pull` 取回当前提交的资产，按[快速开始](快速开始.md)准备宿主 CMake。以下容器步骤供需要重建 Android 工具链的维护者使用。
 
-1. `tina-toolchain`
-   包含 clang / clangd / lld / llvm-*，以及可选的 cmake / ninja / make
-2. `android-sysroot`
-   单独作为 ABI 资产包放在 `app/src/<abi>/assets/android-sysroot/`
+| 资产 | 当前内容 | 何时使用 |
+| --- | --- | --- |
+| `tina-toolchain` 的 `base` | tina-toolchain 0.2.4 的 LLVM 基础归档，已剥离重复的旧 CMake | 首次准备原生环境 |
+| 同一 spec 的 `tools` | Android CMake 4.5.1、CTest、CPack、模块及许可 | 与 base 解压到同一工具链目录 |
+| `android-sysroot` | 按 ABI 和 profile 选择的 Android 头文件与库 | 单独校验和安装 |
+| `native-debugger` | Android LLDB 独立归档 | 第一次原生调试时校验和提取 |
 
-`current.properties` 负责声明当前 ABI 需要的：
-
-- `version`
-- `arch`
-- `full` 或 `base`
-- 可选 `tools`
-- 可选 `sha256`
-
-运行时仅接受 `.tar.xz` 归档。
+两种 ABI 的 `tina-toolchain/current.properties` 都使用 `base + tools`，声明 `version`、`arch`、`cmakeVersion` 和 `sha256`。归档使用 `.tar.xz`。更新独立 CMake 层时需同时核对基础包和工具包的哈希。LLDB 与 [vcpkg](vcpkg.md) 各自维护运行资产。
 
 ## 准备构建容器
 
@@ -172,6 +166,20 @@ $hostCmake = "$PWD/build/cmake/host/cmake-4.5.1-windows-x86_64/bin/cmake.exe"
 $hostNinja = "D:/Programs/Android/Sdk/cmake/3.22.1/bin/ninja.exe"
 py -3 tools/cmake/build_android.py --ndk $ndk --abi arm64-v8a --cmake $hostCmake --ninja $hostNinja --build-dir build/cmake/android-arm64-v4.5.1 --install-dir build/cmake/install-arm64
 py -3 tools/cmake/build_android.py --ndk $ndk --abi x86_64 --cmake $hostCmake --ninja $hostNinja --build-dir build/cmake/android-x86_64-v4.5.1 --install-dir build/cmake/install-x86_64
+```
+
+#### 为 tools 层准备 Ninja 和 GNU Make
+
+在 Linux 构建环境中运行 [build-android-tools.sh](../scripts/build-android-tools.sh)，分别传入 `--arch aarch64`、`--arch x86_64`，指定 `--api 28`、`--host-toolchain` 和独立的 `--install-dir`。脚本使用 `ANDROID_NDK_HOME`，设置 `REBUILD_TOOLS=1` 可重新构建，`STRIP_TOOLS_BINARIES=1` 可裁剪符号。交叉链接参数包含 `-Wl,-z,max-page-size=16384`。GNU Make 的 `src/job.c` 在 Android 上缺少 PATH 时使用系统目录。对应源码如下。
+
+| 归档 | SHA-256 |
+| --- | --- |
+| [Ninja 1.11.1](https://github.com/ninja-build/ninja/archive/refs/tags/v1.11.1.tar.gz) | `31747ae633213f1eda3842686f83c2aa1412e0f5691d1c14dbbcc67fe7400cea` |
+| [GNU Make 4.4.1](https://ftp.gnu.org/gnu/make/make-4.4.1.tar.gz) | `dd16fb1d67bfab79a72f5e8390735c49e3e8e70b4945a15ab1f81ddb78658fb3` |
+
+将各架构的 `bin/ninja`、`bin/make`、`share/licenses/ninja/COPYING` 和 `share/licenses/make/COPYING` 按原相对路径放入上一步的对应安装目录。打包前会检查五个可执行文件的 ELF 架构和每个 LOAD 段的 16 KB 对齐。安装器先解压 base，再解压 tools，用新文件覆盖基础包中的旧 Ninja 和 Make。tools 哈希变化会更新安装指纹。这个检查只覆盖这五个工具。
+
+```powershell
 py -3 tools/cmake/package_android.py --abi arm64 --install-dir build/cmake/install-arm64 --output-dir build/cmake/release
 py -3 tools/cmake/package_android.py --abi x86_64 --install-dir build/cmake/install-x86_64 --output-dir build/cmake/release
 ```
@@ -263,7 +271,7 @@ pwsh ./tools/sync-tina-toolchain-assets.ps1 `
 同步完资产后，至少跑一次：
 
 ```bash
-./gradlew :app:verifyTinaToolchainAssets
+./gradlew :app:verifyTinaToolchainAssets --no-daemon --console=plain
 ```
 
 这个任务会校验：
@@ -273,7 +281,7 @@ pwsh ./tools/sync-tina-toolchain-assets.ps1 `
 - `full` / `base` / `tools` 是否都是 `.tar.xz`
 - `sha256` 是否包含对应条目
 
-如果报错，优先按报错提示重新执行 `sync-tina-toolchain-assets.ps1 -Clean`。
+如果报错，先核对当前提交的 LFS 文件、spec 文件名与哈希。只有本次确实在替换资产时才按上一节重新同步。
 
 ## 运行时落点
 

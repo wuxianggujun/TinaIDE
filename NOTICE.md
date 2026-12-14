@@ -72,6 +72,14 @@ CMake 采用 **BSD-3-Clause**，与 GPL-3.0 兼容；原文见
 源码版本、下载校验与 Android 适配记录见
 [`docs/licensing/cmake-runtime-review.md`](docs/licensing/cmake-runtime-review.md)。
 
+### Android 构建工具
+
+工具层同时包含 [Ninja 1.11.1](https://github.com/ninja-build/ninja/tree/v1.11.1)（Apache-2.0）和
+[GNU Make 4.4.1](https://ftp.gnu.org/gnu/make/make-4.4.1.tar.gz)（GPL-3.0-or-later）。
+原始许可文本随包存放在 `share/licenses/ninja/COPYING` 和 `share/licenses/make/COPYING`。
+GNU Make 的 Android 路径适配见 [构建脚本](scripts/build-android-tools.sh)，
+源码校验值及构建方法见[工具链指南](docs/toolchain-build-guide.md)。
+
 ### 独立 Android LLDB 21.1.8
 
 arm64 与 x86_64 APK 还包含按需解压的 **LLDB / lldb-server / liblldb** 和 Clang resource headers。
