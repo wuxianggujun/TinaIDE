@@ -32,6 +32,7 @@ internal object VcpkgCMakeIntegration {
         parallelJobs: Int = 1,
         managedInstallationRoot: File? = null,
         runtimeRoot: File? = null,
+        installDependencies: Boolean = true,
     ): Plan? {
         val config = VcpkgProjectSettings.from(arguments)
         if (!config.enabled) return null
@@ -39,10 +40,12 @@ internal object VcpkgCMakeIntegration {
             throw VcpkgException(Strings.vcpkg_invalid_mode)
         }
         if (androidAbi !in setOf("arm64-v8a", "x86_64")) throw VcpkgException(Strings.vcpkg_invalid_cli)
+        val manifestMode = config.mode == VcpkgProjectSettings.MANIFEST
+        // An empty manifest needs no vcpkg toolchain or installed directory.
+        if (manifestMode && !installDependencies) return null
         val root = runtimeRoot?.canonicalFile ?: throw VcpkgException(Strings.vcpkg_root_required)
         val toolchain = File(root, "scripts/buildsystems/vcpkg.cmake")
         if (!toolchain.isFile) throw VcpkgException(Strings.vcpkg_toolchain_missing)
-        val manifestMode = config.mode == VcpkgProjectSettings.MANIFEST
         val installed = managedInstallationRoot?.canonicalFile ?: throw VcpkgException(Strings.vcpkg_root_required)
         val triplet = config.targetTriplet(androidAbi)
         val passthrough = VcpkgProjectSettings.stripManagedArguments(arguments)
@@ -79,7 +82,7 @@ internal object VcpkgCMakeIntegration {
         if (!integrationDir.isDirectory && !integrationDir.mkdirs()) throw VcpkgException(Strings.vcpkg_write_failed)
         val nativeToolchain = File(integrationDir, "native-toolchain.cmake")
         writeIfChanged(nativeToolchain, toolchainContents)
-        val installCommand = if (manifestMode) {
+        val installCommand = if (manifestMode && installDependencies) {
             if (!File(projectDir, "vcpkg.json").isFile) throw VcpkgException(Strings.vcpkg_manifest_required)
             val executable = File(root, "vcpkg")
             validateExecutable(executable, androidAbi)
@@ -102,7 +105,7 @@ internal object VcpkgCMakeIntegration {
                 "--x-wait-for-lock",
             )
         } else {
-            if (!File(installed, triplet).isDirectory) throw VcpkgException(Strings.vcpkg_prebuilt_missing)
+            if (!manifestMode && !File(installed, triplet).isDirectory) throw VcpkgException(Strings.vcpkg_prebuilt_missing)
             emptyList()
         }
         return Plan(

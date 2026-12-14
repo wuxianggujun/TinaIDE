@@ -4,12 +4,14 @@ import com.wuxianggujun.tinaide.core.packages.VcpkgRuntime
 import java.io.File
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import org.json.JSONObject
 
 /** vcpkg versioning needs Git objects even when the catalog was obtained as a source archive. */
 internal object VcpkgGitBootstrap {
     private val mutex = Mutex()
-    suspend fun prepare(runtime: VcpkgRuntime, project: File, execute: suspend (List<String>) -> Unit) = mutex.withLock {
+    suspend fun prepare(runtime: VcpkgRuntime, baseline: String?, execute: suspend (List<String>) -> Unit) = mutex.withLock {
+        // Ordinary manifests use the extracted ports tree directly, including on a cold start.
+        if (baseline == null) return@withLock
+        require(baseline.matches(Regex("[0-9a-f]{40}")))
         val revision = runtime.root.name
         require(revision.matches(Regex("[0-9a-f]{40}")))
         val git = File(runtime.environment.getValue("PATH"), "git").absolutePath
@@ -25,16 +27,10 @@ internal object VcpkgGitBootstrap {
             run("reset", "--mixed", "FETCH_HEAD")
             ready.writeText(revision, Charsets.UTF_8)
         }
-        val manifest = File(project, "vcpkg.json")
-        require(manifest.length() <= 1024 * 1024)
-        val baseline = JSONObject(manifest.readText(Charsets.UTF_8)).optString("builtin-baseline")
-        if (baseline.isNotBlank()) {
-            require(baseline.matches(Regex("[0-9a-f]{40}")))
-            val marker = File(runtime.root, ".git/tina-baseline-$baseline")
-            if (baseline != revision && !marker.exists()) {
-                run("fetch", "--filter=blob:none", "--depth=1", "origin", baseline)
-                marker.writeText(baseline, Charsets.UTF_8)
-            }
+        val marker = File(runtime.root, ".git/tina-baseline-$baseline")
+        if (baseline != revision && !marker.isFile) {
+            run("fetch", "--filter=blob:none", "--depth=1", "origin", baseline)
+            marker.writeText(baseline, Charsets.UTF_8)
         }
     }
 }

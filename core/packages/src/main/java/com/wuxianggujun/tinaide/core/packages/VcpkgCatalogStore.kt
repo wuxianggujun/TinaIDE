@@ -63,7 +63,7 @@ class VcpkgCatalogStore internal constructor(
             val previous = cached ?: readBundled()
             val revision = source.latestRevision()
             requireRevision(revision)
-            val selected = if (revision == cached?.revision) previous else {
+            val selected = if (revision == cached?.revision && sourcesReady(revision)) previous else {
                 prepareRevision(revision, previous.archiveSha256.takeIf { revision == previous.revision }, onProgress)
             }
             collectOldRevisions(selected.revision)
@@ -71,17 +71,17 @@ class VcpkgCatalogStore internal constructor(
         }
     }
 
-    /** Installs the selected immutable source revision without making an unrelated network update. */
-    suspend fun ensureSources(onProgress: (Long, Long) -> Unit = { _, _ -> }): File = withContext(Dispatchers.IO) {
+    /** Build-time preparation only uses the selected local snapshot or its APK copy. */
+    suspend fun ensureSources(): File = withContext(Dispatchers.IO) {
         mutex.withLock {
             removeAbandonedStaging()
             val catalog = readLocal()
             val root = sourceRoot(catalog.revision)
-            if (!File(root, ".tina-source-ready").isFile) {
+            if (!sourcesReady(catalog.revision)) {
                 check(directory.isDirectory || directory.mkdirs())
                 val staging = Files.createTempDirectory(directory.toPath(), ".sources-").toFile()
                 try {
-                    val (archive, _) = obtainArchive(catalog.revision, catalog.archiveSha256, staging, onProgress)
+                    val (archive, _) = obtainArchive(catalog.revision, catalog.archiveSha256, staging)
                     val extracted = File(staging, "extracted")
                     extractSources(archive, extracted, staging)
                     val prepared = File(extracted, "vcpkg-${catalog.revision}")
@@ -89,6 +89,7 @@ class VcpkgCatalogStore internal constructor(
                     File(prepared, ".tina-source-ready").writeText(catalog.revision, Charsets.UTF_8)
                     check(root.parentFile!!.isDirectory || root.parentFile!!.mkdirs())
                     currentCoroutineContext().ensureActive()
+                    if (root.exists()) Files.move(root.toPath(), File(staging, "incomplete").toPath())
                     Files.move(prepared.toPath(), root.toPath())
                 } finally {
                     if (!staging.deleteRecursively()) Timber.tag("VcpkgCatalog").w("Could not remove source staging directory")
@@ -100,6 +101,14 @@ class VcpkgCatalogStore internal constructor(
     }
 
     private fun sourceRoot(revision: String): File = File(directory, "sources/$revision")
+
+    private fun sourcesReady(revision: String): Boolean {
+        val root = sourceRoot(revision)
+        val ready = File(root, ".tina-source-ready")
+        return ready.isFile && ready.length() == revision.length.toLong() &&
+            ready.readText(Charsets.UTF_8) == revision && File(root, ".vcpkg-root").isFile &&
+            File(root, "scripts/buildsystems/vcpkg.cmake").isFile && File(root, "ports").isDirectory
+    }
 
     private fun collectOldRevisions(current: String) {
         try {
@@ -139,7 +148,7 @@ class VcpkgCatalogStore internal constructor(
         check(directory.isDirectory || directory.mkdirs())
         val staging = Files.createTempDirectory(directory.toPath(), ".catalog-").toFile()
         try {
-            val (_, hash, ports) = obtainArchive(revision, expectedHash, staging, progress, collectPorts = true)
+            val (_, hash, ports) = obtainArchive(revision, expectedHash, staging, onlineUpdate = true, progress = progress)
             val snapshot = VcpkgCatalogSnapshot(revision, hash, ports)
             // Only metadata is materialized while browsing. Full source extraction happens at installation.
             val next = File(staging, "catalog.json").apply { writeText(encode(snapshot), Charsets.UTF_8) }
@@ -154,13 +163,13 @@ class VcpkgCatalogStore internal constructor(
     private data class VerifiedArchive(val file: File, val hash: String, val ports: List<VcpkgPort>)
 
     private suspend fun obtainArchive(revision: String, expectedHash: String?, staging: File,
-        progress: (Long, Long) -> Unit, collectPorts: Boolean = false): VerifiedArchive {
+        onlineUpdate: Boolean = false, progress: (Long, Long) -> Unit = { _, _ -> }): VerifiedArchive {
         val archive = File(directory, "archives/$revision.tar.gz")
         if (archive.isFile) {
             try {
                 val hash = hashArchive(archive)
                 if (expectedHash == null || hash == expectedHash) {
-                    val ports = validateArchive(archive, revision, collectPorts)
+                    val ports = validateArchive(archive, revision, collectPorts = onlineUpdate)
                     return VerifiedArchive(archive, hash, ports)
                 }
             } catch (cancelled: CancellationException) {
@@ -185,25 +194,26 @@ class VcpkgCatalogStore internal constructor(
                         if (copied > SOURCE_LIMITS.maxArchiveBytes) throw VcpkgException(Strings.vcpkg_download_invalid)
                         output.write(buffer, 0, count)
                     }
-                    progress(copied, copied)
                 }
             }
             val hash = hashArchive(next)
             if (hash != bundled.archiveSha256 || expectedHash != null && hash != expectedHash) {
                 throw VcpkgException(Strings.vcpkg_download_invalid)
             }
-            val ports = validateArchive(next, revision, collectPorts)
+            val ports = validateArchive(next, revision, collectPorts = onlineUpdate)
             check(archive.parentFile!!.isDirectory || archive.parentFile!!.mkdirs())
             operation.ensureActive()
             atomicReplace(next, archive)
             return VerifiedArchive(archive, hash, ports)
         }
+        // A user-selected revision must not silently change, or trigger a download during a build.
+        if (!onlineUpdate) throw VcpkgException(Strings.vcpkg_local_revision_missing)
         lateinit var verified: VerifiedArchive
         source.download(revision, next, progress) { downloaded ->
             val hash = hashArchive(downloaded)
             if (expectedHash != null && hash != expectedHash) throw VcpkgException(Strings.vcpkg_download_invalid)
             // Keep validation in the endpoint retry loop, and never cache a rejected candidate.
-            val ports = validateArchive(downloaded, revision, collectPorts)
+            val ports = validateArchive(downloaded, revision, collectPorts = true)
             verified = VerifiedArchive(archive, hash, ports)
         }
         check(archive.parentFile!!.isDirectory || archive.parentFile!!.mkdirs())

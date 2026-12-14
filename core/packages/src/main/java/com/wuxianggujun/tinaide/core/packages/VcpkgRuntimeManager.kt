@@ -99,7 +99,7 @@ class VcpkgRuntimeManager(private val context: Context) {
             }
             // Upgrade scripts in existing verified runtimes without downloading the tools again.
             VcpkgToolScripts.write(runtime, runtime, REQUIRED)
-            val root = VcpkgCatalogStore(context).ensureSources(progress)
+            val root = VcpkgCatalogStore(context).ensureSources()
             val cli = File(root, "vcpkg")
             val expectedHash = manifest.getString("cliSha256")
             if (!cli.isFile || sha256(cli.readBytes()) != expectedHash) {

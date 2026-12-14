@@ -2,6 +2,7 @@ package com.wuxianggujun.tinaide.core.packages
 
 import android.app.Application
 import com.google.common.truth.Truth.assertThat
+import com.wuxianggujun.tinaide.core.i18n.Strings
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.security.MessageDigest
@@ -61,6 +62,31 @@ class VcpkgCatalogStoreTest {
         assertThat(source.calls).isEqualTo(0)
         assertThat(opens).isEqualTo(1)
         assertThat(File(root, "archives/$newRevision.tar.gz").readBytes()).isEqualTo(archive)
+    }
+
+    @Test fun missingOrDamagedUpdatedArchiveRequiresExplicitUpdateAndNeverChangesRevision() = runTest {
+        val root = temporary.newFolder()
+        val source = Source(newRevision)
+        val store = VcpkgCatalogStore(root, { seed.inputStream() }, source, { error("Wrong revision") })
+        store.update()
+        val archive = File(root, "archives/$newRevision.tar.gz")
+        for (damage in listOf(false, true)) {
+            if (damage) archive.writeText("broken") else check(archive.delete())
+            val before = source.calls
+            val error = runCatching { store.ensureSources() }.exceptionOrNull() as VcpkgException
+            assertThat(error.messageResource).isEqualTo(Strings.vcpkg_local_revision_missing)
+            assertThat(source.calls).isEqualTo(before)
+            assertThat(store.readLocal().revision).isEqualTo(newRevision)
+            store.update()
+            assertThat(source.calls).isEqualTo(before + 2)
+        }
+        val prepared = store.ensureSources()
+        val script = File(prepared, "scripts/buildsystems/vcpkg.cmake")
+        check(script.delete())
+        val before = source.calls
+        assertThat(store.ensureSources()).isEqualTo(prepared)
+        assertThat(script.isFile).isTrue()
+        assertThat(source.calls).isEqualTo(before)
     }
 
     @Test fun invalidBundledSourcesFailWithoutDownloadingOrPublishing() = runTest {
