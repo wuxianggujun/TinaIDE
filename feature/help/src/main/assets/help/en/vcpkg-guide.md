@@ -2,6 +2,14 @@
 
 TinaIDE's vcpkg integration targets Android-native CMake projects. For the complete add, link, build, and run workflow, start the continuous C++ practical course from the Tutorials tab. This page explains states, modes, and troubleshooting.
 
+## Why do I see a progress bar?
+
+TinaIDE ships a prebuilt Android vcpkg executable, helper tools and a snapshot of the port recipes. Local verification and extraction show progress. The libraries described by those recipes have their own source archives.
+
+- The wizard creates `{ "dependencies": [] }`. With only this field, no extra configuration and no previous installation, the build skips vcpkg installation.
+- Other fields, a `vcpkg-configuration.json` file or removing the last installed dependency can still require the CLI to reconcile the project.
+- Ordinary manifests use the extracted ports tree directly. If the log mentions a Git history download, check whether the project pins a baseline.
+
 ## States and boundaries
 
 - **In manifest**: a dependency name is recorded in the selected project's `vcpkg.json`; it has not necessarily been downloaded or installed.
@@ -19,7 +27,7 @@ TinaIDE's vcpkg integration targets Android-native CMake projects. For the compl
 
 The market catalog is a set of browsable candidates, not a promise that each library has been built for the current Android ABI. Filtering uses upstream `supports` declarations and static-linking conditions; packages without declared restrictions can also appear. Features, transitive dependencies, or extra build tools may still be incompatible. Remove or adjust unavailable dependencies already in a manifest instead of mixing in Linux or Windows binaries.
 
-Refresh rereads the local catalog. **Download / update catalog** fetches new metadata; it does not edit manifests, upgrade installed libraries, or replace APK-bundled tools. The vcpkg CLI, helper tools, and complete source archive for the bundled ports revision ship in the APK. First use verifies and extracts them; later use reuses them without downloading or rebuilding vcpkg itself. Dependency libraries are compiled with the selected toolchain. Missing library sources, Git objects, a specific baseline, or a user-requested ports update may still require network access.
+Refresh rereads the local catalog. **Download / update catalog** fetches new metadata; it does not edit manifests, upgrade installed libraries, or replace APK-bundled tools. Once prepared, the tools are reused locally. Dependency libraries are compiled with the selected toolchain. Missing library sources, Git objects, a specific baseline, or a user-requested ports update may still require network access.
 
 For slow GitHub connections, configure a GitHub proxy from the top-right of Market. A basic HTTP download proxy may not support Git smart HTTP. Active tasks keep their startup configuration; cancel and retry after changing it. A failed or cancelled update keeps the previous catalog available.
 

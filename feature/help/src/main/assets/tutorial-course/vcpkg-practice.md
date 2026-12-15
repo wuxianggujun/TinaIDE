@@ -2,7 +2,7 @@
 
 前置：[CMake 目标与库](cmake-practice.md)。点击 **创建／继续本章项目**，自动准备独立的 `tina_course_07_vcpkg`，运行目标为 `native_lab`。新工程的清单已声明 fmt，CMake 已链接它，`main.cpp` 已实际使用它输出，不需要手工新建文件或补初始化代码。
 
-创建只准备本地文件，不联网下载。首次运行会按清单安装依赖；缺少包源码或 Git 对象时需要网络。**继续已有工程不会重写你的源码和清单**。
+创建项目只写入本地文件。与向导默认的空清单不同，本章已声明 `fmt`。首次运行时，TinaIDE 会按需解压随包提供的预编译 vcpkg 工具，再安装依赖。本地校验和解压也会显示进度。缺少 fmt 等库的源码或指定版本的 Git 对象时才需要联网获取。**继续已有工程不会重写你的源码和清单**。
 
 ## 先运行完整基线
 
@@ -53,7 +53,7 @@ int main() {
 
 若之前已经创建过本章项目，续开会保留原文件。打开根目录 `vcpkg.json`：如果内容是 `"dependencies": []`，在市场为**这个项目**添加 fmt，或将依赖列表改为 `"dependencies": ["fmt"]` 后保存，再运行；其他字段和源码保留。
 
-`All requested packages are currently installed` 只针对清单里实际声明的包。空清单也会立即显示这句话，随后 `find_package(fmt)` 仍然会失败；它不是 fmt 已安装的证据。不要删除项目、复制电脑上的库或手写安装路径。
+如果清单只有 `{ "dependencies": [] }`，项目没有额外的 `vcpkg-configuration.json`，也没有旧的安装内容，构建会跳过 vcpkg 安装。此时看不到安装进度是正常的。即使日志中出现 `All requested packages are currently installed`，也只说明已声明的依赖得到满足。若清单缺少 fmt，`find_package(fmt)` 仍可能失败。先核对当前项目和 ABI 的安装记录，保留原工程和源码。
 
 ## 自己完成依赖闭环
 

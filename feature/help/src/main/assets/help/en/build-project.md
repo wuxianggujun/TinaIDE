@@ -8,6 +8,8 @@ Save, select a run configuration, build, check success, then run. Native CMake r
 
 On failure read the first relevant error in **Build log**. Language-server diagnostics may lag. Old terminal output is not evidence that the latest build ran. Check saved files, the selected target, and the build result.
 
+**Build Log** is a read-only editor. Search for the first error, toggle wrapping, copy a selection or tap a recognized compiler diagnostic to open the source location in this project. Scrolling up or selecting text pauses automatic following. For unexpected results, try the [breakpoint exercise](debug-guide.md).
+
 - CMake supports Debug, Release, RelWithDebInfo, and MinSizeRel.
 - Console executables use terminal output. Configure arguments, environment, and working directory there.
 - SDL2/SDL3 libraries need the matching host and entry point. SDL3 callbacks retain `SDL_main.h` in exactly one implementation file.

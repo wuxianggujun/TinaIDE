@@ -28,7 +28,7 @@ py tools/checks/check_documentation.py
 
 The check validates:
 
-- local Markdown links across `docs/`, both root READMEs, and App help assets;
+- local Markdown links and quoted HTML `<img src>` paths in `docs/`, both root READMEs, and in-app help and tutorial assets;
 - inline repository paths in current fact documents, plus known source paths left behind after module moves;
 - one-to-one registration between `HelpRepository`, default help assets, and `help/en/*.md`;
 - `minSdk`, `targetSdk`, and `compileSdk` facts in both root READMEs and the documentation status against `app/build.gradle.kts`;

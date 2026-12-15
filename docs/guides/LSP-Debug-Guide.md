@@ -6,6 +6,8 @@
 > 编排入口位于 `core/editor-lsp/`（`LspEditorManager`、`CMakeLanguageServiceSession`、`MakeLanguageServiceSession`）；
 > clangd 会话与连接提供者位于 `core/lsp/`；插件 LSP 位于 `core/plugin/`。
 
+需要**给 C++ 程序打断点、查看变量或单步执行**时，直接看[原生 LLDB 实战](Native-Debug-Walkthrough.md)。本文用于排查编辑器语言服务。
+
 ## 目标
 
 当补全 / 悬停 / 诊断 / 跳转不工作时，用最短路径定位问题发生在：

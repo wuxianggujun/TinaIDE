@@ -2,10 +2,14 @@
 
 > 最后人工核验：2026-09-09
 >
+> 2026-12-14 局部复核了工作树使用规则、编辑器与 AI 源码目录。
+>
 > 本文档供所有开发者和 AI 助手参考。精简版关键约束，详细设计文档见 `docs/` 目录。
 > 协作规则的唯一事实源是根目录 `AGENTS.md`；本文与 `AGENTS.md` 或当前构建配置冲突时以后者为准。
 
 ---
+
+默认在当前工作树开发、排错、验证和合并。只有用户在当前任务明确要求新建 Git 工作树时才创建。切换分支前先保护未提交修改。
 
 ## 1. 项目结构
 
@@ -14,6 +18,8 @@ app/                    ← 应用壳（Activity 启动、DI 装配、ProGuard �
 build-logic/            ← Gradle Convention Plugins
 core/                   ← 基础模块（common, config, i18n, model, network, lsp, git, plugin, ...）
 feature/                ← 功能模块（editor, terminal, settings, viewer, workspace, ...）
+editor-kit/             ← TinaEditor 子模块，六个模块由主工程映射使用
+ai/                     ← AI 库源码，宿主通过 :ai:chat 集成
 external/               ← 第三方 submodule / 本地依赖（termux-proot, tina-android-tree-sitter, ...）
 server/                 ← 公开占位说明；私有后端不随开源仓库分发
 docs/                   ← 设计文档

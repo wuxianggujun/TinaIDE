@@ -19,7 +19,7 @@ The wizard has two steps:
 
 Common options include project name, C++ standard, and the Native API level for NDK templates.
 
-CMake templates also offer **Use built-in vcpkg**, off by default. Enabling it creates an empty `vcpkg.json` and enables managed integration; an existing template manifest is preserved. Creation does not download libraries. Add dependencies through **Market → vcpkg** and declare their CMake linkage afterwards. Existing projects can also enable integration when adding a dependency in the market. Follow [Using vcpkg with CMake](vcpkg-guide.md) for a complete example.
+CMake templates also offer **Use built-in vcpkg**, off by default. Enabling it creates an empty `vcpkg.json` and enables managed integration; an existing template manifest is preserved. Creation does not download libraries. Add dependencies through **Market → vcpkg** and declare their CMake linkage afterwards. Existing projects can also enable integration when adding a dependency in the market. A fresh project with only the wizard’s empty dependency list, no extra configuration and no installed content builds directly with native CMake. See [vcpkg](vcpkg-guide.md) for details on local extraction and downloads.
 
 ## Source location and file access
 

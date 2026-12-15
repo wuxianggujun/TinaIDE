@@ -72,6 +72,33 @@ TinaIDE 的调试能力以 **LLDB** 为核心。native 构建直接调试 Androi
 5. 程序先停在 `main` 入口。点击 **继续** 执行到自己的断点，然后在调试面板查看 **变量 / 调用栈 / 控制台**。
 6. 用 **单步跳过 / 单步进入 / 单步跳出** 跟踪执行，完成后点击 **停止**。
 
+## 练习：为什么 7 和 8 的平均数打印成了 7.0？
+
+新建 **CMake Executable**，选择 **Debug**，将下面的代码放入 `src/main.cpp`。这里只用标准库。
+
+```cpp
+#include <cstdio>
+
+double average(int a, int b) {
+    double result = (a + b) / 2;
+    return result;
+}
+
+int main() {
+    int a = 7;
+    int b = 8;
+    double value = average(a, b);
+    std::printf("Average: %.1f\n", value);
+    return 0;
+}
+```
+
+1. 运行后读到 `Average: 7.0`。点第 5 行 `return result;` 的行号加断点，此时上一行的赋值已经执行。
+2. 启动调试，从 `main` 继续到断点。在变量页查看 `a = 7`、`b = 8` 和 `result = 7`。切到调用栈查看 `average` 的调用方。
+3. 停止调试，把第 4 行的 `2` 改为 `2.0`。再次运行应显示 `Average: 7.5`。重新调试到相同位置，`result` 现在是 `7.5`。
+
+原代码先用两个整数相除，舍去小数后再赋给 `double`。改变除数类型可以让除法本身保留小数。
+
 ## 适合用调试器解决的问题
 
 当前最适合用调试器排查的典型问题包括：

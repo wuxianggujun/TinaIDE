@@ -3,42 +3,64 @@
 [![License: GPL v3](https://img.shields.io/badge/License-GPL%20v3-blue.svg?style=flat-square)](LICENSE)
 [![爱发电](https://img.shields.io/badge/%E7%88%B1%E5%8F%91%E7%94%B5-%E6%94%AF%E6%8C%81%E5%BC%80%E6%BA%90-946ce6?style=flat-square)](https://ifdian.net/a/wuxianggujun)
 
-> 最后人工核验：2026-09-09
->
-> 运行在 Android 设备上的 C/C++ IDE，默认使用 `native tina-toolchain + Android sysroot`；可选提供自研 Linux distro / PRoot 环境。
->
-> 自 `0.18.29` 起，本项目以 **GPL-3.0-or-later** 分发，详见 [许可证](#许可证)。
+**在 Android 手机和平板上编写、运行和调试 C++。** TinaIDE 是开源的 C/C++ IDE，内置 Clang、CMake、clangd 和 LLDB。你可以在同一台设备上从新建项目一直做到断点调试。
 
-[English](README_EN.md)
+[下载 APK](https://github.com/wuxianggujun/TinaIDE/releases) · [快速开始](docs/快速开始.md) · [调试实战](docs/guides/Native-Debug-Walkthrough.md) · [文档中心](docs/README.md) · [English](README_EN.md)
 
----
+[![TinaIDE 在 Android 模拟器上运行 C++，在第 5 行检查变量，修改除数后再次命中断点](image/debugger-preview.gif)](docs/guides/Native-Debug-Walkthrough.md)
 
-TinaIDE 是面向手机和平板的移动端 IDE。运行时按职责分层：
+[12 秒横屏手机模拟器实录](docs/guides/Native-Debug-Walkthrough.md) · [Pixel 7 竖屏](image/phone-editor.jpg) · [Pixel Tablet 调试大图](image/tablet-debugger.jpg) · [验证记录](docs/testing/promo-native-debugger-2026-12-14.md)
 
-- 默认开发链路：内置 `native tina-toolchain`、`Android sysroot`、native clangd/LSP
-- 可选 Linux 环境：基于 `core:linux-distro + PRoot` 的 Ubuntu 24.04 终端与 Linux 工具链路
-- 可选图形桌面（开发中）：基于 `core:linux-desktop` + termux-x11 的 X11 桌面，跑在 `:x11` 独立进程
+## 从一道平均数题开始
 
-这意味着：
+7 和 8 的平均数为什么打印成了 `7.0`？下载 [Average-start.zip](docs/examples/Average-start.zip)，保留 ZIP 格式。在 **项目 → ＋ → 从本地导入** 选择保存位置，点 **选择压缩包**，选中刚下载的文件。
 
-- 基础编译、运行、clangd 补全不再依赖 PRoot
-- PRoot 主要服务终端、Linux 工具、部分插件 / 调试扩展能力
-- X11 桌面是最上面一层可选能力，尚未在真机验证
+从项目列表打开 `Average-start`，用 **Debug** 运行 `Average`。点 `src/main.cpp` 第 5 行 `return result;` 左侧的行号，再点 **调试 → 继续**。程序还没返回，变量窗口里已经能看到 `result = 7`。
 
-## 特性
+| 整数除法 `/ 2` | 浮点除法 `/ 2.0` |
+| --- | --- |
+| ![断点处 result 为 7](image/result-before.jpg) | ![同一断点处 result 为 7.5](image/result-after.jpg) |
 
-- 原生 C/C++ 工具链：内置 `tina-toolchain`，提供 clang / clang++ / clangd 等能力
-- Android sysroot：按 ABI 安装与校验运行时必需的头文件和库
-- 代码智能：native clangd + LSP，支持补全、诊断、按实际可用性展示 Quick Fix、跳转定义、查找引用、重命名与悬浮信息
-- C++ 编译上下文诊断：从编辑器状态栏查看当前文件实际使用的编译数据库、编译器、语言标准、Target、Sysroot、头文件路径、宏和完整参数，并可刷新 clangd 连接
-- 自研编辑器：Tina Editor（Compose + Canvas），支持多标签、增量高亮、会话管理
-- Tree-sitter 高亮：支持 C/C++/CMake 及扩展语言
-- 终端与 Linux 环境：可选 Ubuntu 24.04 rootfs + PRoot 终端
-- Git 集成：状态、提交、分支、拉取、推送、冲突处理、SSH / HTTPS 凭据
-- 文件预览：Markdown、图片、Hex、Diff、大文件文本，JSON 等文本类文件可走文本预览
-- 集成式 AI 助手：聊天、模型、渠道和 MCP 由 TinaIDE 的 `ai/` 模块提供（GPL / AGPL 分发要求见 [许可证](#许可证)）
-- 插件系统：主题、代码片段、LSP / 菜单扩展
-- X11 图形桌面（开发中）：集成 termux-x11 的 Android 原生 X server，在 `:x11` 独立进程运行 Ubuntu 桌面。**尚未在真机验证 XFCE 桌面**
+停止调试，把第 4 行的 `/ 2` 改为 `/ 2.0`。再次运行，输出为 `Average: 7.5`。在同一行暂停，确认 `result` 的值也变成了 `7.5`。可以导入 [Average-fixed.zip](docs/examples/Average-fixed.zip) 对照，或直接[查看示例源码](docs/examples/android-cmake-debug/src/main.cpp)。
+
+## 快速开始
+
+1. Android 9 及以上，在 [Releases](https://github.com/wuxianggujun/TinaIDE/releases) 选择匹配设备的 APK。常见 ARM64 手机和平板选 `arm64-v8a`，x86_64 模拟器选 `x86_64`。
+2. 首次打开时等待内置 Android sysroot 和 Clang 工具链校验、解压。点击安装页左上角的日志图标查看过程。
+3. 从 **项目 → ＋** 选单文件或 **CMake Executable**。编辑 `main.cpp` 并运行。普通终端程序的输出会出现在 **运行输出**。
+4. 宽窗口里 **运行** 右边是 **调试**。窄窗口长按 **运行** 选择 **调试**。首次调试会单独校验和解压内置 LLDB。
+
+### 在 CMake 中使用 vcpkg
+
+创建项目时可勾选 **使用内置 vcpkg**，已有项目也可从 **市场 → vcpkg** 添加依赖。APK 包含 Android 版预编译 CLI、辅助工具、离线目录和 ports 快照。新建的纯空清单不下载第三方库。主动更新目录、首次获取库源码或补齐指定版本的 Git 对象时可能需要网络。
+
+[用 fmt 构建第一个带依赖的项目](feature/help/src/main/assets/tutorial-course/vcpkg-practice.md) · [离线范围与安装模式](docs/vcpkg.md)
+
+## 工作区与学习路线
+
+| 想做的事 | 从这里开始 |
+| --- | --- |
+| 编辑与导航 | 自研 [Tina Editor](editor-kit/) 支持多标签、增量高亮和会话恢复。clangd 提供补全、诊断、跳转、查找引用和重命名。状态栏可检查编译数据库、头文件路径与实际编译参数。 |
+| 调试本机程序 | [原生 LLDB](feature/help/src/main/assets/help/debug-guide.md) 支持断点、单步、变量、调用栈和观察表达式。窗口宽度达到 600 dp 时，可从 **我的 → 设置 → 外观 → 平板侧边栏位置** 切换左右停靠。 |
+| 排查问题 | 安装日志、构建日志和调试控制台复用只读编辑器，支持搜索、换行和选择复制。编译诊断可定位到项目内源码。 |
+| 学习 C++ | [内置课程](feature/help/src/main/assets/help/getting-started.md) 包括 C++、多文件、标准库、RAII、CMake、vcpkg、SDL3 和 AI 模拟练习。中英文正文可离线阅读。 |
+| 管理项目 | Git 支持分支、提交、同步、差异对比和冲突处理。Markdown 和 JSON 可直接编辑。用[只读查看器](docs/guides/File-Viewer-Guide.md)打开图片、大文本和二进制文件。 |
+| 扩展工作区 | 通过[插件](docs/plugins/README.md)添加主题、片段、菜单与语言服务。侧栏内的 TinaIDE AI 支持模型、渠道与 MCP，真实请求需配置提供商。 |
+| 开发图形程序 | 查看 [SDL 和 NativeActivity 指南](docs/game-engine-plugin-sdl.md)了解图形入口与模板。需要 Linux 工具时可选装 Ubuntu 24.04 / PRoot。 |
+
+## 手机和平板上的工作区
+
+在 **Pixel 7 手机模拟器**上，从左侧抽屉打开文件。收起抽屉后，代码占满竖屏宽度。
+
+| 导入两份示例 | 展开文件树 | 编辑修正版 |
+| --- | --- | --- |
+| ![手机项目列表](image/phone-projects.jpg) | ![手机项目抽屉](image/phone-drawer.jpg) | ![手机竖屏打开 main.cpp](image/phone-editor.jpg) |
+
+在 **Pixel Tablet 平板模拟器**上，文件树可以一直展开。下图中 LLDB 停在第 5 行，底部的变量面板显示 `result = 7.5`，右边可以看到项目名和构建产物。
+
+![Pixel Tablet 上的 Average-fixed 调试工作区](image/tablet-debugger.jpg)
+
+[平板项目列表](image/projects.jpg) · [左侧停靠](image/tablet-editor.jpg) · [内置教程](image/tutorials.jpg) · [我的与设置](image/profile.jpg) · [更多截图与日志说明](docs/guides/Native-Debug-Walkthrough.md)
 
 ## 插件、包与 Linux distro Registry
 
@@ -53,95 +75,30 @@ https://github.com/wuxianggujun/TinaIDE-Registry
 `0.18.11+` 客户端从 v3 按 Plugin API 与 `minAppVersion` 选择最高兼容插件版本；旧客户端
 继续读取只包含 `0.17.11 + Plugin API v1` 兼容版本的 v2。市场请求不回退旧的
 `plugins/index.json` / `packages/index.json`；v2/v3 共用同一套不可覆盖的 `.tinaplug` 制品。
-Linux distro manifest 使用独立协议，并按“新鲜缓存 → Registry 多端点 → 过期缓存 →
-内置 asset”回落。Android 主仓库只保留客户端、内置兜底资产和文档口径。
+Linux 发行版目录使用随包 manifest。远程 manifest 和此前的未签名缓存当前停用。安装可选 Ubuntu 环境时仍需获取 rootfs。详见 [Registry 说明](docs/registry/GitHub-Registry.md)。
 
-## 界面预览
+## 从源码构建 APK
 
-<table>
-  <tr>
-    <td align="center"><img src="./image/projects.jpg" alt="项目页" width="220"><br>项目页</td>
-    <td align="center"><img src="./image/marketplace.jpg" alt="市场" width="220"><br>市场</td>
-    <td align="center"><img src="./image/tutorials.jpg" alt="教程" width="220"><br>教程</td>
-  </tr>
-  <tr>
-    <td align="center"><img src="./image/profile.jpg" alt="我的" width="220"><br>我的</td>
-    <td align="center"><img src="./image/code-editor.jpg" alt="代码编辑器" width="220"><br>代码编辑器</td>
-    <td align="center">更多界面持续更新</td>
-  </tr>
-</table>
-
-## 快速开始
-
-### 1. 开发环境
-
-- Android Studio 最新稳定版
-- JDK 17+
-- Git
-- PowerShell 7+（推荐）
-- Docker Desktop（可选，仅维护者重建运行资产时需要）
-
-### 2. 构建 APK
-
-推荐使用仓库脚本：
+普通用户直接安装 APK 即可。贡献者需准备 Android Studio、Android SDK/NDK、JDK 17+、Git LFS、Python 3 和 PowerShell 7。首次检出要包含编辑器和嵌套子模块。
 
 ```powershell
-# 默认构建 arm64 Debug 并安装
+git lfs install
+git clone --recurse-submodules https://github.com/wuxianggujun/TinaIDE.git
+cd TinaIDE
+git lfs pull
+py -3 tools/cmake/install_host.py
 pwsh ./tools/build-apk.ps1 -Install
-
-# 模拟器构建（x86_64）
-pwsh ./tools/build-apk.ps1 -Abi x86 -Install
-
-# Release 构建
-pwsh ./tools/build-apk.ps1 -Variant release
-
-# 所有 ABI 的 Release
-pwsh ./tools/build-apk.ps1 -Variant release -AllAbi
 ```
 
-高级用法可直接调用 Gradle：
-
-```bash
-./gradlew :app:assembleArm64Debug
-./gradlew :app:installArm64Debug
-./gradlew -Ptina.devAbi=x86_64 :app:assembleX86_64Debug
-./gradlew -Ptina.devAbi=x86_64 :app:installX86_64Debug
-./gradlew :app:assembleDebugAllAbi
-./gradlew :app:assembleReleaseAllAbi
-```
-
-### 3. 首次启动
-
-首次启动时，应用会校验并安装默认运行资产：
-
-1. `Android sysroot`
-2. `native tina-toolchain`
-
-完成后即可创建项目并编译 / 运行。
-
-如需 Linux 终端环境，再从设置或工作区入口安装：
-
-1. `Linux distro rootfs`
-2. `PRoot guest toolchain`
-
-详细说明见 [docs/快速开始.md](docs/快速开始.md)。
-
-### 4. 在 CMake 项目中使用 vcpkg
-
-新建 CMake 项目时可勾选 **使用内置 vcpkg**，已有项目也可从 **市场 → vcpkg** 添加依赖时自动启用。工具与安装目录由应用管理，市场按 Android 架构筛选库；依赖需在 CMake 中声明链接并在手机上编译。
-
-完整 `fmt` 示例见 [使用教程](feature/help/src/main/assets/help/vcpkg-guide.md)，应用内的 **教程** 和 vcpkg 市场也可直接打开。
-
-### 5. 按实践路线学习
-
-应用内 **教程** 提供[完整学习路线](feature/help/src/main/assets/help/getting-started.md)：IDE 操作、C++ 基础与多文件、标准库与 RAII、CMake、vcpkg、SDL3 图形、AI 协作模拟练习。课程使用 Android 原生工具链，中英文正文离线提供；帮助页保留参数速查和排错。AI 练习使用静态模拟数据，真实服务由用户在 TinaIDE AI 中配置自己的模型提供商和 API Key。
+模拟器构建使用 `pwsh ./tools/build-apk.ps1 -Abi x86 -Install`。已有工作目录请先执行 `git submodule update --init --recursive` 和 `git lfs pull`。多设备选择、Gradle 命令与常见错误见[快速开始](docs/快速开始.md)。
 
 ## 当前运行时模型
 
 ### 默认开发链路
 
-用于基础编译、运行、LSP：
+默认链路覆盖编译、运行、调试和语言服务。
 
+- `core:debug` 管理随包 LLDB、断点和调试会话
 - `core:ndk` 管理 native toolchain 与 Android sysroot
 - `core:compile` 负责编译策略与运行流程
 - `core:lsp` 提供 native / PRoot / remote clangd 连接
@@ -162,27 +119,7 @@ pwsh ./tools/build-apk.ps1 -Variant release -AllAbi
 
 ### 维护者可选资产重建
 
-只有在维护运行资产时才需要：
-
-```powershell
-# 重建 proot 运行时 / sysroot
-pwsh ./docker/proot-build/build-proot.ps1 -CopyToJniLibs -CopyToAssets
-pwsh ./docker/proot-build/build-proot.ps1 -BuildSysroot
-
-# 默认从 external/termux-proot 源码直接编译 PRoot
-.\gradlew.bat :app:assembleArm64Debug
-
-# 如需临时使用 Docker 预编译产物
-.\gradlew.bat :app:assembleArm64Debug '-Ptina.buildProotFromSource=false'
-
-# 同步 tina-toolchain / sysroot 资产到 app/src/<abi>/assets
-pwsh ./tools/sync-tina-toolchain-assets.ps1 -Abi arm64
-
-# 刷新自研 Linux 发行版 manifest（可选，维护发行版元数据时使用）
-pwsh ./tools/linux-distro/generate-linux-distro-manifest.ps1
-```
-
-当前 `tina-toolchain` 资产由 `app/src/<abi>/assets/tina-toolchain/current.properties` 描述，构建时会执行 `verifyTinaToolchainAssets` 校验。
+日常构建使用当前提交的 Git LFS 资产。需要重建或同步时，请按[工具链指南](docs/toolchain-build-guide.md)分别处理 LLVM、Android CMake 与 sysroot，按[调试器运行时说明](docs/licensing/native-debugger-runtime-review.md)核对 LLDB 归档。
 
 ## Release 注意事项
 
@@ -268,6 +205,8 @@ TinaIDE/
 ├── app/                # 应用壳、导航、启动流程、跨模块装配
 ├── core/               # 编译、LSP、工具链、Git、插件、存储等复用能力
 ├── feature/            # 编辑器、终端、设置、帮助、预览、工作区等用户功能
+├── editor-kit/         # TinaEditor 子模块，映射六个编辑器模块
+├── ai/                 # 随宿主构建的 AI 库，应用直接依赖 :ai:chat
 ├── external/           # 本地源码依赖与子模块
 ├── server/             # 公开占位说明；后端已迁入私有仓库
 ├── docs/               # 项目文档
@@ -289,7 +228,7 @@ TinaIDE/
 
 ### 开发环境
 
-- Android Studio 最新稳定版
+- Android Studio、Android SDK/NDK、Git LFS、Python 3
 - JDK 17+
 - PowerShell 7+（推荐）
 - Docker Desktop（仅维护者需要）

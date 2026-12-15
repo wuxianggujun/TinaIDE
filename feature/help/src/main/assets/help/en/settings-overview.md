@@ -69,7 +69,7 @@ For model or provider problems, check TinaIDE AI settings. If the panel fails to
 
 ### Appearance
 
-Application theme and debug-toolbar position.
+Change the app theme, tablet sidebar position or debug toolbar position. Dock the tree on the left or right at 600 dp or wider. In a narrow window, swipe from the left. See [Appearance settings](appearance-settings.md).
 
 ### Keyboard
 

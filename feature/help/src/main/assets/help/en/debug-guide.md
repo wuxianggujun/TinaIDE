@@ -10,16 +10,32 @@ TinaIDE debugging uses LLDB. Native builds debug Android executables **without i
 
 Use a debug build to retain symbols. In custom CMake or Make configurations, include `-g` and avoid stripping the executable; prefer `-O0` when inspecting variables and stepping. Optimized code may skip source lines or optimize away local variables. The bundled debugger excludes Python, so Python-based LLDB extensions and formatters are unavailable.
 
+## Tablet layout and controls
+
+At 600 dp or wider, choose **Settings → Appearance → Tablet sidebar position** to dock the sidebar on the left or right. The menu button toggles it. Opening a file leaves it docked. Below 600 dp, swipe in from the left. The wide toolbar places **Run** to the left of **Debug**.
+
 ## Current capabilities
 
 - Start and stop an LLDB session
 - Continue and pause
 - Step over, into, and out
-- Refresh variables and call stacks while paused
+- Refresh variables, call stacks, watches, and breakpoint hit counts while paused
 - Show LLDB output in the debugging console
 - Display and toggle breakpoints
 
-A command timeout or unexpected stdout closure ends the session. Start debugging again to create a fresh session. Stop interrupts pending commands. Native pause sends SIGINT to the current target; pausing a running PRoot target remains limited by signal routing and is unverified.
+A command timeout or unexpected stdout closure ends the session. Start debugging again to create a fresh session. Stop interrupts pending commands. Native pause sends SIGINT to the current target; manual pause is unavailable for PRoot targets.
+
+## Breakpoints, frames and watches
+
+In **Breakpoints**, tap a row to enable or disable it. Use the pencil to set a condition such as `i == 5` or skip the first three hits by setting the ignore count to 3. Editing that breakpoint resets its count. Changes made while running are synchronized at the next pause. A pending breakpoint may have no matching executable line yet.
+
+The project remembers locations and enabled states. Conditions, ignore counts and watches last until you switch projects or close the workspace. While paused, select a frame under **Call stack** to inspect its source and variables. Tap the pause location to return to the current execution line.
+
+Add a single-line expression such as `items[index]` under **Watch**. It is evaluated when you pause or switch frames. Prefer expressions without side effects. Check **Console** for evaluation errors. Swipe across the tabs in narrow windows.
+
+## Logs and output
+
+**Build Log** and **Console** use a read-only editor. Search, toggle wrapping, select and copy text, or scroll to the end. Scrolling up or selecting text pauses automatic following. Recognized Clang and GCC diagnostics can open a file and line inside the current project. After a session ends, its console remains available until you clear it, start another session or switch projects.
 
 ## Recommended workflow
 
@@ -31,6 +47,31 @@ A command timeout or unexpected stdout closure ends the session. Start debugging
 6. Use **Step over / Step into / Step out** to follow execution, and choose **Stop** when finished.
 
 Debugging is most useful for unclear crashes, unexpected branches, incorrect state, and call-order problems.
+
+## Try a breakpoint on line 5
+
+Create a **CMake Executable**, select **Debug** and replace `src/main.cpp` with this example. It only uses the standard library.
+
+```cpp
+#include <cstdio>
+
+double average(int a, int b) {
+    double result = (a + b) / 2;
+    return result;
+}
+
+int main() {
+    int a = 7;
+    int b = 8;
+    double value = average(a, b);
+    std::printf("Average: %.1f\n", value);
+    return 0;
+}
+```
+
+1. Run the program. It prints `Average: 7.0`. Tap line 5, `return result;`, to stop after the assignment.
+2. Start debugging and continue from `main`. Inspect `a = 7`, `b = 8` and `result = 7`. Select **Call stack** to find the caller of `average`.
+3. Stop debugging. On line 4 replace `2` with `2.0`. Run again and inspect the same breakpoint. Both the output and `result` now show `7.5`. The original division discarded the fraction before storing the value in a `double`.
 
 ## Troubleshooting
 

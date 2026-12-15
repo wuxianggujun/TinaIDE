@@ -12,6 +12,8 @@
 
 - 编辑器操作与快捷键：查看[编辑器基础](editor-basics.md)和[快捷键](keyboard-shortcuts.md)。
 - 构建参数与运行配置：查看[构建与运行](build-project.md)和[CMake 速查](cmake-guide.md)。
+- 程序能运行但结果有误？在[调试指南](debug-guide.md)里试一次断点和变量检查。
+- 布局与安装记录可查[平板侧边栏](appearance-settings.md)和[安装日志](about-and-logs.md)。
 - vcpkg 接入：查看[CMake 使用 vcpkg](vcpkg-guide.md)。
 - 遇到失败：先保留第一条有效错误、文件名、构建目标和实际输出，再按[构建指南](build-project.md)定位。
 

@@ -12,6 +12,8 @@ Use this Help page as a reference index:
 
 - Editor behavior and shortcuts: [Editor basics](editor-basics.md) and [Keyboard shortcuts](keyboard-shortcuts.md).
 - Build options and run configuration: [Build and run](build-project.md) and [CMake reference](cmake-guide.md).
+- If the program runs but prints an unexpected value, try the breakpoint exercise in [Debugging](debug-guide.md).
+- See [Appearance](appearance-settings.md) to move the sidebar and [About and logs](about-and-logs.md) for installation records.
 - vcpkg integration: [Using vcpkg with CMake](vcpkg-guide.md).
 - When something fails, keep the first actionable error, file name, build target, and actual output, then consult [Build and run](build-project.md).
 

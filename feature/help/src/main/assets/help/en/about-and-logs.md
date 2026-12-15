@@ -14,7 +14,15 @@ GitHub's ordinary source ZIP does not include submodules.
 
 Open **Profile → Donate**, between **Settings** and **About**. This page shows WeChat and Alipay donation codes and a link to Afdian to support continued development and maintenance.
 
-## Logs
+## Which log do I need?
+
+- **Install Log** shows preparation of the compiler, Android sysroot and optional Linux environment. Use the log icon during setup or open **Settings → About → Diagnostics & Debugging → Install Log**. If no history is available, the screen checks the current environment. Tap **Check environment** to repeat the check.
+- **Build Log** in the project’s bottom panel shows configuration, compiler and linker messages.
+- **Debug Console** shows LLDB output and exit status. Use the terminal for input and output when running a console program normally.
+
+All three log views support search, wrapping, selection and copying. You can also export the installation record. See [Storage](linux-storage.md) and [Debugging](debug-guide.md).
+
+## Diagnostic logs
 
 You can view, export, or upload diagnostic logs. Anonymous uploads may include device and runtime information.
 
