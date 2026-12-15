@@ -35,37 +35,6 @@ internal fun parseLatestOutputEntries(
     return newestFirst.map { (level, message) -> BuildLogEntry.create(level, message) }
 }
 
-/** Bound both the number of rows and the text retained across successive flushes. */
-internal fun retainLatestLogs(
-    current: List<BuildLogEntry>,
-    incoming: List<BuildLogEntry>,
-    limit: Int = MAX_UI_LOG_ENTRIES,
-    maxChars: Int = MAX_UI_LOG_CHARS,
-    maxEntryChars: Int = MAX_UI_LOG_ENTRY_CHARS,
-): List<BuildLogEntry> {
-    require(limit > 0 && maxChars > 0 && maxEntryChars > 0)
-    val newestFirst = ArrayList<BuildLogEntry>()
-    var remainingChars = maxChars
-    fun retain(entries: List<BuildLogEntry>) {
-        for (index in entries.indices.reversed()) {
-            if (newestFirst.size == limit || remainingChars == 0) break
-            val entry = entries[index]
-            val start = safeLogTailStart(
-                entry.message,
-                (entry.message.length - minOf(remainingChars, maxEntryChars)).coerceAtLeast(0),
-            )
-            if (start == entry.message.length && entry.message.isNotEmpty()) continue
-            val bounded = if (start == 0) entry else entry.copy(message = entry.message.substring(start))
-            newestFirst.add(bounded)
-            remainingChars -= bounded.message.length
-        }
-    }
-    retain(incoming)
-    retain(current)
-    newestFirst.reverse()
-    return newestFirst
-}
-
 /** Trim before appending so one oversized callback cannot expand the pending buffer. */
 internal fun appendPendingOutput(buffer: StringBuilder, text: String, maxChars: Int = MAX_UI_LOG_CHARS) {
     require(maxChars > 0)
@@ -82,5 +51,5 @@ internal fun appendPendingOutput(buffer: StringBuilder, text: String, maxChars: 
     }
 }
 
-private fun safeLogTailStart(text: CharSequence, start: Int): Int =
+internal fun safeLogTailStart(text: CharSequence, start: Int): Int =
     if (start < text.length && text[start].isLowSurrogate()) start + 1 else start

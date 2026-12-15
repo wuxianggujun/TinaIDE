@@ -6,7 +6,6 @@ import com.wuxianggujun.tinaide.core.i18n.Strings
 import com.wuxianggujun.tinaide.core.i18n.strOr
 import java.io.File
 import java.io.FileInputStream
-import java.io.FileOutputStream
 import java.security.MessageDigest
 import java.util.Properties
 import kotlinx.coroutines.Dispatchers
@@ -131,22 +130,24 @@ class AndroidNativeToolchainManager(private val context: Context) {
      */
     fun isInstalledForCurrentAssets(): Boolean = isInstalledForAssetSpec(assetVariantId = null)
 
-    fun isReadyForCurrentAssets(): Boolean {
+    fun isReadyForCurrentAssets(repairPermissions: Boolean = true): Boolean {
         val config = configManager.readConfig()
         val activeId = config.activeToolchain ?: return false
         val activeToolchain = config.toolchains.firstOrNull { it.id == activeId } ?: return false
         val activeDir = File(context.filesDir, activeToolchain.path)
         if (!activeDir.isDirectory) return false
 
-        if (activeToolchain.type == ToolchainType.CUSTOM) return isInstalled()
+        if (activeToolchain.type == ToolchainType.CUSTOM) {
+            return isInstalledInternal(null, null, repairPermissions = repairPermissions)
+        }
 
         val spec = readAssetSpec(assetVariantId = null) ?: return false
-        return activeId == buildBuiltinToolchainId(spec) && isInstalledForCurrentAssets()
+        return activeId == buildBuiltinToolchainId(spec) && isInstalledForAssetSpec(null, repairPermissions)
     }
 
     fun isInstalledForAssetVariant(variantId: String): Boolean = isInstalledForAssetSpec(assetVariantId = variantId.trim().takeIf { it.isNotBlank() })
 
-    private fun isInstalledForAssetSpec(assetVariantId: String?): Boolean {
+    private fun isInstalledForAssetSpec(assetVariantId: String?, repairPermissions: Boolean = true): Boolean {
         val spec = readAssetSpec(assetVariantId) ?: return false
         val expectedShaMap = if (spec.sha256 != null) {
             val map = readExpectedSha256Map(spec)
@@ -168,14 +169,16 @@ class AndroidNativeToolchainManager(private val context: Context) {
         return isInstalledInternal(
             expectedVersion = spec.version,
             expectedFingerprint = expectedFingerprint,
-            expectedToolchainId = buildBuiltinToolchainId(spec)
+            expectedToolchainId = buildBuiltinToolchainId(spec),
+            repairPermissions = repairPermissions,
         )
     }
 
     private fun isInstalledInternal(
         expectedVersion: String?,
         expectedFingerprint: InstallFingerprint?,
-        expectedToolchainId: String? = null
+        expectedToolchainId: String? = null,
+        repairPermissions: Boolean = true,
     ): Boolean {
         val dir = expectedToolchainId
             ?.let { configManager.getToolchainDir(it) }
@@ -216,6 +219,7 @@ class AndroidNativeToolchainManager(private val context: Context) {
         // 部分机型/文件系统可能导致可执行位丢失：
         // 如果二进制存在但不可执行，尝试就地修复权限；仍不可执行则视为未安装，触发重新解压。
         if (!clang.canExecute() || !clangxx.canExecute()) {
+            if (!repairPermissions) return false
             Timber.tag(TAG).w(
                 "Toolchain compiler not executable, attempting chmod: clangExec=%s clangxxExec=%s",
                 clang.canExecute(),
@@ -430,9 +434,15 @@ class AndroidNativeToolchainManager(private val context: Context) {
 
     suspend fun install(
         onProgress: ((Float) -> Unit)? = null,
+    ): Result<Unit> = installWithLog(null, onProgress)
+
+    suspend fun installWithLog(
+        onLog: ((String) -> Unit)?,
+        onProgress: ((Float) -> Unit)?,
     ): Result<Unit> = installFromAssetSpec(
         assetVariantId = null,
         activateIfNeeded = true,
+        onLog = onLog,
         onProgress = onProgress
     ).map { Unit }
 
@@ -448,6 +458,7 @@ class AndroidNativeToolchainManager(private val context: Context) {
     private suspend fun installFromAssetSpec(
         assetVariantId: String?,
         activateIfNeeded: Boolean,
+        onLog: ((String) -> Unit)? = null,
         onProgress: ((Float) -> Unit)? = null,
     ): Result<String> = withContext(Dispatchers.IO) {
         val specPath = assetSpecPath(assetVariantId)
@@ -533,6 +544,7 @@ class AndroidNativeToolchainManager(private val context: Context) {
                     configManager.switchToolchain(toolchainId).getOrThrow()
                 }
                 Timber.tag(TAG).i("Toolchain already installed (id=%s, version+sha256 matched)", toolchainId)
+                onLog?.invoke(Strings.install_log_skip.strOr(context, toolchainId))
                 return@withContext Result.success(toolchainId)
             }
 
@@ -543,10 +555,9 @@ class AndroidNativeToolchainManager(private val context: Context) {
                 onProgress?.invoke(0.05f)
 
                 val baseTar = File(tempDir, File(spec.baseTarXz).name)
-                context.assets.open(spec.baseTarXz).use { input ->
-                    FileOutputStream(baseTar).use { output -> input.copyTo(output) }
+                context.prepareInstallArchive(spec.baseTarXz, baseTar, expectedShaMap.isNotEmpty(), onLog) {
+                    verifySha256IfPresent(baseTar, expectedShaMap)
                 }
-                verifySha256IfPresent(baseTar, expectedShaMap)
 
                 onProgress?.invoke(0.15f)
                 TarExtractor.extract(baseTar, tempDir) { p ->
@@ -555,10 +566,9 @@ class AndroidNativeToolchainManager(private val context: Context) {
 
                 spec.toolsTarXz?.let { toolsAsset ->
                     val toolsTar = File(tempDir, File(toolsAsset).name)
-                    context.assets.open(toolsAsset).use { input ->
-                        FileOutputStream(toolsTar).use { output -> input.copyTo(output) }
+                    context.prepareInstallArchive(toolsAsset, toolsTar, expectedShaMap.isNotEmpty(), onLog) {
+                        verifySha256IfPresent(toolsTar, expectedShaMap)
                     }
-                    verifySha256IfPresent(toolsTar, expectedShaMap)
                     TarExtractor.extract(toolsTar, tempDir) { p ->
                         onProgress?.invoke(0.75f + p * 0.15f)
                     }
@@ -594,6 +604,7 @@ class AndroidNativeToolchainManager(private val context: Context) {
                 )
                 val configBeforeRegister = configManager.readConfig()
                 if (configBeforeRegister.toolchains.none { it.id == toolchainId }) {
+                    onLog?.invoke(Strings.install_log_register.strOr(context, toolchainId))
                     configManager.registerToolchain(toolchainInfo).getOrThrow()
                 }
 

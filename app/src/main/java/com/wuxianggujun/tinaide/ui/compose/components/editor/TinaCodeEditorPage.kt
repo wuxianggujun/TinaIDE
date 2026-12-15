@@ -21,6 +21,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -36,7 +40,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.wuxianggujun.tinaide.core.config.Prefs
-import com.wuxianggujun.tinaide.core.debug.BreakpointStore
+import com.wuxianggujun.tinaide.ui.DebugViewModel
 import com.wuxianggujun.tinaide.core.editor.IBookmarkRepository
 import com.wuxianggujun.tinaide.core.editorlsp.CompletionFetchResult
 import com.wuxianggujun.tinaide.core.editorlsp.CompletionItem
@@ -107,6 +111,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
 import timber.log.Timber
 
@@ -161,7 +166,7 @@ fun TinaCodeEditorPage(
     val projectIndentation = rememberEditorProjectIndentation(state, tab.file, editorState)
     val syntaxHighlighter = remember(tab.id, runtime, tab.file) { state.getOrCreateSyntaxHighlighter(tab) }
     val foldingProvider = remember(tab.id, runtime, tab.file) { state.getOrCreateFoldingProvider(tab) }
-    val breakpointStore: BreakpointStore = koinInject()
+    val debugViewModel: DebugViewModel = koinViewModel()
     val bookmarkRepository: IBookmarkRepository = koinInject()
     val gitService: GitService = koinInject()
     val bookmarkProjectRootPath = state.getBookmarksProjectRootPathOrNull()
@@ -558,13 +563,13 @@ fun TinaCodeEditorPage(
         }
     }
 
-    DisposableEffect(tab.id, editorState, buffer, breakpointStore, tab.file) {
+    DisposableEffect(tab.id, editorState, buffer, debugViewModel, tab.file) {
         val stateBinding = runtime.getOrCreateStateBinding(GUTTER_EDITOR_STATE_BINDING_KEY) {
             val toggleBreakpoint: (Int) -> Unit = { requestedLine ->
                 if (tab.file.extension.lowercase() in breakpointSupportedExtensions) {
                     val targetLine = resolveMarkerLine(buffer, requestedLine)
                     if (targetLine != null) {
-                        breakpointStore.toggle(tab.file.absolutePath, targetLine)
+                        debugViewModel.toggleBreakpointAt(tab.file, targetLine)
                     }
                 }
             }
@@ -590,14 +595,14 @@ fun TinaCodeEditorPage(
     // 合并 breakpoints / bookmarks / diagnostics 三条对 editorState 下发 marker 的订阅：
     // 同样的 (tab.id, editorState, tab.file) 触发器改挂到单个 LaunchedEffect 下，用 launch 子协程并行收集。
     // 好处：tab 切换 / file 改名时只做一次重启，避免三个独立 effect 的启动风暴。
-    LaunchedEffect(tab.id, state, editorState, tab.file, breakpointStore, bookmarkRepository, bookmarkProjectRootPath) {
+    LaunchedEffect(tab.id, state, editorState, tab.file, debugViewModel, bookmarkRepository, bookmarkProjectRootPath) {
         launch {
             // 把 tab.file.absolutePath 外提：否则每次 breakpoints 变化都要对每条断点重复调用
             // File.getAbsolutePath()（会走 JNI + path normalize），断点多时每事件一次扫描全集。
             val tabAbsolutePath = tab.file.absolutePath
-            breakpointStore.breakpoints.collect { breakpoints ->
+            debugViewModel.breakpoints.collect { breakpoints ->
                 val lines = breakpoints.asSequence()
-                    .filter { it.file == tabAbsolutePath }
+                    .filter { it.enabled && it.file == tabAbsolutePath }
                     .map { it.line }
                     .filter { it >= 0 }
                     .toSet()
@@ -959,10 +964,26 @@ fun TinaCodeEditorPage(
         }
     }
 
+    val executionSource by debugViewModel.executionSource.collectAsStateWithLifecycle()
+    val executionLine = executionSource?.takeIf { it.file == tab.file }?.line
     Box(modifier = modifier.fillMaxSize()) {
         TinaEditor(
             state = editorState,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().drawWithContent {
+                drawContent()
+                val line = executionLine ?: return@drawWithContent
+                if (line !in 0 until buffer.lineCount) return@drawWithContent
+                val top = editorState.lineTopInViewport(line)
+                if (top >= size.height || editorState.lineFromViewportY(top + 1f) != line) return@drawWithContent
+                val bottom = if (line + 1 < buffer.lineCount) editorState.lineTopInViewport(line + 1)
+                    else top + editorState.lineHeightPx
+                val start = top.coerceAtLeast(0f)
+                val height = bottom.coerceAtMost(size.height) - start
+                if (height <= 0f) return@drawWithContent
+                val accent = editorState.colorScheme.diagnosticWarning
+                drawRect(accent.copy(alpha = 0.18f), Offset(0f, start), Size(size.width, height))
+                drawRect(accent, Offset(0f, start), Size(3.dp.toPx(), height))
+            },
             onPerformanceSnapshotReaderChanged = updatePerformanceSnapshotReader,
             onExternalEditPreparerChanged = updateExternalEditPreparer,
             onToggleLineComment = {

@@ -2,69 +2,40 @@
 
 [![License: GPL v3](https://img.shields.io/badge/License-GPL%20v3-blue.svg?style=flat-square)](LICENSE)
 
-> Last manually reviewed: 2026-09-09
->
-> A C/C++ IDE for Android devices. The default development path uses
-> `native tina-toolchain + Android sysroot`; Linux distro / PRoot is optional.
->
-> Since `0.18.29` this project is distributed under **GPL-3.0-or-later**.
-> See [License](#license) for GPL / AGPL combination and corresponding-source requirements.
+**Write, run, and debug C++ on an Android phone or tablet.** TinaIDE is an open-source C/C++ IDE for Android. Edit, build, run, and debug a native executable on the device with the bundled Clang toolchain, Android sysroot, and LLDB.
 
-[中文文档](README.md)
+[Download APK](https://github.com/wuxianggujun/TinaIDE/releases) · [Try the example](docs/examples/android-cmake-debug/) · [Debugging guide](feature/help/src/main/assets/help/en/debug-guide.md) · [中文文档](README.md)
 
----
+[![TinaIDE on an Android emulator. Pause at line 5, change the divisor, and check the result at the same breakpoint.](image/debugger-preview.gif)](feature/help/src/main/assets/help/en/debug-guide.md)
 
-TinaIDE is an integrated development environment for phones and tablets. Current
-runtime responsibilities are split into two layers:
+[12-second demo on a landscape phone emulator](feature/help/src/main/assets/help/en/debug-guide.md) · [Pixel 7 in portrait](image/phone-editor.jpg) · [Pixel Tablet debugger](image/tablet-debugger.jpg) · [Test notes](docs/testing/promo-native-debugger-2026-12-14.md)
 
-- Default development path: bundled `native tina-toolchain`, `Android sysroot`,
-  and native clangd/LSP.
-- Optional Linux environment: `core:linux-distro + PRoot` for terminal, Linux
-  tools, plugin LSP dependencies, and selected debugging flows.
+## Why does the average of 7 and 8 print as 7.0?
 
-Basic C/C++ build, run, and clangd completion no longer require PRoot.
+1. Install the APK for your device on Android 9 or later. Choose `arm64-v8a` for ARM64 devices or `x86_64` for an x86_64 emulator. First launch verifies and extracts the bundled compiler and Android sysroot. The log icon shows progress.
+2. Download [Average-start.zip](docs/examples/Average-start.zip) without extracting it. Go to **Projects → ＋ → Import from Local**, pick a destination, then tap **Choose Archive** and select the ZIP. Open `Average-start` in the project list and run the `Average` target in **Debug** mode. It prints `Average: 7.0`.
+3. Tap line 5 to set a breakpoint. Choose **Debug** next to **Run** or long-press **Run** in a compact window. The first session unpacks LLDB. Choose **Continue** at `main`, then inspect `result` and the call stack.
+4. Stop the session, change `/ 2` to `/ 2.0` on line 4 of `src/main.cpp` and repeat. Integer division discarded the fraction before assignment to `double`. The new value at the same breakpoint is `7.5`. Compare with [Average-fixed.zip](docs/examples/Average-fixed.zip) or [read the corrected source](docs/examples/android-cmake-debug/src/main.cpp).
 
-## Features
+| Integer division | Floating-point division |
+| --- | --- |
+| ![Paused with result = 7](image/result-before.jpg) | ![Paused with result = 7.5](image/result-after.jpg) |
 
-- **Native C/C++ Toolchain**: Bundled `tina-toolchain` provides clang, clang++,
-  clangd, and related runtime tools
-- **Android Sysroot**: ABI-specific headers and libraries are installed and
-  verified by the app
-- **Intelligent Code Completion**: Native clangd + LSP diagnostics, go to
-  definition, references, and hover information
-- **Syntax Highlighting**: High-performance incremental syntax highlighting based on Tree-sitter
-- **Code Navigation**: Go to definition, find references, hover documentation
-- **Real-time Diagnostics**: Display errors and warnings in real-time while editing
-- **Modern Editor**: Powered by Tina Editor (Compose + Canvas) with multi-tab editing
-- **Material Design 3**: Following the latest Material Design guidelines
-- **Terminal and Linux Environment**: Optional Ubuntu 24.04 rootfs + PRoot
-  terminal
-- **LLDB Debugging**: Breakpoints, stepping, variables, and call stacks where
-  the runtime environment supports it
-- **Git Integration**: Clone/commit/push/pull/branches/conflict resolution with HTTPS credentials and SSH keys
-- **Plugin System**: Themes, snippets, menu extensions, LSP plugins, and script
-  / hybrid plugins
-- **File Preview**: Built-in preview for Markdown/JSON/images/Hex and more
-- **Embedded RikkaHub**: AI chat, models, providers, and MCP settings are
-  handled by RikkaHub inside TinaIDE (distribution restrictions apply, see [License](#license))
-- **X11 Desktop (work in progress)**: Integrates the termux-x11 native X server
-  and runs an Ubuntu desktop in a separate `:x11` process.
-  **Not yet verified on a physical device.**
+On a Pixel 7, follow the [import menu](image/phone-imports.jpg), [archive dialog](image/phone-archive.jpg) and [Android file picker](image/phone-files.jpg). In the editor, long-press **Run** to open the [debug menu](image/phone-debug-menu.jpg). See the [illustrated walkthrough in Chinese](docs/guides/Native-Debug-Walkthrough.md) for the full session.
 
-## UI Preview
+## Phone and tablet workspaces
 
-<table>
-  <tr>
-    <td align="center"><img src="./image/projects.jpg" alt="Projects" width="220"><br>Projects</td>
-    <td align="center"><img src="./image/marketplace.jpg" alt="Marketplace" width="220"><br>Marketplace</td>
-    <td align="center"><img src="./image/tutorials.jpg" alt="Tutorials" width="220"><br>Tutorials</td>
-  </tr>
-  <tr>
-    <td align="center"><img src="./image/profile.jpg" alt="Profile" width="220"><br>Profile</td>
-    <td align="center"><img src="./image/code-editor.jpg" alt="Code editor" width="220"><br>Code editor</td>
-    <td align="center">More screens will be updated over time</td>
-  </tr>
-</table>
+On the **Pixel 7 phone emulator**, open a file in the left drawer. Close the drawer to give the editor the full width of the screen. Both emulators use the Chinese interface.
+
+| Imported examples | Project drawer | Corrected source |
+| --- | --- | --- |
+| ![Pixel 7 projects](image/phone-projects.jpg) | ![Pixel 7 file tree](image/phone-drawer.jpg) | ![Pixel 7 showing main.cpp in portrait](image/phone-editor.jpg) |
+
+On the **Pixel Tablet emulator**, LLDB is paused at line 5 with `result = 7.5`. The file tree stays open on the right. In windows at least 600 dp wide, choose a side in **Settings → Appearance → Tablet sidebar position**.
+
+![Debugging Average-fixed on Pixel Tablet](image/tablet-debugger.jpg)
+
+[Tablet projects](image/projects.jpg) · [Left sidebar](image/tablet-editor.jpg) · [Offline tutorials](image/tutorials.jpg) · [Profile and settings](image/profile.jpg) · [Illustrated guide](docs/guides/Native-Debug-Walkthrough.md)
 
 ## Core Features
 
@@ -81,11 +52,13 @@ Basic C/C++ build, run, and clangd completion no longer require PRoot.
 
 Enable **Use built-in vcpkg** when creating a CMake project, or add dependencies to an existing project through **Market → vcpkg**. The app manages directories and filters libraries for the Android architecture. Declare CMake linkage and build the libraries on your device.
 
-Follow the complete [fmt tutorial](feature/help/src/main/assets/help/en/vcpkg-guide.md), also available from Tutorials and the vcpkg market.
+The APK includes a prebuilt Android CLI, helper tools, the port recipes, and a searchable catalog. Creating an empty project downloads no libraries. Updating the catalog, fetching uncached sources, or resolving a pinned revision can require network access.
+
+Follow the [fmt exercise](feature/help/src/main/assets/tutorial-course/en/vcpkg-practice.md) in Tutorials. The [market reference](feature/help/src/main/assets/help/en/vcpkg-guide.md) explains installation modes and troubleshooting.
 
 ### Practical learning path
 
-The offline [learning path](feature/help/src/main/assets/help/en/getting-started.md) covers IDE operation, C++ basics and ownership, CMake, vcpkg, SDL3 graphics, and mock AI collaboration. Learn provides ordered exercises; Help provides reference material. Examples use the native Android toolchain. AI lessons use static mock data; real requests use the provider, API, and key configured by the user in RikkaHub.
+The offline [learning path](feature/help/src/main/assets/help/en/getting-started.md) covers IDE operation, C++ basics and ownership, CMake, vcpkg, SDL3 graphics, and mock AI collaboration. Learn provides ordered exercises; Help provides reference material. Examples use the native Android toolchain. AI lessons use static mock data; real requests use the provider, API, and key configured by the user in TinaIDE AI.
 
 ### LSP Language Services
 
@@ -112,7 +85,7 @@ The offline [learning path](feature/help/src/main/assets/help/en/getting-started
 
 | Feature | Description |
 |---------|-------------|
-| File Tree Navigation | Drawer-style project file browser |
+| File Tree Navigation | Dock the sidebar on either side in wide windows or open the left drawer in compact windows |
 | Project Templates | Single-file / CMake executable / CMake library templates |
 | compile_commands.json | Auto-generated to provide compilation configuration for LSP |
 
@@ -120,8 +93,11 @@ The offline [learning path](feature/help/src/main/assets/help/en/getting-started
 
 | Tab | Function |
 |-----|----------|
-| Build Log | Display compilation output and error messages |
+| Build Log | Search compiler and linker output. Tap a recognized diagnostic to open the source location in the project. |
+| Debug Console | Inspect LLDB messages and the exit status after a session. |
 | Diagnostics | LSP diagnostic list, click to jump to location |
+
+Installation logs, build logs, and the debug console share a read-only editor with selection, copying, wrapping and search. Find the latest [installation log](feature/help/src/main/assets/help/en/linux-storage.md) in Settings under About.
 
 Outline, Symbols, Bookmarks and Git are available from the panel overflow menu. Program output appears in the terminal or graphics runtime; application logs are available through the logging tools.
 
@@ -129,9 +105,9 @@ Outline, Symbols, Bookmarks and Git are available from the panel overflow menu. 
 
 | Feature | Description |
 |---------|-------------|
-| Breakpoints | Set/remove breakpoints and continue |
+| Breakpoints | Enable, disable, set a condition or ignore a number of hits |
 | Stepping | Step In / Step Over / Step Out |
-| Inspection | Variables, call stack, threads, etc. |
+| Inspection | Variables, call stack, watch expressions and hit counts |
 
 ### Git Integration
 
@@ -158,73 +134,35 @@ select the highest plugin version compatible with the host Plugin API and
 `plugins/index.v2.json` view, while packages remain on `packages/index.v2.json`.
 Marketplace requests do not fall back to legacy `plugins/index.json` /
 `packages/index.json`; v2 and v3 reference the same immutable `.tinaplug`
-artifacts. The Linux distro `linux-distro/manifest.v1.json` uses a separate
-protocol and falls back through fresh cache, Registry endpoints, stale cache,
-and finally the bundled asset.
+artifacts. The Registry also publishes `linux-distro/manifest.v1.json`. Android uses the bundled Linux catalog while remote manifest verification is pending. Installing the optional Ubuntu 24.04 rootfs still requires a download. The experimental X11 desktop runs in its own `:x11` process. XFCE has yet to be verified on a physical device.
 
-### File Preview
+The [AI assistant](ai/README.md) is integrated into the sidebar and settings. Configure your own provider for real requests. The [graphics guide](docs/game-engine-plugin-sdl.md) covers SDL and NativeActivity templates.
 
-| Type | Description |
-|------|-------------|
-| Markdown | Built-in Markdown viewer |
-| JSON | JSON viewer |
-| Images | Image preview |
-| Hex | Hex viewer for binary files |
+### Opening files
 
-## Quick Start
+Markdown and JSON open as editable text in the code editor. The [read-only viewers](docs/guides/File-Viewer-Guide.md) handle images, large text files, and binary files. Use the hex viewer to inspect individual bytes.
 
-### 1. Toolchain Assets
+## Build TinaIDE from source
+
+For contributors on Windows, install the Android SDK and NDK, JDK 17+, Git LFS, Python 3 and PowerShell 7. A normal checkout needs the nested submodules and the LFS objects associated with the selected revision.
 
 ```powershell
-# This repo already includes the built-in runtime/debug assets
-# (sysroot, tina-toolchain metadata, and optional PRoot assets),
-# so normal development usually does NOT require rebuilding them locally.
-#
-# If you need to rebuild (contributors/maintainers), see docs/快速开始.md
-# ("维护者可选资产重建").
-#
-# Common entry points:
-# - Refresh Linux distro manifest: pwsh ./tools/linux-distro/generate-linux-distro-manifest.ps1
-# - Rebuild proot + sysroot: pwsh ./docker/proot-build/build-proot.ps1 -CopyToJniLibs -CopyToAssets
-# - Sync tina-toolchain assets: pwsh ./tools/sync-tina-toolchain-assets.ps1 -Abi arm64
-```
-
-### 2. Build Application
-
-```powershell
-# Build and install arm64 Debug
+git lfs install
+git clone --recurse-submodules https://github.com/wuxianggujun/TinaIDE.git
+cd TinaIDE
+git lfs pull
+py -3 tools/cmake/install_host.py
 pwsh ./tools/build-apk.ps1 -Install
-
-# Build and install x86_64 Debug for emulators
-pwsh ./tools/build-apk.ps1 -Abi x86 -Install
-
-# Build Release, local signing config required
-pwsh ./tools/build-apk.ps1 -Variant release
 ```
 
-Advanced Gradle entry points:
+Use `pwsh ./tools/build-apk.ps1 -Abi x86 -Install` for an x86_64 emulator. For an existing checkout, run `git submodule update --init --recursive` and `git lfs pull`. See the [host CMake setup](docs/toolchain-build-guide.md) before invoking Gradle directly.
 
 ```bash
-./gradlew :app:assembleArm64Debug
-./gradlew -Ptina.devAbi=x86_64 :app:assembleX86_64Debug
-./gradlew :app:assembleDebugAllAbi
-./gradlew :app:assembleReleaseAllAbi
+./gradlew :app:assembleArm64Debug --no-daemon --console=plain
+./gradlew -Ptina.devAbi=x86_64 :app:assembleX86_64Debug --no-daemon --console=plain
 ```
 
-### 3. Getting Started
-
-1. Launch the app. The default setup verifies and installs `Android sysroot`
-   and `native tina-toolchain`.
-2. Create a new project or open an existing one
-3. Write code (LSP automatically provides completion and diagnostics)
-4. Click the run button to compile and execute
-
-Install Linux distro / PRoot only when you need a Linux terminal, Linux tools,
-or plugin dependencies that require a guest environment.
-
-For detailed steps, see [Quick Start Guide](docs/快速开始.md)
-
-### 4. Release Side Effects
+### Release side effects
 
 Release tasks are not pure read-only checks. They may:
 
@@ -239,7 +177,7 @@ Mapping files are only archived locally by the public build logic.
 - [Architecture Overview](docs/架构概览.md) - Understand project architecture
 - [Development Guide](docs/开发指南.md) - Contribute to the project
 - [Documentation Center](docs/README.md) - Complete documentation index
-- [Linux Distro Runtime](docs/linux-distro-self-hosted-runtime.md) - Optional Linux environment and manifest fallback
+- [Linux Distro Runtime](docs/linux-distro-self-hosted-runtime.md) - Optional Linux environment and bundled catalog
 - [X11 Desktop Module](core/linux-desktop/README.md) - `:x11` process boundary, socket layout, known issues
 - [Third-party Notices](NOTICE.md) - Component and license inventory
 - [Changelog](CHANGELOG.md) - Version update history
@@ -265,18 +203,18 @@ superseded; its text is archived at
 [`docs/third-party-notices/TinaIDE-Custom-License-v1.0-superseded.txt`](docs/third-party-notices/TinaIDE-Custom-License-v1.0-superseded.txt).
 The relicensing was required to integrate the termux-x11 native X server (GPL-3.0).
 
-### Read before distributing: RikkaHub AGPL and corresponding source
+### Read before distributing: TinaIDE AI AGPL and corresponding source
 
 On 2026-11-01 the fork backported the author's plain **AGPL-3.0** license change,
 removing the former non-commercial and user-count restrictions. The GPL-covered
-TinaIDE parts and AGPL-covered RikkaHub parts retain their respective licenses
+TinaIDE parts and AGPL-covered AI source derived from RikkaHub retain their respective licenses
 when combined under section 13. See the [recorded review](docs/licensing/rikkahub-agpl-review.md)
-for the upstream commit, exact license hash, and scope.
+for the upstream commit, exact license hash, and scope. The integrated AI source is included in the repository under `ai/`; the generated source archive contains these files.
 
 Distribution must preserve license, copyright, and modification notices and provide
 complete corresponding source and build scripts matching the APK. Meet AGPL's
 remote-network source obligations where applicable. Release pages include the
-exact commit and recursive checkout instructions; ordinary source ZIPs omit submodules.
+exact commit and recursive checkout instructions for remaining repository submodules; ordinary source ZIPs omit those submodules but include the `ai/` source directory.
 Run `python tools/checks/check_distribution.py` before distribution. Passing this
 license check does not replace Release device acceptance testing.
 
@@ -333,6 +271,8 @@ TinaIDE/
 ├── app/                # App shell, startup, navigation, cross-module wiring
 ├── core/               # Shared runtime: compile, LSP, storage, plugin, security
 ├── feature/            # User-facing slices: editor, settings, help, workspace
+├── editor-kit/         # TinaEditor submodule, mapped to six :core modules
+├── ai/                 # Integrated libraries, with :ai:chat wired into :app
 ├── external/           # Local source dependencies and submodules
 ├── server/             # Public placeholder; backend moved to a private repo
 ├── docs/               # Project documentation
@@ -353,8 +293,7 @@ Architecture reminders:
 
 ## Support
 
-TinaIDE is being opened up fully, and future energy will focus on stable maintenance
-and community collaboration. If this project helps you, voluntary support is welcome.
+If TinaIDE helps you, you can [support ongoing maintenance](https://ifdian.net/a/wuxianggujun).
 PRs are also welcome for features, bug fixes, and docs.
 
 | WeChat | Alipay |

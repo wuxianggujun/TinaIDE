@@ -17,7 +17,7 @@ description: TinaIDE 数据层、安全、权限、路径、敏感信息和文�
 - `core/config/**`、`core/logging/**`。
 - `app/src/main/AndroidManifest.xml`。
 - `app/src/main/res/xml/network_security_config.xml`、`backup_rules.xml`、`data_extraction_rules.xml`、`file_paths.xml`。
-- `external/rikkahub/**`：RikkaHub 自身模型、渠道、API Key 和聊天数据维护边界。
+- `ai/chat/**`：TinaIDE AI 的模型、提供商、API Key 和聊天数据存储边界。
 
 ## 数据层事实
 
@@ -25,19 +25,19 @@ description: TinaIDE 数据层、安全、权限、路径、敏感信息和文�
 - `BookmarkDatabase` 是编辑器书签数据库。
 - `StorageDatabase` 独立管理项目位置映射，数据库名为 `tinaide_storage.db`，当前有 `project_locations` 迁移和唯一索引约束。
 - `UserContentDatabase` 与 `BookmarkDatabase` 当前 `exportSchema = false`；新增迁移前先核对现有策略和测试。
-- TinaIDE 主仓库不再维护自研 AI 会话数据库；RikkaHub 的聊天、模型和渠道数据在 `external/rikkahub` 自身数据层内维护。
+- AI 聊天、模型、提供商与 MCP 配置由 `ai/chat` 内现有数据层维护；不要在 `app/` 或 `core/` 复制第二份。
 - 配置类同时存在 Room、DataStore、SharedPreferences 和加密 SharedPreferences，用前先搜索既有 store。
 
 ## 安全与路径事实
 
 - 项目、日志、PRoot、模板等路径应优先通过 `ProjectPaths` 获取。
 - 路径输入校验优先复用 `PathValidator` 和相关 validator。
-- RikkaHub API Key 不应在 TinaIDE 主仓库新增镜像存储；如需修改密钥逻辑，应在 `external/rikkahub` 内按其数据层和安全策略处理。
+- AI Provider API Key 不应新增宿主镜像存储；密钥改动应留在 `ai/chat` 现有数据层并延续其安全策略。
 - AegisHub 是唯一上报后端；`AEGISHUB_BASE_URL`、`AEGISHUB_APP_ID`、`AEGISHUB_INGEST_KEY` 留空时直接跳过上报，不回退旧接口。
 - `CrashLogPrivacyClassifier` 区分 host/user runtime process，主进程 crash 才上传。
 - 外部文件分享统一用 `TinaFileProvider` / `ExternalFileIntents` 生成 `content://` URI。
 - Manifest 当前 `allowBackup=true` 且备份规则包含 `sharedpref`；不要把密钥类字段放入普通 SharedPreferences。
-- Manifest 当前允许明文流量；修改网络安全策略前必须确认 RikkaHub、插件、调试服务、远程 LSP 和本地开发场景影响。
+- Manifest 当前允许明文流量；修改网络安全策略前必须确认 AI Provider、插件、调试服务、远程 LSP 和本地开发场景影响。
 
 ## Android 权限
 
@@ -60,7 +60,7 @@ description: TinaIDE 数据层、安全、权限、路径、敏感信息和文�
 ./gradlew :core:database:testDebugUnitTest --no-daemon --console=plain
 ./gradlew :core:security:testDebugUnitTest --no-daemon --console=plain
 ./gradlew :core:storage:testDebugUnitTest --no-daemon --console=plain
-./gradlew :rikkahub:embedded:compileDebugKotlin --no-daemon --console=plain
+./gradlew :ai:chat:testDebugUnitTest --no-daemon --console=plain
 ```
 
 - 数据库变更跑对应 DAO/migration 测试。

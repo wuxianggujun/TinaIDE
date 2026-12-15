@@ -1,4 +1,4 @@
 interface:
-  display_name: "TinaIDE RikkaHub 集成"
-  short_description: "维护 RikkaHub 宿主入口、嵌入容器和安全边界"
-  default_prompt: "使用 TinaIDE RikkaHub 集成指南判断改动属于宿主入口还是 external/rikkahub 内部能力，并按边界实现和验证。"
+  display_name: "TinaIDE AI 集成"
+  short_description: "维护 TinaIDE AI 源码模块、宿主入口、项目桥接和数据安全边界"
+  default_prompt: "使用 TinaIDE AI 集成指南判断改动属于 app 宿主装配还是 ai/ 模块实现，并按数据与许可边界实现和验证。"

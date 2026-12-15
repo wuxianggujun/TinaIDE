@@ -8,7 +8,10 @@ data class BreakpointInfo(
     val file: String,
     val line: Int,
     val enabled: Boolean,
-    val verified: Boolean = false
+    val verified: Boolean = false,
+    val condition: String? = null,
+    val ignoreCount: Int = 0,
+    val hitCount: Int = 0,
 )
 
 /**
@@ -38,5 +41,6 @@ data class StackFrame(
     val id: Int,
     val name: String,
     val file: String,
-    val line: Int
+    val line: Int,
+    val column: Int = 0,
 )

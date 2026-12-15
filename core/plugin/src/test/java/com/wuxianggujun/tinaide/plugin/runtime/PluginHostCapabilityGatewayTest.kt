@@ -236,6 +236,21 @@ class PluginHostCapabilityGatewayTest {
     }
 
     @Test
+    fun `sidebar panels require an explicit ui sidebar grant`() {
+        val args = JsonArray(listOf(JsonPrimitive("sidebar"), JsonPrimitive("ready")))
+
+        val beforeGrant = gateway.call(request("panels", "setContent", args))
+        permissionManager.grantPermission(PLUGIN_ID, PluginPermission.UI_SIDEBAR)
+        val afterGrant = gateway.call(request("panels", "setContent", args))
+        permissionManager.revokePermission(PLUGIN_ID, PluginPermission.UI_SIDEBAR)
+        val afterRevoke = gateway.call(request("panels", "setContent", args))
+
+        assertThat(beforeGrant.errorKind).isEqualTo(PluginHostErrorKind.PERMISSION_DENIED)
+        assertThat(afterGrant.error).isNull()
+        assertThat(afterRevoke.errorKind).isEqualTo(PluginHostErrorKind.PERMISSION_DENIED)
+    }
+
+    @Test
     fun `events reject unknown subscriptions and prevent host event spoofing`() {
         val unknown = gateway.call(
             request(
@@ -369,11 +384,12 @@ class PluginHostCapabilityGatewayTest {
               "type": "script",
               "main": "main.lua",
               "permissions": ["workspace.read", "storage.local", "network.fetch", "command.execute"],
-              "optionalPermissions": ["diagnostics.read"],
+              "optionalPermissions": ["diagnostics.read", "ui.sidebar"],
               "networkHosts": ["example.com"],
               "contributions": {
                 "panels": [
-                  { "id": "status", "title": "Status" }
+                  { "id": "status", "title": "Status" },
+                  { "id": "sidebar", "title": "Sidebar", "placement": "sidebar" }
                 ]
               },
               "configuration": {

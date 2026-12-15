@@ -29,11 +29,12 @@ import kotlinx.coroutines.withTimeout
 /** LLDB dialogue shared by native and PRoot launchers. A timed-out dialogue is never reused. */
 class LldbDebugger internal constructor(
     private val executable: String,
+    private val setupCommands: List<String> = emptyList(),
     private val launchProcess: suspend (List<String>, String, Map<String, String>) -> InteractiveProcess,
 ) : Closeable {
     constructor(context: Context, prootManager: PRootManager) : this(
         ToolchainPathResolver(context).getLldb(),
-        { command, directory, environment ->
+        launchProcess = { command, directory, environment ->
             prootManager.startInteractive(command = command, workDir = directory, extraEnv = environment)
         }
     )
@@ -77,9 +78,18 @@ class LldbDebugger internal constructor(
                 val token = "__tina_lldb_${UUID.randomUUID()}__"
                 synchronized(lock) { session.decoder.prompt = token }
                 sendUnlocked(session, "settings set prompt \"$token\"", 10_000)
-                sendUnlocked(session, "settings set auto-confirm true", 10_000)
-                sendUnlocked(session, "settings set stop-line-count-before 0", 10_000)
-                sendUnlocked(session, "settings set stop-line-count-after 0", 10_000)
+                // LLDB defaults to source basenames; editor navigation needs the full path.
+                val frameFormat = "frame #\${frame.index}: \${frame.pc}{ \${module.file.basename}{`\${function.name-with-args}{\${frame.no-debug}\${function.pc-offset}}}}{ at \${line.file.fullpath}:\${line.number}{:\${line.column}}}\\n"
+                val initializationCommands = listOf(
+                    "settings set auto-confirm true",
+                    "settings set stop-line-count-before 0",
+                    "settings set stop-line-count-after 0",
+                    "settings set frame-format \"$frameFormat\"",
+                ) + setupCommands
+                for (command in initializationCommands) {
+                    val output = sendUnlocked(session, command, 10_000)
+                    if (Regex("(?m)^\\s*error:").containsMatchIn(output)) throw IOException(output.trim())
+                }
                 Result.success(Unit)
             } catch (error: Exception) {
                 started?.let { terminate(it, error) }

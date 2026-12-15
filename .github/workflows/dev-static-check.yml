@@ -53,6 +53,9 @@ jobs:
       - name: Test CMake pruning and toolchain restoration
         run: python3 -m unittest discover -s tools/cmake -p 'test_*.py'
 
+      - name: Test native debugger packaging
+        run: python3 -m unittest discover -s tools/debugger -p 'test_*.py'
+
       - name: Test distribution policy and device result checks
         run: |
           python3 -m unittest discover -s tools/checks -p 'test_*.py'
@@ -68,7 +71,7 @@ jobs:
 
       - name: Restore tina-toolchain assets
         if: steps.scope.outputs.run_regression != 'false'
-        run: bash tools/ci/restore-tina-toolchain-assets.sh arm64
+        run: bash tools/ci/restore-tina-toolchain-assets.sh arm64 x86_64
 
       - name: Set up JDK 17
         if: steps.scope.outputs.run_regression != 'false'
@@ -118,6 +121,7 @@ jobs:
             :core:plugin:testDebugUnitTest :feature:help:testDebugUnitTest :feature:tutorial:testDebugUnitTest \
             :feature:settings:testDebugUnitTest --tests "*CompilerArchiveStagingTest" --tests "*LogArchiveUploadTest" \
             --tests "*PluginMarketplaceSectionSupportTest" --tests "*SettingsScreenSupportTest" \
+            --tests "*MicrophonePermissionItemTest" \
             --no-daemon --configure-on-demand \
             -Dorg.gradle.internal.http.connectionTimeout=120000 \
             -Dorg.gradle.internal.http.socketTimeout=120000 \
@@ -159,12 +163,11 @@ jobs:
             -Dorg.gradle.internal.http.socketTimeout=120000 \
             -Dorg.gradle.internal.repository.max.retries=4
 
-      - name: Run embedded chat pane layout regression tests
+      - name: Run TinaIDE AI regression tests
         if: steps.scope.outputs.run_regression != 'false'
         run: |
           ./gradlew -Ptina.devAbi=arm64 -Ptina.buildProotFromSource=false \
-            :rikkahub:embedded:testDebugUnitTest \
-            --tests "me.rerere.rikkahub.ui.pages.chat.ChatNavigationLayoutTest" \
+            :ai:chat:testDebugUnitTest \
             -I tools/testing/single-worker-tests.init.gradle \
             --no-daemon --configure-on-demand --console=plain \
             -Dorg.gradle.internal.http.connectionTimeout=120000 \
@@ -193,8 +196,8 @@ jobs:
             feature/tutorial/build/reports/tests/testDebugUnitTest/
             app/build/test-results/testArm64DebugUnitTest/
             app/build/reports/tests/testArm64DebugUnitTest/
-            external/rikkahub/embedded/build/test-results/testDebugUnitTest/
-            external/rikkahub/embedded/build/reports/tests/testDebugUnitTest/
+            ai/chat/build/test-results/testDebugUnitTest/
+            ai/chat/build/reports/tests/testDebugUnitTest/
           if-no-files-found: ignore
           retention-days: 14
 

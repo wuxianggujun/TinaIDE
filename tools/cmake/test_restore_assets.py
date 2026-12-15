@@ -1,4 +1,4 @@
-"""Regression checks for restoring both pinned toolchain layers from Git LFS."""
+"""Regression checks for restoring pinned toolchain and debugger assets from Git LFS."""
 from __future__ import annotations
 
 import hashlib
@@ -42,6 +42,15 @@ class RestoreAssetsTest(unittest.TestCase):
         )
         (self.root / "fixture-tools").write_bytes(self.tools)
         (self.root / "fixture-base").write_bytes(self.base)
+        self.debugger_assets = self.assets.parent / "native-debugger"
+        self.debugger_assets.mkdir()
+        self.debugger = b"native Android LLDB runtime"
+        (self.debugger_assets / "debugger.tar.xz").write_bytes(self.debugger)
+        (self.debugger_assets / "current.properties").write_text(
+            "version=21.1.8\narchive=debugger.tar.xz\n"
+            f"sha256={hashlib.sha256(self.debugger).hexdigest()}\n", encoding="utf-8",
+        )
+        (self.root / "fixture-debugger").write_bytes(self.debugger)
         self.bin = self.root / "bin"
         self.bin.mkdir()
         fake_git = self.bin / "git"
@@ -53,6 +62,7 @@ class RestoreAssetsTest(unittest.TestCase):
             'case "$target" in\n'
             '  */base.tar.xz) cp fixture-base "$target" ;;\n'
             '  */tools.tar.xz) cp fixture-tools "$target" ;;\n'
+            '  */debugger.tar.xz) cp fixture-debugger "$target" ;;\n'
             '  *) exit 99 ;;\n'
             'esac\n',
             encoding="utf-8", newline="\n",
@@ -116,6 +126,30 @@ class RestoreAssetsTest(unittest.TestCase):
         spec.write_text(spec.read_text(encoding="utf-8").replace("base=", "full="), encoding="utf-8")
         result = self.restore()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("LFS_PULL_CALLED", result.stdout)
+
+    def test_missing_debugger_restores_pinned_asset(self) -> None:
+        (self.assets / "tools.tar.xz").write_bytes(self.tools)
+        (self.debugger_assets / "debugger.tar.xz").unlink()
+        result = self.restore()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout.count("LFS_PULL_CALLED"), 1)
+        self.assertEqual((self.debugger_assets / "debugger.tar.xz").read_bytes(), self.debugger)
+
+    def test_corrupt_restored_debugger_fails_checksum(self) -> None:
+        (self.debugger_assets / "debugger.tar.xz").write_bytes(b"LFS pointer")
+        (self.root / "fixture-debugger").write_bytes(b"corrupt debugger")
+        result = self.restore()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("sha256 mismatch for LFS archive", result.stderr)
+
+    def test_unsafe_debugger_archive_does_not_fetch_it(self) -> None:
+        (self.assets / "tools.tar.xz").write_bytes(self.tools)
+        spec = self.debugger_assets / "current.properties"
+        spec.write_text(spec.read_text(encoding="utf-8").replace("archive=debugger", "archive=../debugger"), encoding="utf-8")
+        result = self.restore()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("invalid archive name or sha256", result.stderr)
         self.assertNotIn("LFS_PULL_CALLED", result.stdout)
 
 

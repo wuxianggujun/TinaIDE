@@ -1,102 +1,95 @@
 package com.wuxianggujun.tinaide.core.proot
 
 import android.content.Context
-import com.wuxianggujun.tinaide.core.proot.InstallLogEntry
-import com.wuxianggujun.tinaide.core.proot.InstallLogLevel
+import com.wuxianggujun.tinaide.core.i18n.Strings
+import com.wuxianggujun.tinaide.core.i18n.strOr
+import com.wuxianggujun.tinaide.core.logging.LogTextSanitizer
+import com.wuxianggujun.tinaide.storage.ProjectPaths
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import timber.log.Timber
 
-/**
- * 安装日志管理器
- *
- * 负责记录和保存 PRoot 环境安装过程中的日志
- * 日志保存到 Android/data/包名/files/logs/ 目录
- *
- * 使用专用的 InstallLogEntry 和 InstallLogLevel
- */
-class InstallLogManager(context: Context) {
+/** Native 和 Linux 共用一个安装会话。内存同步发布，所有文件操作在同一个 IO 队列中执行。 */
+class InstallLogManager internal constructor(
+    private val directory: () -> File,
+    private val packageName: String,
+    private val disk: CoroutineDispatcher = Dispatchers.IO.limitedParallelism(1),
+) {
+    constructor(context: Context) : this(
+        { ProjectPaths.getInstallLogsRoot(context.applicationContext) }, context.packageName,
+    )
 
-    private companion object {
+    companion object {
         private const val TAG = "InstallLogManager"
-        private const val LOG_DIR = "logs"
         private const val INSTALL_LOG_PREFIX = "install_"
         private const val INSTALL_LOG_SUFFIX = ".log"
-        private const val MAX_LOG_LINES = 1000
+        const val MAX_LOG_LINES = 1000
         private const val MAX_LOG_FILES = 10 // 最多保留的安装日志文件数量
+        private val LOG_LINE = Regex("""^\[(\d+)] \[(\w+)] (.*)$""")
     }
 
     private val _logs = MutableStateFlow<List<InstallLogEntry>>(emptyList())
     val logs: StateFlow<List<InstallLogEntry>> = _logs.asStateFlow()
 
-    private var logFile: File? = null
-    private var logDir: File? = null
-
-    init {
-        // 使用 ProjectPaths 统一管理的安装日志目录
-        val dir = com.wuxianggujun.tinaide.storage.ProjectPaths.ensureDir(
-            com.wuxianggujun.tinaide.storage.ProjectPaths.getInstallLogsRoot(context)
-        )
-        logDir = dir
-
-        // 清理旧的安装日志文件
-        cleanOldInstallLogs(dir)
-
-        // 创建新的日志文件（带时间戳）
-        val dateFormat = SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.getDefault())
-        val fileName = "$INSTALL_LOG_PREFIX${dateFormat.format(Date())}$INSTALL_LOG_SUFFIX"
-        logFile = File(dir, fileName)
-
-        // 加载已有日志（如果存在）
-        loadExistingLogs()
+    private val writer = CoroutineScope(SupervisorJob() + disk)
+    @Volatile private var logFile: File? = null
+    private var restoreHistory = true
+    private val restoration = onDisk {
+        val file = listLogs().firstOrNull() ?: return@onDisk
+        logFile = file
+        val history = ArrayDeque<InstallLogEntry>()
+        file.useLines(Charsets.UTF_8) { lines ->
+            lines.forEach { line ->
+                val entry = parseLogLine(line) ?: return@forEach
+                if (history.size == MAX_LOG_LINES) history.removeFirst()
+                history.addLast(entry)
+            }
+        }
+        synchronized(this) {
+            // Startup may overlap a new install, clear, or read-only status check.
+            if (restoreHistory) _logs.value = (history + _logs.value).takeLast(MAX_LOG_LINES)
+        }
     }
 
-    /**
-     * 清理旧的安装日志文件
-     */
-    private fun cleanOldInstallLogs(logsDir: File) {
+    /** An empty file represents an explicit clear. Never repopulate it just by viewing the page. */
+    suspend fun hasNoHistory(): Boolean {
+        restoration.join()
+        return synchronized(this) { restoreHistory && logFile == null && _logs.value.isEmpty() }
+    }
+
+    private fun onDisk(action: () -> Unit) = writer.launch {
         try {
-            val logFiles = logsDir.listFiles { file ->
-                file.name.startsWith(INSTALL_LOG_PREFIX) && file.name.endsWith(INSTALL_LOG_SUFFIX)
-            }?.sortedByDescending { it.lastModified() } ?: return
-
-            if (logFiles.size >= MAX_LOG_FILES) {
-                // 保留最新的 MAX_LOG_FILES - 1 个，为新文件留出空间
-                logFiles.drop(MAX_LOG_FILES - 1).forEach { file ->
-                    if (file.delete()) {
-                        Timber.tag(TAG).d("Deleted old install log: %s", file.name)
-                    }
-                }
-            }
+            action()
         } catch (e: Exception) {
-            Timber.tag(TAG).e(e, "Failed to clean old install logs")
+            Timber.tag(TAG).w(e, "Install log storage unavailable")
         }
     }
 
-    /**
-     * 加载已有日志
-     */
-    private fun loadExistingLogs() {
-        logFile?.let { file ->
-            if (file.exists()) {
-                try {
-                    val lines = file.readLines()
-                    val entries = lines.mapNotNull { line ->
-                        parseLogLine(line)
-                    }
-                    _logs.value = entries.takeLast(MAX_LOG_LINES)
-                } catch (e: Exception) {
-                    Timber.tag(TAG).w(e, "Failed to load existing logs")
-                }
-            }
+    private fun listLogs(): List<File> = directory().listFiles { file ->
+        file.name.startsWith(INSTALL_LOG_PREFIX) && file.name.endsWith(INSTALL_LOG_SUFFIX) && file.isFile
+    }.orEmpty().sortedWith(compareByDescending<File> { it.lastModified() }.thenByDescending { it.name })
+
+    private fun activeFile(): File {
+        logFile?.let { return it }
+        val dir = ProjectPaths.ensureDir(directory())
+        val stamp = SimpleDateFormat("yyyy-MM-dd_HH-mm-ss_SSS", Locale.US).format(Date())
+        val file = File.createTempFile("$INSTALL_LOG_PREFIX${stamp}_", INSTALL_LOG_SUFFIX, dir)
+        logFile = file
+        listLogs().filterNot { it == file }.drop(MAX_LOG_FILES - 1).forEach {
+            if (!it.delete()) Timber.tag(TAG).w("Could not remove expired installation log")
         }
+        return file
     }
 
     /**
@@ -104,36 +97,31 @@ class InstallLogManager(context: Context) {
      */
     private fun parseLogLine(line: String): InstallLogEntry? {
         // 格式: [时间戳] [级别] 消息
-        val regex = Regex("^\\[(\\d+)\\] \\[(\\w+)\\] (.+)$")
-        val match = regex.find(line) ?: return null
-
-        return try {
-            val level = when (match.groupValues[2]) {
-                "INFO" -> InstallLogLevel.INFO
-                "SUCCESS" -> InstallLogLevel.SUCCESS
-                "WARNING" -> InstallLogLevel.WARN
-                "ERROR" -> InstallLogLevel.ERROR
-                "COMMAND" -> InstallLogLevel.COMMAND
-                else -> InstallLogLevel.INFO
-            }
-            InstallLogEntry.create(
-                level = level,
-                message = unescapeLogMessage(match.groupValues[3]),
-                tag = "Install",
-                timestamp = match.groupValues[1].toLong()
-            )
-        } catch (e: Exception) {
-            Timber.tag(TAG).w(e, "Failed to parse log line: %s", line)
-            null
-        }
+        val match = LOG_LINE.matchEntire(line) ?: return null
+        val timestamp = match.groupValues[1].toLongOrNull() ?: return null
+        val name = match.groupValues[2]
+        val level = if (name == "WARNING") InstallLogLevel.WARN
+            else InstallLogLevel.entries.firstOrNull { it.name == name } ?: InstallLogLevel.INFO
+        return InstallLogEntry.create(
+            level, LogTextSanitizer.sanitize(unescapeLogMessage(match.groupValues[3]), packageName),
+            tag = "Install", timestamp = timestamp,
+        )
     }
 
-    /**
-     * 清空日志
-     */
-    fun clear() {
+    @Synchronized
+    fun beginSession(message: String) {
+        restoreHistory = false
         _logs.value = emptyList()
-        logFile?.delete()
+        onDisk { logFile = null }
+        info(message)
+    }
+
+    @Synchronized
+    fun clear() {
+        restoreHistory = false
+        _logs.value = emptyList()
+        // Keep the empty current file so the previous session cannot reappear on restart.
+        onDisk { activeFile().writeText("", Charsets.UTF_8) }
     }
 
     /**
@@ -174,45 +162,18 @@ class InstallLogManager(context: Context) {
     /**
      * 记录日志
      */
+    @Synchronized
     private fun log(level: InstallLogLevel, message: String) {
         val entry = InstallLogEntry.create(
             level = level,
-            message = message,
+            message = LogTextSanitizer.sanitize(message, packageName),
             tag = "Install"
         )
 
-        // 更新内存中的日志
-        val currentLogs = _logs.value.toMutableList()
-        currentLogs.add(entry)
-        if (currentLogs.size > MAX_LOG_LINES) {
-            currentLogs.removeAt(0)
-        }
-        _logs.value = currentLogs
-
-        // 写入文件
-        appendToFile(entry)
-    }
-
-    /**
-     * 追加日志到文件
-     */
-    private fun appendToFile(entry: InstallLogEntry) {
-        logFile?.let { file ->
-            try {
-                val levelName = when (entry.level) {
-                    InstallLogLevel.INFO -> "INFO"
-                    InstallLogLevel.SUCCESS -> "SUCCESS"
-                    InstallLogLevel.WARN -> "WARNING"
-                    InstallLogLevel.ERROR -> "ERROR"
-                    InstallLogLevel.COMMAND -> "COMMAND"
-                    else -> "INFO"
-                }
-                val message = escapeLogMessage(entry.message)
-                val line = "[${entry.timestamp}] [$levelName] $message\n"
-                file.appendText(line)
-            } catch (e: Exception) {
-                Timber.tag(TAG).e(e, "Failed to append log to file")
-            }
+        _logs.value = _logs.value.takeLast(MAX_LOG_LINES - 1) + entry
+        onDisk {
+            val line = "[${entry.timestamp}] [${level.name}] ${escapeLogMessage(entry.message)}\n"
+            activeFile().appendText(line, Charsets.UTF_8)
         }
     }
 
@@ -272,28 +233,24 @@ class InstallLogManager(context: Context) {
     /**
      * 导出日志到指定文件
      */
-    suspend fun exportLog(context: Context, fileName: String): File? = withContext(Dispatchers.IO) {
+    suspend fun exportLog(context: Context, fileName: String): File? = withContext(disk) {
         try {
-            // 使用 ProjectPaths 统一管理的安装日志目录
-            val exportDir = com.wuxianggujun.tinaide.storage.ProjectPaths.ensureDir(
-                com.wuxianggujun.tinaide.storage.ProjectPaths.getInstallLogsRoot(context)
-            )
+            require(File(fileName).name == fileName && fileName.endsWith(".txt"))
+            val exportDir = ProjectPaths.ensureDir(directory())
 
             val exportFile = File(exportDir, fileName)
             val content = buildString {
-                appendLine("=== TinaIDE Install Log ===")
-                appendLine("Export time: ${SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date())}")
+                appendLine(Strings.title_run_log.strOr(context))
+                val time = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date())
+                appendLine(Strings.log_export_export_time.strOr(context, time))
                 appendLine()
 
                 _logs.value.forEach { entry ->
                     appendLine("[${entry.formattedFullTime}] [${entry.level.displayName}] ${entry.message}")
                 }
-
-                appendLine()
-                appendLine("--- End of Log ---")
             }
 
-            exportFile.writeText(content)
+            exportFile.writeText(content, Charsets.UTF_8)
             exportFile
         } catch (e: Exception) {
             Timber.tag(TAG).w(e, "exportLog failed: %s", fileName)

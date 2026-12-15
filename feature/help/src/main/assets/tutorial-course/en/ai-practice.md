@@ -32,9 +32,9 @@ Identify why this is wrong: Android uses Bionic, CMake target relationships shou
 
 ## Configure your own real service, optionally
 
-1. Open **RikkaHub** in the editor sidebar or its settings entry.
+1. Open **TinaIDE AI** in the editor sidebar or its settings entry.
 2. Add your provider/channel with its API address, your API key, the correct API type, and an available model. Follow the provider documentation for endpoint details; this course supplies no shared key.
-3. Choose that model in RikkaHub. A real request happens only when you explicitly send a message there, and provider charges may apply. The course page remains a local example.
+3. Choose that model in TinaIDE AI. A real request happens only when you explicitly send a message there, and provider charges may apply. The course page remains a local example.
 4. On failure check the API type, model, key permissions, and response status. Never put a key in C++ code, Git, a screenshot, a feedback attachment, or a prompt.
 
 TinaIDE stores no second copy of the key for these lessons and never presents a mock answer as a live model response. Do not add a separate request or key-storage path just to complete the course.

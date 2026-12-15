@@ -205,7 +205,7 @@ dist/<manifest.id>-<manifest.version>.tinaplug
 ## 继续学习
 
 进阶 script / hybrid 插件可以声明 `optionalPermissions`，由用户在插件详情中按需授权；也可以声明
-`contributions.panels`，再通过 `tina.panels.setContent/appendContent/clear` 向编辑器底部“插件”面板发布纯文本。
+`contributions.panels`，再通过 `tina.panels.setContent/appendContent/clear` 发布纯文本。默认面板位于编辑器底部；侧栏面板需设置 `placement: "sidebar"` 并请求 `ui.sidebar` 权限。
 
 - [插件设置说明](plugins-settings.md)
 - [插件 Manifest 与版本兼容](plugin-manifest-compatibility.md)

@@ -58,9 +58,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.boundsInRoot
@@ -82,7 +79,6 @@ import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
-import com.wuxianggujun.tinaide.core.editorview.TinaCodeViewer
 import com.wuxianggujun.tinaide.core.i18n.Strings
 import com.wuxianggujun.tinaide.ui.runtime.GraphicalOverlayWindowState
 import com.wuxianggujun.tinaide.ui.runtime.GraphicalRuntimeLogDocument
@@ -484,20 +480,8 @@ private fun FloatingLogContent(
     logDocument: GraphicalRuntimeLogDocument,
     modifier: Modifier = Modifier
 ) {
-    val editorState = logDocument.state
-    val scrollConnection = remember(logDocument) {
-        object : NestedScrollConnection {
-            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                if (consumed.y != 0f) logDocument.onUserScroll()
-                return Offset.Zero
-            }
-        }
-    }
-    LaunchedEffect(logDocument.revision, editorState.viewportWidthPx, editorState.viewportHeightPx, editorState.config.wordWrap) {
-        if (logDocument.followingTail) logDocument.scrollToEnd()
-    }
     FloatingOverlayLogSurface(modifier = modifier.testTag("graphical-log-content")) {
-        TinaCodeViewer(editorState, Modifier.fillMaxSize().nestedScroll(scrollConnection), selectable = true)
+        LogViewer(logDocument)
         if (logDocument.lineCount == 0) {
             FloatingLogEmptyState()
         }

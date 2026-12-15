@@ -110,6 +110,7 @@ fun SettingsScreen(
     aiSettingsContent: (@Composable (onBack: () -> Unit) -> Unit)? = null,
     // Navigation callbacks for Activity launches
     onNavigateToDependencyInstall: () -> Unit = {},
+    onNavigateToInstallLog: () -> Unit = {},
     onNavigateToPRootLog: () -> Unit = {},
     onNavigateToLicenses: () -> Unit = {}
 ) {
@@ -438,6 +439,7 @@ fun SettingsScreen(
                     )
                     SettingsScrollableContent.About -> AboutSettingsSection(
                         showPRootDiagnostics = settingsState.linuxEnvironmentEnabled,
+                        onNavigateToInstallLog = onNavigateToInstallLog,
                         onNavigateToPRootLog = onNavigateToPRootLog,
                         onNavigateToLicenses = onNavigateToLicenses
                     )

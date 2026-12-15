@@ -2,7 +2,7 @@
 
 First finish [CMake targets and libraries](cmake-practice.md). Tap **Create / resume chapter project** to prepare the independent `tina_course_07_vcpkg` with target `native_lab`. New projects declare fmt, link it in CMake, and use it in `main.cpp`. No manual file creation or initialization paste is needed.
 
-Creation only prepares local files and never downloads packages. The first run installs declared dependencies; missing sources or Git objects require network access. **Resuming an existing project never rewrites its sources or manifest**.
+Creating the project only writes local files. This lab already declares `fmt`, unlike the empty manifest from the project wizard. The first run unpacks the bundled, prebuilt vcpkg tools as needed and installs the dependencies. Local verification and extraction also show progress. Fetching uncached sources or Git objects for a pinned revision requires a network connection. **Resuming an existing project never rewrites its sources or manifest**.
 
 ## Run the complete baseline first
 
@@ -53,7 +53,7 @@ int main() {
 
 Previously created chapter projects retain their files when resumed. Inspect the root `vcpkg.json`: if it has `"dependencies": []`, add fmt to **this project** in Market, or change the dependency list to `"dependencies": ["fmt"]`, save, and run again. Preserve other fields and your sources.
 
-`All requested packages are currently installed` applies only to packages actually declared in the manifest. An empty manifest also prints it immediately, while `find_package(fmt)` still fails; the message is not proof that fmt is installed. Do not delete the project, copy desktop libraries, or hardcode install paths.
+If `vcpkg.json` contains only `{ "dependencies": [] }` and there is no `vcpkg-configuration.json` or previous installation content, the build skips the vcpkg install step. No installation progress is expected. A log message saying `All requested packages are currently installed` covers only declared dependencies. If fmt is missing from the manifest, `find_package(fmt)` can still fail. Check the installation record for the selected project and ABI. Keep your project and sources intact.
 
 ## Complete the dependency workflow yourself
 

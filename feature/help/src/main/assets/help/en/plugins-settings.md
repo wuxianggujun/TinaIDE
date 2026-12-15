@@ -43,7 +43,7 @@ Select a .tinaplug package with the system picker. Imports over 64 MiB are stopp
 
 Marketplace installation uses the same permission confirmation. Downloads over 64 MiB are stopped, and a package whose declared ID or version differs from the marketplace request is rejected before installation.
 
-When an enabled script or hybrid plugin contributes panels, the editor shows a **Plugins** bottom tab. Panels render bounded plain text only and are cleared after disable, uninstall, quarantine, or runtime failure.
+When an enabled script or hybrid plugin contributes panels, they appear in the editor's **Plugins** bottom tab by default. A sidebar panel must set `placement: "sidebar"` and request `ui.sidebar`; after the user grants it, the project drawer shows a **Plugins** tab. Revoking the permission hides the entry and clears its content. Panels render bounded plain text only and are cleared after disable, uninstall, quarantine, or runtime failure.
 
 ## Manage and uninstall
 

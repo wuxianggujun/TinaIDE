@@ -4,11 +4,14 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.wuxianggujun.tinaide.core.config.Prefs
 import com.wuxianggujun.tinaide.ui.TinaEmbeddedProjectBridge
 import com.wuxianggujun.tinaide.ui.compose.components.SwipeableDrawer
-import me.rerere.rikkahub.data.ai.embedded.EmbeddedProjectBridgeRegistry
+import com.wuxianggujun.tinaide.ai.data.ai.embedded.EmbeddedProjectBridgeRegistry
 
 @Composable
 internal fun MainActivityDrawerHost(
@@ -32,15 +35,18 @@ internal fun MainActivityDrawerHost(
         }
     }
 
-    BackHandler(enabled = dependencies.drawerState.isOpen || dependencies.editorContainerState.hasUnsavedChanges()) {
+    val dockRight by Prefs.dockSidebarRightFlow.collectAsStateWithLifecycle()
+    val overlayOpen = !dependencies.drawerState.isDocked && dependencies.drawerState.isOpen
+    BackHandler(enabled = overlayOpen || dependencies.editorContainerState.hasUnsavedChanges()) {
         when {
-            dependencies.drawerState.isOpen -> dependencies.drawerState.close()
+            overlayOpen -> dependencies.drawerState.close()
             dependencies.editorContainerState.hasUnsavedChanges() -> callbacks.onRequestUnsavedExitConfirm()
         }
     }
 
     SwipeableDrawer(
         state = dependencies.drawerState,
+        dockRight = dockRight,
         drawerContent = {
             MainActivityDrawerContentHost(
                 projectName = uiState.projectName,

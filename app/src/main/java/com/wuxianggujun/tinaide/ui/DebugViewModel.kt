@@ -5,22 +5,32 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.wuxianggujun.tinaide.core.config.IConfigManager
 import com.wuxianggujun.tinaide.core.debug.BreakpointStore
+import com.wuxianggujun.tinaide.core.debug.DebugEvent
 import com.wuxianggujun.tinaide.core.debug.DebugSessionService
 import com.wuxianggujun.tinaide.core.debug.DebugState
 import com.wuxianggujun.tinaide.core.i18n.Strings
 import com.wuxianggujun.tinaide.core.i18n.str
 import com.wuxianggujun.tinaide.core.proot.PRootEnvironment
+import com.wuxianggujun.tinaide.file.IProjectContext
 import com.wuxianggujun.tinaide.ui.compose.components.BreakpointInfo
 import com.wuxianggujun.tinaide.ui.compose.components.DebugStatus
 import com.wuxianggujun.tinaide.ui.compose.components.DebugVariable
 import com.wuxianggujun.tinaide.ui.compose.components.StackFrame
-import kotlinx.coroutines.flow.MutableStateFlow
+import com.wuxianggujun.tinaide.ui.runtime.LogDocument
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * 调试 ViewModel
@@ -37,6 +47,7 @@ import kotlinx.coroutines.launch
 class DebugViewModel(
     application: Application,
     private val breakpointStore: BreakpointStore,
+    private val projectContext: IProjectContext,
     private val configManager: IConfigManager,
 ) : AndroidViewModel(application) {
 
@@ -73,13 +84,22 @@ class DebugViewModel(
     /**
      * 当前位置（仅在暂停时有值）
      */
-    val currentLocation: StateFlow<String?> = debugSessionService.state
-        .map { state ->
-            (state as? DebugState.Paused)?.location?.let { loc ->
-                "${loc.function ?: "unknown"}() at ${loc.file.substringAfterLast('/')}:${loc.line}"
-            }
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+    val pause = debugSessionService.state
+        .map { it as? DebugState.Paused }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    private val _executionSource = MutableStateFlow<EditorSource?>(null)
+    internal val executionSource = _executionSource.asStateFlow()
+
+    internal fun isCurrentPause(expected: DebugState.Paused) = debugSessionService.state.value === expected
+
+    val canPause = debugSessionService.state
+        .map { (it as? DebugState.Running)?.canPause == true }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
+    val endedSession = debugSessionService.state
+        .map { (it as? DebugState.Terminated)?.sessionId }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     /**
      * 断点列表（转换为 UI 数据类）
@@ -92,7 +112,10 @@ class DebugViewModel(
                     file = bp.file,
                     line = bp.line,
                     enabled = bp.enabled,
-                    verified = bp.verified
+                    verified = bp.verified,
+                    condition = bp.condition,
+                    ignoreCount = bp.ignoreCount,
+                    hitCount = bp.hitCount,
                 )
             }
         }
@@ -123,7 +146,8 @@ class DebugViewModel(
                     id = f.id,
                     name = f.name,
                     file = f.file ?: "",
-                    line = f.line ?: 0
+                    line = f.line ?: 0,
+                    column = f.column,
                 )
             }
         }
@@ -132,29 +156,65 @@ class DebugViewModel(
     /**
      * 调试控制台输出（LLDB stdout/stderr + 关键事件）
      */
-    private val _consoleLines = MutableStateFlow<List<String>>(emptyList())
-    val consoleLines: StateFlow<List<String>> = _consoleLines.asStateFlow()
-
-    private var consoleCarry = ""
+    internal val console = LogDocument()
+    private var consoleSession: String? = null
+    private val pendingOutput = StringBuilder()
+    private var pendingLevel = 'I'
+    private var flushJob: Job? = null
+    private var projectJob: Job? = null
+    private var startJob: Job? = null
+    private var projectStorage: ProjectBreakpointStorage? = null
 
     init {
         viewModelScope.launch {
+            pause.collectLatest { stopped ->
+                _executionSource.value = null
+                val location = stopped?.location ?: return@collectLatest
+                val root = projectContext.getCurrentProject()?.rootPath
+                val source = resolveEditorSource(application, root, location)
+                if (isCurrentPause(stopped) && root == projectContext.getCurrentProject()?.rootPath) {
+                    _executionSource.value = source
+                }
+            }
+        }
+        viewModelScope.launch {
+            projectContext.currentProjectFlow.map { it?.rootPath }.distinctUntilChanged().collect { path ->
+                debugSessionService.reset()
+                startJob?.cancel()
+                projectJob?.cancel()
+                consoleSession = null
+                clearConsole()
+                breakpointStore.restore(emptyList())
+                projectStorage = null
+                if (path.isNullOrBlank()) return@collect
+                projectJob = viewModelScope.launch {
+                    val (storage, saved) = withContext(Dispatchers.IO) {
+                        val storage = ProjectBreakpointStorage(application, File(path))
+                        storage to storage.read()
+                    }
+                    projectStorage = storage
+                    breakpointStore.restore(saved)
+                }
+            }
+        }
+        viewModelScope.launch {
             debugSessionService.events.collect { event ->
                 when (event) {
-                    is com.wuxianggujun.tinaide.core.debug.DebugEvent.OutputReceived -> {
-                        appendConsole(event.text)
+                    is DebugEvent.SessionStarting -> {
+                        clearConsole()
+                        consoleSession = event.sessionId
+                        appendEvent(Strings.debug_session_started.str(event.sessionId))
                     }
-                    is com.wuxianggujun.tinaide.core.debug.DebugEvent.Error -> {
-                        appendConsole("[ERROR] ${event.message}\n")
+                    is DebugEvent.OutputReceived -> if (event.sessionId == consoleSession) {
+                        queueOutput(event.text, if (event.isStderr) 'E' else 'I')
                     }
-                    is com.wuxianggujun.tinaide.core.debug.DebugEvent.SessionStarting -> {
-                        appendConsole("[INFO] " + Strings.debug_session_started.str(event.sessionId) + "\n")
+                    is DebugEvent.Error -> if (consoleSession != null) appendEvent(event.message, 'E')
+                    is DebugEvent.TargetReady -> if (event.sessionId == consoleSession) {
+                        appendEvent(Strings.debug_target_paused.str())
                     }
-                    is com.wuxianggujun.tinaide.core.debug.DebugEvent.TargetReady -> {
-                        appendConsole("[INFO] " + Strings.debug_target_paused.str() + "\n")
-                    }
-                    is com.wuxianggujun.tinaide.core.debug.DebugEvent.SessionEnded -> {
-                        appendConsole("[INFO] ${event.message}\n")
+                    is DebugEvent.SessionEnded -> if (event.sessionId == consoleSession) {
+                        appendEvent(event.message)
+                        consoleSession = null
                     }
                 }
             }
@@ -174,11 +234,13 @@ class DebugViewModel(
         backend: com.wuxianggujun.tinaide.core.debug.DebugBackend = com.wuxianggujun.tinaide.core.debug.DebugBackend.NATIVE,
         toolchainId: String? = null,
     ) {
-        viewModelScope.launch {
-            clearConsole()
-            debugSessionService
-                .startSession(programPath, workingDirectory, arguments, environment, backend, toolchainId)
-                .onFailure { appendConsole("[ERROR] ${it.message}\n") }
+        if (startJob?.isActive == true) return
+        val project = projectContext.getCurrentProject()?.rootPath
+        startJob = viewModelScope.launch {
+            projectJob?.join()
+            if (project != projectContext.getCurrentProject()?.rootPath) return@launch
+            // The service emits startup errors once. A rejected duplicate start must not erase the current console.
+            debugSessionService.startSession(programPath, workingDirectory, arguments, environment, backend, toolchainId)
         }
     }
 
@@ -222,6 +284,7 @@ class DebugViewModel(
      */
     fun stopSession() {
         debugSessionService.stopSession()
+        startJob?.cancel()
     }
 
     /**
@@ -232,24 +295,49 @@ class DebugViewModel(
     }
 
     fun clearConsole() {
-        consoleCarry = ""
-        _consoleLines.value = emptyList()
+        flushJob?.cancel()
+        flushJob = null
+        pendingOutput.clear()
+        console.search.close()
+        console.clear()
     }
 
     // ============ 断点操作 ============
+
+    val watches = debugSessionService.watches
+    fun addWatch(expression: String) = debugSessionService.addWatch(expression)
+    fun removeWatch(expression: String) = debugSessionService.removeWatch(expression)
+
+    fun configureBreakpoint(id: Int, condition: String?, ignoreCount: Int) =
+        breakpointStore.configure(id, condition, ignoreCount)
+
+    fun toggleBreakpointAt(file: File, line: Int) {
+        if (line < 0) return
+        val project = projectContext.getCurrentProject()?.rootPath ?: return
+        viewModelScope.launch {
+            projectJob?.join()
+            val storage = projectStorage ?: return@launch
+            if (storage.root.path != project) return@launch
+            val accepted = withContext(Dispatchers.IO) { storage.accepts(file) }
+            if (accepted && storage === projectStorage) {
+                breakpointStore.toggle(file.absolutePath, line)
+                storage.save(breakpointStore.breakpoints.value)
+            }
+        }
+    }
 
     /**
      * 切换断点启用状态
      */
     fun toggleBreakpoint(id: Int) {
-        breakpointStore.toggleEnabled(id)
+        if (breakpointStore.toggleEnabled(id)) projectStorage?.save(breakpointStore.breakpoints.value)
     }
 
     /**
      * 移除断点
      */
     fun removeBreakpoint(id: Int) {
-        breakpointStore.remove(id)
+        if (breakpointStore.remove(id)) projectStorage?.save(breakpointStore.breakpoints.value)
     }
 
     // ============ 生命周期 ============
@@ -258,18 +346,38 @@ class DebugViewModel(
         super.onCleared()
         // 清理调试服务资源
         debugSessionService.close()
+        console.close()
     }
 
-    private fun appendConsole(text: String) {
-        val combined = consoleCarry + text
-        val parts = combined.split('\n')
-        if (parts.isEmpty()) return
+    private fun queueOutput(text: String, level: Char) {
+        if (level != pendingLevel) flushOutput()
+        pendingLevel = level
+        pendingOutput.append(text)
+        if (pendingOutput.length >= MAX_PENDING_CHARS) flushOutput()
+        if (flushJob == null && pendingOutput.isNotEmpty()) {
+            flushJob = viewModelScope.launch {
+                delay(FLUSH_INTERVAL_MS)
+                flushJob = null
+                flushOutput()
+            }
+        }
+    }
 
-        consoleCarry = parts.last()
-        val newLines = parts.dropLast(1).filter { it.isNotEmpty() || parts.size > 1 }
-        if (newLines.isEmpty()) return
+    private fun flushOutput() {
+        if (pendingOutput.isEmpty()) return
+        console.appendStream(pendingOutput.toString(), pendingLevel)
+        pendingOutput.clear()
+    }
 
-        val merged = (_consoleLines.value + newLines).takeLast(500)
-        _consoleLines.value = merged
+    private fun appendEvent(message: String, level: Char = 'I') {
+        flushOutput()
+        val buffer = console.state.textBuffer
+        val needsBreak = buffer.length > 0 && buffer.getLineStart(buffer.lineCount - 1) < buffer.length
+        console.appendStream((if (needsBreak) "\n" else "") + message + "\n", level)
+    }
+
+    private companion object {
+        const val FLUSH_INTERVAL_MS = 32L
+        const val MAX_PENDING_CHARS = 64 * 1_024
     }
 }

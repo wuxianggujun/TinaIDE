@@ -13,11 +13,11 @@ TinaIDE uses a mobile workspace rather than a traditional desktop menu layout.
 The workspace normally contains:
 
 - top actions for save, run, build, and debug;
-- a project file-tree drawer;
+- a project tree docked on the left or right in windows at least 600 dp wide, or a left drawer in narrower windows;
 - an editor with multiple tabs;
 - default bottom tabs for Diagnostics and Build Log; Outline, Symbols, Bookmarks, and Git are available on demand from the overflow menu or commands.
 
-The terminal is a separate screen, not a permanent bottom-panel tab.
+Choose **Settings → Appearance → Tablet sidebar position** to move the tree. The menu button toggles it. **Debug** sits to the right of **Run** in wide windows. Long-press **Run** in compact windows. Tap a line number to toggle a breakpoint and see [Debugging](debug-guide.md) for inspecting variables. Interactive terminal programs open a separate screen.
 
 ## Back and temporary panels
 

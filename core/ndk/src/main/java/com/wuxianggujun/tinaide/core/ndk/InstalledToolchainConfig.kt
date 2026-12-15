@@ -92,10 +92,7 @@ class ToolchainConfigManager(
     /**
      * 获取指定工具链的目录
      */
-    fun getToolchainDir(id: String): File {
-        toolchainsDir.mkdirs()
-        return File(toolchainsDir, id)
-    }
+    fun getToolchainDir(id: String): File = File(toolchainsDir, id)
 
     /**
      * 获取当前激活的工具链目录

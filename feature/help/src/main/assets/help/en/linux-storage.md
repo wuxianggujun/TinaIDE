@@ -70,6 +70,12 @@ Category details support expandable directories and selected-item cleanup. Top-l
 
 Some files may fail to delete while other selected items are cleaned successfully. Review the released-space result and any failure message.
 
+## Install Log
+
+Tap the log icon at the upper left during setup. After setup, open **Settings → About → Diagnostics & Debugging → Install Log**. Search, wrap, select and copy text in the read-only editor or export the record.
+
+When an earlier installation left no history, opening the log checks the current Android sysroot and Clang toolchain and shows the available version information. Tap **Check environment** to repeat this check without reinstalling anything. Clearing the current session leaves the installer running, so new entries can still appear.
+
 ## Troubleshooting
 
 ### Linux section is missing

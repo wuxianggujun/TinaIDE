@@ -8,6 +8,7 @@ data class PluginStateSnapshot(
     val installedVersions: Map<String, String> = emptyMap(),
     val enabledCapabilities: Set<String> = emptySet(),
     val resolvedPanels: List<ResolvedPluginPanel> = emptyList(),
+    val resolvedSidebarPanels: List<ResolvedPluginPanel> = emptyList(),
 ) {
     fun isInstalled(pluginId: String): Boolean = pluginId in installedPluginIds
 
@@ -19,6 +20,18 @@ data class PluginStateSnapshot(
 internal object PluginStateSnapshotFactory {
     fun create(installedPlugins: List<InstalledPlugin>): PluginStateSnapshot {
         val enabledPlugins = installedPlugins.filter { it.enabled }
+        val resolvedPanels = enabledPlugins.flatMap { plugin ->
+            plugin.manifest.contributions?.panels.orEmpty().map { panel ->
+                ResolvedPluginPanel(
+                    pluginId = plugin.manifest.id,
+                    pluginName = plugin.manifest.name,
+                    panelId = panel.id,
+                    title = panel.title,
+                    icon = panel.icon,
+                    placement = panel.placement,
+                )
+            }
+        }
         return PluginStateSnapshot(
             installedPlugins = installedPlugins,
             enabledPlugins = enabledPlugins,
@@ -31,16 +44,11 @@ internal object PluginStateSnapshotFactory {
                 .map { it.trim() }
                 .filter { it.isNotBlank() }
                 .toSet(),
-            resolvedPanels = enabledPlugins.flatMap { plugin ->
-                plugin.manifest.contributions?.panels.orEmpty().map { panel ->
-                    ResolvedPluginPanel(
-                        pluginId = plugin.manifest.id,
-                        pluginName = plugin.manifest.name,
-                        panelId = panel.id,
-                        title = panel.title,
-                        icon = panel.icon,
-                    )
-                }
+            resolvedPanels = resolvedPanels.filter { panel ->
+                panel.placement == PluginPanelPlacement.BOTTOM
+            },
+            resolvedSidebarPanels = resolvedPanels.filter { panel ->
+                panel.placement == PluginPanelPlacement.SIDEBAR
             },
         )
     }

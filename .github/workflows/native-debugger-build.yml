@@ -1,0 +1,105 @@
+name: Build native Android debugger
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['codex/native-debug-audio']
+    paths:
+      - 'tools/debugger/build_*.py'
+      - 'tools/debugger/download_sources.py'
+      - 'tools/debugger/prepare_sources.py'
+      - 'tools/debugger/package_android.py'
+      - 'tools/debugger/test_*.py'
+      - '.github/workflows/native-debugger-build.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-debugger-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/build/debugger/ccache
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CCACHE_MAXSIZE: 2G
+      CCACHE_COMPILERCHECK: content
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - abi: arm64-v8a
+            flavor: arm64
+          - abi: x86_64
+            flavor: x86_64
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          lfs: false
+          submodules: false
+      - uses: android-actions/setup-android@v4
+      - name: Install pinned build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build ccache
+          sdkmanager --install 'ndk;29.0.14206865'
+          python3 tools/cmake/install_host.py --github-actions
+      - name: Check debugger packaging rules
+        run: python3 -m unittest discover -s tools/debugger -p 'test_*.py'
+      - name: Prepare verified LLVM sources
+        run: python3 tools/debugger/download_sources.py
+      - name: Restore pinned host TableGen
+        id: host-tools
+        uses: actions/cache/restore@v4
+        with:
+          path: build/debugger/host/bin
+          key: ${{ runner.os }}-${{ runner.arch }}-lldb-tablegen-21.1.8-${{ hashFiles('tools/debugger/build_host_tools.py') }}
+      - name: Build host TableGen
+        if: steps.host-tools.outputs.cache-hit != 'true'
+        run: |
+          python3 tools/debugger/build_host_tools.py \
+            --source build/debugger/source/llvm-project-21.1.8.src \
+            --build-dir build/debugger/host --ninja /usr/bin/ninja \
+            --cc /usr/bin/gcc --cxx /usr/bin/g++ --jobs 3
+      - name: Cache pinned host TableGen
+        if: steps.host-tools.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: build/debugger/host/bin
+          key: ${{ steps.host-tools.outputs.cache-primary-key }}
+      - name: Restore Android compiler cache
+        id: native-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: build/debugger/ccache
+          key: ${{ runner.os }}-lldb-21.1.8-ndk29-${{ matrix.abi }}-${{ github.sha }}
+          restore-keys: ${{ runner.os }}-lldb-21.1.8-ndk29-${{ matrix.abi }}-
+      - name: Cross compile Android LLDB and server
+        id: native-build
+        run: |
+          python3 tools/debugger/build_android.py \
+            --source build/debugger/source/llvm-project-21.1.8.src \
+            --ndk "$ANDROID_HOME/ndk/29.0.14206865" --abi '${{ matrix.abi }}' \
+            --host-tools build/debugger/host/bin --ninja /usr/bin/ninja \
+            --build-dir build/debugger/android --install-dir build/debugger/install --jobs 3 \
+            --compiler-launcher ccache
+      - name: Save Android compiler cache
+        if: ${{ !cancelled() && steps.native-build.outcome != 'skipped' }}
+        uses: actions/cache/save@v4
+        with:
+          path: build/debugger/ccache
+          key: ${{ steps.native-cache.outputs.cache-primary-key }}
+      - name: Verify and package runtime
+        run: |
+          python3 tools/debugger/package_android.py \
+            --abi '${{ matrix.abi }}' --install-dir build/debugger/install
+      - uses: actions/upload-artifact@v7
+        with:
+          name: native-debugger-${{ matrix.abi }}
+          path: app/src/${{ matrix.flavor }}/assets/native-debugger/
+          if-no-files-found: error
+          retention-days: 7

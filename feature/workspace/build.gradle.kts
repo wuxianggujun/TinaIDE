@@ -5,6 +5,7 @@ plugins {
 
 android {
     namespace = "com.wuxianggujun.tinaide.feature.workspace"
+    testOptions.unitTests.isIncludeAndroidResources = true
     buildFeatures {
         compose = true
     }
@@ -17,6 +18,7 @@ dependencies {
     implementation(project.dependencies.project(":core:ndk"))
     implementation(project.dependencies.project(":core:proot"))
     implementation(project.dependencies.project(":core:storage"))
+    implementation(project.dependencies.project(":feature:output"))
     implementation(libs.androidx.activity)
     implementation(libs.activity.compose)
     implementation(libs.koin.android)
@@ -25,6 +27,9 @@ dependencies {
     implementation(libs.compose.material3)
     implementation(libs.compose.material.icons.extended)
     implementation(libs.compose.ui)
+    testImplementation(platform(libs.compose.bom))
+    testImplementation(libs.compose.ui.test.junit4)
+    debugImplementation(libs.compose.ui.test.manifest)
     implementation(libs.lifecycle.runtime.compose)
     implementation(libs.lifecycle.viewmodel)
     implementation(project.dependencies.project(":immersionbar-local"))

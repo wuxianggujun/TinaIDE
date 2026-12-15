@@ -2,7 +2,7 @@
 
 > 更新日期：2026-09-09
 
-TinaIDE 是一个面向 Android 设备的轻量级 C/C++ IDE。本文档作为当前仓库“已实现功能总览 + 待实现规划”的主文档。
+本文保留原规划及其阶段判断。当前操作步骤见[快速开始](../快速开始.md)和[原生调试实录](../guides/Native-Debug-Walkthrough.md)，各项验证范围见[测试索引](../testing/README.md)。
 
 ---
 
@@ -59,9 +59,10 @@ TinaIDE 是一个面向 Android 设备的轻量级 C/C++ IDE。本文档作为�
 | 原生 / PRoot 编译 | `CompileProjectUseCase` 统一调度 native toolchain 与可选 PRoot 环境 | `CompileProjectUseCase.kt`, `PRootEnvironment.kt` |
 | CMake 构建 | 项目检测、配置、构建 | `CMakeBuildExecutor.kt`, `BuildSystemDetector.kt` |
 | 运行配置 | 命令行参数、工作目录、终端联动 | `RunConfiguration.kt`, `RunConfigDialog.kt` |
-| LLDB 调试 | 断点、单步、变量查看、调用栈 | `DebugSessionService.kt`, `PRootDebugger.kt` |
+| LLDB 调试 | Android 原生 LLDB、条件断点、单步、变量、观察表达式、调用栈 | [DebugSessionService](../../core/debug/src/main/java/com/wuxianggujun/tinaide/core/debug/DebugSessionService.kt)、[NativeDebuggerFactory](../../core/debug/src/main/java/com/wuxianggujun/tinaide/core/debug/NativeDebuggerFactory.kt) |
 | 终端 | 多终端、状态持久化、Bash + Zsh | `TerminalSessionManager.kt`, `ZshInstaller.kt` |
-| 构建日志 | 底部面板编译器与链接器输出 | [`BuildLogContent.kt`](../../app/src/main/java/com/wuxianggujun/tinaide/ui/compose/components/BuildLogContent.kt), [`BottomPanel.kt`](../../app/src/main/java/com/wuxianggujun/tinaide/ui/compose/components/BottomPanel.kt) |
+| 日志查看 | 安装、构建和调试控制台共用只读编辑器，支持搜索与复制 | [OutputLogPanel](../../feature/output/src/main/java/com/wuxianggujun/tinaide/ui/compose/components/LogViewer.kt)、[BottomPanel](../../app/src/main/java/com/wuxianggujun/tinaide/ui/compose/components/BottomPanel.kt) |
+| 平板布局 | 文件树可在宽窗口左右停靠 | [MainActivityDrawerHost](../../app/src/main/java/com/wuxianggujun/tinaide/ui/compose/screens/main/MainActivityDrawerHost.kt) |
 | **代码格式化** | clang-format 集成，支持自定义配置 | [`CodeFormatter.kt`](../../core/compile/src/main/java/com/wuxianggujun/tinaide/core/format/CodeFormatter.kt), [`ClangFormatConfigManager.kt`](../../core/compile/src/main/java/com/wuxianggujun/tinaide/core/format/ClangFormatConfigManager.kt) |
 | **PRoot 日志系统** | 会话日志记录、错误诊断、自动重试 | [`PRootSessionLogger.kt`](../../core/proot/src/main/java/com/wuxianggujun/tinaide/core/proot/PRootSessionLogger.kt), [`PRootLogActivity.kt`](../../feature/workspace/src/main/java/com/wuxianggujun/tinaide/ui/workspace/PRootLogActivity.kt) |
 
@@ -112,7 +113,7 @@ TinaIDE 是一个面向 Android 设备的轻量级 C/C++ IDE。本文档作为�
 |------|------|----------|
 | 账号与第三方登录 | 开源版不提供账号系统、第三方 SDK 或 OAuth 登录入口 | `ProfileScreen.kt`, `app/build.gradle.kts`, `AndroidManifest.xml` |
 | 激活码系统 | 开源版不提供激活码/许可证激活入口，测试页和兼容壳已删除 | - |
-| AI 使用方式 | 聊天、模型、渠道和 API Key 配置由内嵌 RikkaHub 维护；TinaIDE 主仓库只维护入口和宿主生命周期 | `DrawerContent.kt`, `SettingsActivity.kt`, `external/rikkahub` |
+| AI 使用方式 | 聊天、模型、提供商和 API Key 配置由 `ai/` 模块维护；`app/` 只负责入口、项目上下文和宿主生命周期 | `DrawerContent.kt`, `SettingsActivity.kt`, `ai/chat` |
 | 服务端能力 | 反馈、日志与崩溃统一上报自建 AegisHub；版本更新改为 GitHub Release 自动检查 | `core/network`, `feature/help` |
 | 市场分发 | 插件与依赖包索引改为公开 GitHub Registry，继续保留本地安装、下载历史和插件系统 | `core/plugin`, `core/packages`, `docs/registry` |
 

@@ -29,6 +29,7 @@ import com.wuxianggujun.tinaide.core.i18n.Strings
 @Composable
 fun DebugBar(
     debugStatus: DebugStatus,
+    canPause: Boolean,
     onContinue: () -> Unit,
     onStepOver: () -> Unit,
     onStepInto: () -> Unit,
@@ -63,7 +64,7 @@ fun DebugBar(
                     isRunning -> onPause
                     else -> ({})
                 },
-                enabled = isPaused || isRunning,
+                enabled = isPaused || (isRunning && canPause),
                 imageVector = when {
                     isPaused -> Icons.Default.PlayArrow
                     isRunning -> Icons.Default.Pause
@@ -78,7 +79,7 @@ fun DebugBar(
                 ),
                 tint = when {
                     isPaused -> TinaSemanticColors.Debug.paused
-                    isRunning -> TinaSemanticColors.Debug.running
+                    isRunning && canPause -> TinaSemanticColors.Debug.running
                     else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
                 }
             )

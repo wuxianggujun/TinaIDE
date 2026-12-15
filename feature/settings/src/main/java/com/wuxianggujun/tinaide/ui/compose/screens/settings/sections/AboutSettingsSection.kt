@@ -43,6 +43,7 @@ private const val QQ_GROUP_JOIN_URL = ""
 @Composable
 internal fun AboutSettingsSection(
     showPRootDiagnostics: Boolean = true,
+    onNavigateToInstallLog: () -> Unit = {},
     onNavigateToPRootLog: () -> Unit = {},
     onNavigateToLicenses: () -> Unit = {}
 ) {
@@ -382,6 +383,13 @@ internal fun AboutSettingsSection(
                 }
             },
             showDivider = true
+        )
+
+        SettingsClickableItem(
+            title = stringResource(Strings.title_run_log),
+            subtitle = stringResource(Strings.install_log_description),
+            onClick = onNavigateToInstallLog,
+            showDivider = true,
         )
 
         if (showPRootDiagnostics) {

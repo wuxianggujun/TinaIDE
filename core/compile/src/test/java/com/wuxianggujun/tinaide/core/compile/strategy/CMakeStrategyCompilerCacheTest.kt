@@ -14,6 +14,15 @@ class CMakeStrategyCompilerCacheTest {
     }
 
     @Test
+    fun emptyManifestOnlyDiscardsAnExistingVcpkgToolchainCache() {
+        val staleCache = "TINA_VCPKG_INTEGRATION:INTERNAL=ON\n"
+        assertThat(CMakeStrategy.shouldDiscardVcpkgIntegrationCache(staleCache, requiresVcpkgIntegration = false)).isTrue()
+        assertThat(CMakeStrategy.shouldDiscardVcpkgIntegrationCache(staleCache, requiresVcpkgIntegration = true)).isFalse()
+        assertThat(CMakeStrategy.shouldDiscardVcpkgIntegrationCache("TINA_VCPKG_INTEGRATION:INTERNAL=OFF\n",
+            requiresVcpkgIntegration = false)).isFalse()
+    }
+
+    @Test
     fun nativeShellLauncherAndItsClangArgumentMatchTheExistingCache() {
         for (language in listOf("C", "CXX")) {
             val compiler = if (language == "C") "clang" else "clang++"

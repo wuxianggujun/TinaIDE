@@ -80,7 +80,7 @@
 
 ## 验收标准
 
-- 启动和普通列表路径不触发远程请求；显式刷新可使用远程 manifest。
+- 启动、查看列表和手动刷新均读取随包 manifest，忽略未签名的旧缓存。安装 Ubuntu 时按需下载 rootfs。
 - 内置 asset 镜像规则、Ubuntu 下载、APT bootstrap 和桌面依赖 provisioning 均有测试覆盖。
 - 官方 URL 失败时可尝试镜像，取消操作不会继续切换镜像。
 - `core:proot` 只依赖当前 Linux distro 与现有运行时模块，不恢复旧脚本运行时。

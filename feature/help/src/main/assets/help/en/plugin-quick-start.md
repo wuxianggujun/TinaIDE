@@ -107,7 +107,7 @@ Installation uses staging and an atomic swap. A failed upgrade of a healthy enab
 
 ## Continue learning
 
-Advanced script and hybrid plugins may declare optionalPermissions for on-demand grants. They may also declare contributions.panels and publish bounded plain text through tina.panels.setContent, appendContent, and clear.
+Advanced script and hybrid plugins may declare optionalPermissions for on-demand grants. They may also declare contributions.panels and publish bounded plain text through tina.panels.setContent, appendContent, and clear. Panels appear at the bottom by default; a sidebar panel must set placement to "sidebar" and request ui.sidebar.
 
 - [Plugin settings](plugins-settings.md)
 - [Plugin Manifest and Version Compatibility](plugin-manifest-compatibility.md)

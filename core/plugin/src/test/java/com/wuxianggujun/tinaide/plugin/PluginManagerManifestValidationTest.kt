@@ -108,6 +108,38 @@ class PluginManagerManifestValidationTest {
     }
 
     @Test
+    fun `validateManifest should require sidebar permission and supported placement`() {
+        val pluginDir = createScriptPluginDir("validate_sidebar_panel")
+        val baseManifest = PluginManifest(
+            id = "test.plugin.sidebar-panel",
+            name = "Sidebar Panel",
+            version = "1.0.0",
+            type = PluginTypes.SCRIPT,
+            contributions = PluginContributions(
+                panels = listOf(
+                    PluginPanel("status", "Status", placement = PluginPanelPlacement.SIDEBAR),
+                ),
+            ),
+        )
+
+        val missingPermission = runValidationFailure(baseManifest, pluginDir)
+        val invalidPlacement = runValidationFailure(
+            baseManifest.copy(
+                contributions = PluginContributions(
+                    panels = listOf(PluginPanel("status", "Status", placement = "overlay")),
+                ),
+                optionalPermissions = listOf("ui.sidebar"),
+            ),
+            pluginDir,
+        )
+        val withOptionalPermission = baseManifest.copy(optionalPermissions = listOf("ui.sidebar"))
+
+        assertThat(missingPermission.message).contains("ui.sidebar")
+        assertThat(invalidPlacement.message).contains("overlay")
+        PluginManifestValidator.validate(context, withOptionalPermission, pluginDir)
+    }
+
+    @Test
     fun `validateManifest should reject invalid plugin configuration defaults`() {
         val pluginDir = createScriptPluginDir("validate_configuration")
         val manifest = PluginManifest(

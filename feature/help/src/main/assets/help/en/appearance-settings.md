@@ -1,6 +1,12 @@
 # Appearance Settings
 
-The Appearance page currently controls the application theme and the position of the debugging toolbar.
+Open **Profile → Settings → Appearance** to change the app theme, tablet sidebar position and debug toolbar.
+
+## Tablet sidebar position
+
+Select **Left** (the default) or **Right**. Return to the editor to see the project tree on that side. At widths of 600 dp or more, use the menu button to hide or reopen the docked sidebar. Below 600 dp, swipe from the left to open the drawer.
+
+In wide windows **Run** is next to **Debug**. Long-press **Run** in a compact window to choose **Debug**. The separate toolbar preference controls actions such as Continue and Step during an active [debug session](debug-guide.md).
 
 ## Application theme
 
@@ -23,7 +29,7 @@ Available positions are:
 - **Bottom**
 - **Both**
 
-The default is **Bottom**. This setting is easiest to notice while a debugging workflow is active.
+The default is **Top**. This setting is easiest to notice while a debugging workflow is active.
 
 ## Troubleshooting
 
@@ -34,7 +40,8 @@ This is expected when the Activity must be recreated, especially when entering o
 ### Recommended default
 
 - Theme: **AUTO**
-- Debug toolbar: **BOTTOM**
+- Tablet sidebar on the **Left**
+- Debug toolbar at the **Top**
 
 ## Related documentation
 

@@ -30,6 +30,30 @@ data class VcpkgProjectCatalog(
 )
 
 class VcpkgRepository(private val context: Context? = null) {
+    /** Only skip the wizard's empty manifest. Advanced manifests and removals still go through the CLI. */
+    suspend fun installRequirements(project: File, installed: File): VcpkgInstallRequirements {
+        val manifest = File(project, "vcpkg.json")
+        requireManifestLocation(project, manifest)
+        if (!manifest.isFile) throw VcpkgException(Strings.vcpkg_manifest_required)
+        val json = readJson(manifest)
+        val dependencies = dependencyNames(json)
+        val configuration = File(project, "vcpkg-configuration.json")
+        val empty = json.length() == 1 && json.has("dependencies") && dependencies.isEmpty() &&
+            !configuration.exists() && (!installed.exists() || installed.list()?.isEmpty() == true)
+        val config = if (configuration.exists()) {
+            requireManifestLocation(project, configuration)
+            readJson(configuration)
+        } else json.optJSONObject("vcpkg-configuration")
+        val registry = config?.optJSONObject("default-registry")
+        val baseline = when {
+            json.has("builtin-baseline") -> json.optString("builtin-baseline")
+            registry?.optString("kind") == "builtin" -> registry.optString("baseline")
+            else -> null
+        }
+        if (baseline != null && !BASELINE.matches(baseline)) throw VcpkgException(Strings.vcpkg_invalid_manifest)
+        return VcpkgInstallRequirements(!empty, baseline)
+    }
+
     suspend fun read(project: File, androidAbi: String, availablePorts: List<VcpkgPort>? = null): VcpkgProjectCatalog = withContext(Dispatchers.IO) {
         val settings = VcpkgProjectSettings.from(ProjectMetadataStore.read(project)?.normalizedNativeCMakeArgs().orEmpty())
         val ports = availablePorts ?: context?.let { VcpkgCatalogStore(it).readLocal().ports }.orEmpty()
@@ -221,8 +245,11 @@ class VcpkgRepository(private val context: Context? = null) {
                 .firstNotNullOfOrNull { json.optString(it).takeIf(String::isNotBlank) }.orEmpty(), description, json.optString("supports"))
         }
         private val manifestMutex = Mutex()
+        private val BASELINE = Regex("[0-9a-f]{40}")
         val PORT_NAME = Regex("[a-z0-9]+(?:-[a-z0-9]+)*")
         const val MAX_MANIFEST_BYTES = 1024 * 1024
         const val MAX_STATUS_BYTES = 16 * 1024 * 1024
     }
 }
+
+data class VcpkgInstallRequirements(val needsInstall: Boolean, val builtinBaseline: String?)

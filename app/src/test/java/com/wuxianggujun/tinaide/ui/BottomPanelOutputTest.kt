@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModelStore
 import com.google.common.truth.Truth.assertThat
 import com.wuxianggujun.tinaide.output.IOutputManager.OutputChannel
 import com.wuxianggujun.tinaide.output.OutputManager
+import com.wuxianggujun.tinaide.ui.runtime.LogDocument
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -56,12 +57,12 @@ class BottomPanelOutputTest {
 
         val panel = createPanel()
 
-        assertThat(panel.buildLogs.value.sumOf { it.message.length }).isAtMost(MAX_UI_LOG_CHARS)
-        assertThat(panel.runOutputLogs.value.sumOf { it.message.length }).isAtMost(MAX_UI_LOG_CHARS)
-        assertThat(panel.buildLogs.value.last().message).startsWith("line 7999 ")
-        assertThat(panel.runOutputLogs.value.last().message).startsWith("line 7999 ")
-        assertThat(panel.buildLogCount.value).isEqualTo(panel.buildLogs.value.size)
-        assertThat(panel.runOutputCount.value).isEqualTo(panel.runOutputLogs.value.size)
+        assertThat(panel.buildLog.state.textBuffer.length).isAtMost(MAX_UI_LOG_CHARS)
+        assertThat(panel.runOutput.state.textBuffer.length).isAtMost(MAX_UI_LOG_CHARS)
+        assertThat(panel.buildLog.messages().last()).startsWith("line 7999 ")
+        assertThat(panel.runOutput.messages().last()).startsWith("line 7999 ")
+        assertThat(panel.buildLog.lineCount).isEqualTo(panel.buildLog.messages().size)
+        assertThat(panel.runOutput.lineCount).isEqualTo(panel.runOutput.messages().size)
     }
 
     @Test
@@ -70,11 +71,11 @@ class BottomPanelOutputTest {
         output.appendOutput("error 中文🙂\n", OutputChannel.BUILD)
 
         startBatch()
-        assertThat(panel.buildLogs.value).isEmpty()
+        assertThat(panel.buildLog.messages()).isEmpty()
 
         finishBatch()
-        assertThat(panel.buildLogs.value.single().message).isEqualTo("error 中文🙂")
-        assertThat(panel.buildLogCount.value).isEqualTo(1)
+        assertThat(panel.buildLog.messages().single()).isEqualTo("error 中文🙂")
+        assertThat(panel.buildLog.lineCount).isEqualTo(1)
     }
 
     @Test
@@ -85,9 +86,9 @@ class BottomPanelOutputTest {
             output.appendOutput(text, OutputChannel.BUILD)
             startBatch()
             finishBatch()
-            assertThat(panel.buildLogs.value.sumOf { it.message.length }).isAtMost(MAX_UI_LOG_CHARS)
-            assertThat(panel.buildLogs.value.size).isAtMost(MAX_UI_LOG_ENTRIES)
-            assertThat(panel.buildLogs.value.last().message).endsWith("最新🙂 $batch:7")
+            assertThat(panel.buildLog.state.textBuffer.length).isAtMost(MAX_UI_LOG_CHARS)
+            assertThat(panel.buildLog.lineCount).isAtMost(MAX_UI_LOG_ENTRIES)
+            assertThat(panel.buildLog.messages().last()).endsWith("最新🙂 $batch:7")
         }
     }
 
@@ -99,11 +100,11 @@ class BottomPanelOutputTest {
         output.appendOutput("second\n", OutputChannel.BUILD)
 
         finishBatch()
-        assertThat(panel.buildLogs.value.map { it.message }).containsExactly("first")
+        assertThat(panel.buildLog.messages()).containsExactly("first")
 
         startBatch()
         finishBatch()
-        assertThat(panel.buildLogs.value.map { it.message }).containsExactly("first", "second").inOrder()
+        assertThat(panel.buildLog.messages()).containsExactly("first", "second").inOrder()
     }
 
     @Test
@@ -116,13 +117,13 @@ class BottomPanelOutputTest {
         panel.clearBuildLogs()
         output.appendOutput("new build\n", OutputChannel.BUILD)
         finishBatch()
-        assertThat(panel.buildLogs.value).isEmpty()
-        assertThat(panel.buildLogCount.value).isEqualTo(0)
-        assertThat(panel.runOutputLogs.value.single().message).isEqualTo("run survives")
+        assertThat(panel.buildLog.messages()).isEmpty()
+        assertThat(panel.buildLog.lineCount).isEqualTo(0)
+        assertThat(panel.runOutput.messages().single()).isEqualTo("run survives")
 
         startBatch()
         finishBatch()
-        assertThat(panel.buildLogs.value.single().message).isEqualTo("new build")
+        assertThat(panel.buildLog.messages().single()).isEqualTo("new build")
     }
 
     @Test
@@ -135,13 +136,13 @@ class BottomPanelOutputTest {
         panel.clearRunOutput()
         output.appendOutput("new run\n", OutputChannel.RUN)
         finishBatch()
-        assertThat(panel.runOutputLogs.value).isEmpty()
-        assertThat(panel.runOutputCount.value).isEqualTo(0)
-        assertThat(panel.buildLogs.value.single().message).isEqualTo("build survives")
+        assertThat(panel.runOutput.messages()).isEmpty()
+        assertThat(panel.runOutput.lineCount).isEqualTo(0)
+        assertThat(panel.buildLog.messages().single()).isEqualTo("build survives")
 
         startBatch()
         finishBatch()
-        assertThat(panel.runOutputLogs.value.single().message).isEqualTo("new run")
+        assertThat(panel.runOutput.messages().single()).isEqualTo("new run")
     }
 
     @Test
@@ -155,8 +156,11 @@ class BottomPanelOutputTest {
         finishBatch()
         mainScheduler.advanceUntilIdle()
 
-        assertThat(panel.buildLogs.value).isEmpty()
+        assertThat(panel.buildLog.messages()).isEmpty()
     }
+
+    private fun LogDocument.messages(): List<String> = if (lineCount == 0) emptyList() else
+        state.textBuffer.substring(0, state.textBuffer.length).lines().map { it.substringAfter("  ") }
 
     private fun createPanel(): BottomPanelViewModel {
         val factory = object : ViewModelProvider.Factory {

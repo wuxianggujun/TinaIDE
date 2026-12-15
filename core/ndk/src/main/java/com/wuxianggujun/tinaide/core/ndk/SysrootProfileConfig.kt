@@ -132,10 +132,8 @@ class SysrootProfileConfigManager(
         }
     }
 
-    fun getProfileDir(id: String): File {
-        profilesDir.mkdirs()
-        return File(profilesDir, id)
-    }
+    // Only installation/import should create directories. Status checks also resolve these paths.
+    fun getProfileDir(id: String): File = File(profilesDir, id)
 
     fun getProfileDir(profile: SysrootProfileInfo): File = File(context.filesDir, profile.path)
 

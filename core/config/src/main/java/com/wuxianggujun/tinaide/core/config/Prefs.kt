@@ -789,17 +789,26 @@ object Prefs {
     val debugToolbarPositionFlow: StateFlow<DebugToolbarPosition>
         get() = debugToolbarPositionState.asStateFlow()
 
-    private val debugToolbarPositionState: MutableStateFlow<DebugToolbarPosition> by lazy {
-        val state = MutableStateFlow(readDebugToolbarPositionFromConfig())
-        configManager.addListener(
-            ConfigKeys.DebugToolbarPosition.key,
-            object : ConfigChangeListener {
-                override fun onConfigChanged(key: String, newValue: Any?) {
-                    state.value = readDebugToolbarPositionFromConfig()
-                }
+    private val debugToolbarPositionState by lazy {
+        observePreference(ConfigKeys.DebugToolbarPosition.key, ::readDebugToolbarPositionFromConfig)
+    }
+
+    val dockSidebarRightFlow: StateFlow<Boolean> by lazy {
+        observePreference(ConfigKeys.DockSidebarRight.key) { configManager.get(ConfigKeys.DockSidebarRight) }.asStateFlow()
+    }
+
+    fun setDockSidebarRight(right: Boolean) {
+        configManager.set(ConfigKeys.DockSidebarRight, right)
+    }
+
+    private fun <T> observePreference(key: String, read: () -> T): MutableStateFlow<T> {
+        val state = MutableStateFlow(read())
+        configManager.addListener(key, object : ConfigChangeListener {
+            override fun onConfigChanged(key: String, newValue: Any?) {
+                state.value = read()
             }
-        )
-        state
+        })
+        return state
     }
 
     // ========== 简单写入方法（供设置界面或业务调用） ==========

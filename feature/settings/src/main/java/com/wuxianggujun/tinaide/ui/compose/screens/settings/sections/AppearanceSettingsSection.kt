@@ -27,6 +27,7 @@ import com.wuxianggujun.tinaide.ui.compose.screens.settings.components.SettingsC
 internal fun AppearanceSettingsSection(viewModel: SettingsViewModel) {
     val context = LocalContext.current
     var showThemeDialog by remember { mutableStateOf(false) }
+    var showSidebarDialog by remember { mutableStateOf(false) }
     var showDebugToolbarDialog by remember { mutableStateOf(false) }
 
     val state by viewModel.uiState.collectAsState()
@@ -48,6 +49,13 @@ internal fun AppearanceSettingsSection(viewModel: SettingsViewModel) {
             subtitle = stringResource(Strings.settings_app_theme_desc),
             value = themeDisplayName,
             onClick = { showThemeDialog = true },
+            showDivider = true
+        )
+        SettingsClickableItem(
+            title = stringResource(Strings.settings_sidebar_position),
+            subtitle = stringResource(Strings.settings_sidebar_position_desc),
+            value = stringResource(if (state.dockSidebarRight) Strings.sidebar_right else Strings.sidebar_left),
+            onClick = { showSidebarDialog = true },
             showDivider = false
         )
     }
@@ -90,6 +98,22 @@ internal fun AppearanceSettingsSection(viewModel: SettingsViewModel) {
                 showThemeDialog = false
             },
             onDismiss = { showThemeDialog = false }
+        )
+    }
+
+    if (showSidebarDialog) {
+        TinaSingleChoiceDialog(
+            title = stringResource(Strings.settings_sidebar_position),
+            options = listOf(
+                "left" to stringResource(Strings.sidebar_left),
+                "right" to stringResource(Strings.sidebar_right),
+            ),
+            selectedValue = if (state.dockSidebarRight) "right" else "left",
+            onSelected = {
+                viewModel.setDockSidebarRight(it == "right")
+                showSidebarDialog = false
+            },
+            onDismiss = { showSidebarDialog = false },
         )
     }
 

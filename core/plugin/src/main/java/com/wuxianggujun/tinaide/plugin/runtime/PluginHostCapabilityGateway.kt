@@ -17,6 +17,7 @@ import com.wuxianggujun.tinaide.plugin.PluginLogManager
 import com.wuxianggujun.tinaide.plugin.PluginManager
 import com.wuxianggujun.tinaide.plugin.PluginPanelContentStore
 import com.wuxianggujun.tinaide.plugin.PluginPanelKey
+import com.wuxianggujun.tinaide.plugin.PluginPanelPlacement
 import com.wuxianggujun.tinaide.plugin.script.PluginPermission
 import com.wuxianggujun.tinaide.plugin.script.PluginPermissionManager
 import com.wuxianggujun.tinaide.plugin.script.RateLimiter
@@ -86,7 +87,14 @@ internal class PluginHostCapabilityGateway(
         if (!plugin.enabled) {
             return failure("Plugin is disabled", PluginHostErrorKind.HOST_UNAVAILABLE)
         }
-        val requiredPermissions = requiredPermissions(request.namespace, request.method)
+        val requiredPermissions = requiredPermissions(request.namespace, request.method).let { permissions ->
+            val requestsSidebarContent = request.namespace == "panels" &&
+                plugin.manifest.contributions?.panels.orEmpty().any { panel ->
+                    panel.id == request.args.string(0)?.trim() &&
+                        panel.placement == PluginPanelPlacement.SIDEBAR
+                }
+            if (requestsSidebarContent) permissions + PluginPermission.UI_SIDEBAR else permissions
+        }
         if (requiredPermissions.isNotEmpty() && !hasAnyPermission(plugin.manifest, requiredPermissions)) {
             val permission = requiredPermissions.first()
             val message = "Permission denied: ${permission.id}"
