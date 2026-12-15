@@ -26,6 +26,50 @@ import org.robolectric.annotation.Config
 class VcpkgRepositoryTest {
     @get:Rule val temporary = TemporaryFolder()
 
+    @Test fun wizardManifestSkipsInstallationUntilDependenciesOrPriorStateExist() = runTest {
+        val project = temporary.newFolder()
+        val installed = File(project, "installed")
+        val repository = VcpkgRepository()
+        val manifest = File(project, "vcpkg.json")
+        manifest.writeText("""{"dependencies":[]}""")
+        assertThat(repository.installRequirements(project, installed)).isEqualTo(VcpkgInstallRequirements(false, null))
+        installed.mkdir()
+        assertThat(repository.installRequirements(project, installed).needsInstall).isFalse()
+        File(installed, "vcpkg").mkdir()
+        assertThat(repository.installRequirements(project, installed).needsInstall).isTrue()
+        for (json in listOf("""{"dependencies":["fmt"]}""", """{"dependencies":[],"features":{}}""")) {
+            manifest.writeText(json)
+            assertThat(repository.installRequirements(project, temporary.newFolder())).isEqualTo(VcpkgInstallRequirements(true, null))
+        }
+    }
+
+    @Test fun onlyExplicitBuiltinVersioningRequestsGitObjects() = runTest {
+        val project = temporary.newFolder()
+        val installed = temporary.newFolder()
+        val repository = VcpkgRepository()
+        val manifest = File(project, "vcpkg.json")
+        val baseline = "b".repeat(40)
+        val registry = """{"default-registry":{"kind":"builtin","baseline":"$baseline"}}"""
+        val expected = VcpkgInstallRequirements(true, baseline)
+        manifest.writeText("""{"builtin-baseline":"$baseline","dependencies":["fmt"]}""")
+        assertThat(repository.installRequirements(project, installed)).isEqualTo(expected)
+        manifest.writeText("""{"vcpkg-configuration":$registry}""")
+        assertThat(repository.installRequirements(project, installed)).isEqualTo(expected)
+        manifest.writeText("""{"dependencies":[]}""")
+        File(project, "vcpkg-configuration.json").writeText(registry)
+        assertThat(repository.installRequirements(project, installed)).isEqualTo(expected)
+    }
+
+    @Test fun invalidManifestDoesNotSilentlyBypassInstallation() = runTest {
+        val project = temporary.newFolder()
+        val installed = temporary.newFolder()
+        for (json in listOf("""{"dependencies":false}""", """{"builtin-baseline":"invalid"}""", "{")) {
+            File(project, "vcpkg.json").writeText(json)
+            val error = runCatching { VcpkgRepository().installRequirements(project, installed) }.exceptionOrNull() as VcpkgException
+            assertThat(error.messageResource).isEqualTo(Strings.vcpkg_invalid_manifest)
+        }
+    }
+
     @Test fun marketRejectsUnsupportedOrUnknownAdditionsBeforeChangingProject() = runTest {
         val project = temporary.newFolder()
         File(project, "CMakeLists.txt").writeText("cmake_minimum_required(VERSION 3.22)")

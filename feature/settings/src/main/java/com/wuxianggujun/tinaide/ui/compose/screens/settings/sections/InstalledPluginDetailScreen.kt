@@ -515,6 +515,13 @@ internal fun InstalledPluginDetailScreen(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
+                                if (permission == PluginPermission.UI_SIDEBAR) {
+                                    Text(
+                                        text = stringResource(Strings.plugin_permission_sidebar_description),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
                             }
                             Switch(
                                 checked = permission in grantedPermissions,

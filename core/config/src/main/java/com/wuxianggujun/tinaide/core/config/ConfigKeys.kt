@@ -7,6 +7,7 @@ sealed class ConfigKey<T>(val key: String, val default: T) {
 
     // UI 相关
     object Theme : ConfigKey<AppTheme>("ui.theme", AppTheme.DEFAULT)
+    object DockSidebarRight : ConfigKey<Boolean>("ui.workspace.sidebar.right", false)
     object DebugToolbarPositionMode : ConfigKey<String>(
         key = "ui.debug.toolbar.position",
         default = "top"
@@ -186,6 +187,7 @@ sealed class ConfigKey<T>(val key: String, val default: T) {
  */
 object ConfigKeys {
     val Theme = ConfigKey.Theme
+    val DockSidebarRight = ConfigKey.DockSidebarRight
     val DebugToolbarPosition = ConfigKey.DebugToolbarPositionMode
     fun panelVisible(panelName: String, defaultVisible: Boolean) = ConfigKey.PanelVisible(panelName, defaultVisible)
 

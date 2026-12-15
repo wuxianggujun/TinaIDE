@@ -111,7 +111,11 @@ class VcpkgCatalogSourceTest {
         val archive = javaClass.getResourceAsStream("/vcpkg/valid.tar.gz")!!.use { it.readBytes() }
         val checksum = MessageDigest.getInstance("SHA-256").digest(archive).joinToString("") { "%02x".format(it) }
         val http = client { url ->
-            200 to if (url.startsWith("https://mirror.example/")) archive + byteArrayOf(0) else archive
+            200 to when {
+                url.contains("/git/ref/") -> """{"object":{"sha":"$sourceRevision"}}""".toByteArray()
+                url.startsWith("https://mirror.example/") -> archive + byteArrayOf(0)
+                else -> archive
+            }
         }
         val root = temporary.newFolder()
         val seed = VcpkgCatalogStore.encode(VcpkgCatalogSnapshot(sourceRevision, checksum,
@@ -119,11 +123,12 @@ class VcpkgCatalogSourceTest {
         val store = VcpkgCatalogStore(root, { seed.inputStream() },
             VcpkgCatalogSource.github({ http }, { "https://mirror.example/" }))
 
+        store.update()
         val sources = store.ensureSources()
 
         assertThat(File(sources, "scripts/buildsystems/vcpkg.cmake").isFile).isTrue()
         assertThat(File(root, "archives/$sourceRevision.tar.gz").readBytes()).isEqualTo(archive)
-        assertThat(requests).containsExactly(
+        assertThat(requests.filter { it.endsWith(".tar.gz") }).containsExactly(
             "https://mirror.example/https://github.com/microsoft/vcpkg/archive/$sourceRevision.tar.gz",
             "https://github.com/microsoft/vcpkg/archive/$sourceRevision.tar.gz",
         ).inOrder()
@@ -159,20 +164,22 @@ class VcpkgCatalogSourceTest {
         val sourceRevision = "b".repeat(40)
         val archive = javaClass.getResourceAsStream("/vcpkg/valid.tar.gz")!!.use { it.readBytes() }
         val checksum = MessageDigest.getInstance("SHA-256").digest(archive).joinToString("") { "%02x".format(it) }
-        val http = client { 200 to archive + byteArrayOf(0) }
+        val http = client { url ->
+            200 to if (url.contains("/git/ref/")) """{"object":{"sha":"$sourceRevision"}}""".toByteArray() else archive + byteArrayOf(0)
+        }
         val root = temporary.newFolder()
         val seed = VcpkgCatalogStore.encode(VcpkgCatalogSnapshot(sourceRevision, checksum,
             listOf(VcpkgPort("fmt", "2", "", "")))).toByteArray(Charsets.UTF_8)
         val store = VcpkgCatalogStore(root, { seed.inputStream() },
             VcpkgCatalogSource.github({ http }, { "https://mirror.example/" }))
 
-        assertThat(runCatching { store.ensureSources() }.exceptionOrNull()).isInstanceOf(VcpkgException::class.java)
+        assertThat(runCatching { store.update() }.exceptionOrNull()).isInstanceOf(VcpkgException::class.java)
 
         assertThat(store.readLocal().archiveSha256).isEqualTo(checksum)
         assertThat(File(root, "archives/$sourceRevision.tar.gz").exists()).isFalse()
         assertThat(File(root, "sources/$sourceRevision").exists()).isFalse()
         assertThat(root.listFiles()!!.none { it.name.startsWith(".sources-") }).isTrue()
-        assertThat(requests).hasSize(2 + GitHubRegistryConfig.PUBLIC_GITHUB_PROXY_PREFIXES.size)
+        assertThat(requests.filter { it.endsWith(".tar.gz") }).hasSize(2 + GitHubRegistryConfig.PUBLIC_GITHUB_PROXY_PREFIXES.size)
     }
 
     @Test fun cancelledDownloadDoesNotTryAnotherEndpointOrPublishArchive() = runTest {

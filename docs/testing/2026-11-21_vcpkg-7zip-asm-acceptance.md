@@ -76,12 +76,12 @@ adb -s "$ANDROID_SERIAL" shell am instrument -w -r \
   com.wuxianggujun.tinaide.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
-默认使用空依赖 manifest，覆盖普通 CMake 和 vcpkg chainload 两条汇编路径。
+当前默认验证普通 CMake 和跳过 vcpkg 的空清单。空清单使用独立的 `native-asm-empty-manifest-acceptance`，避免复用 7zip 安装记录。
 显式启用真实 7zip 夹具时，先完成该独立项目的依赖准备，再运行：
 
 ```bash
 adb -s "$ANDROID_SERIAL" shell am instrument -w -r \
-  -e class 'com.wuxianggujun.tinaide.core.compile.NativeCMakeAssemblyDeviceTest#managedVcpkgChainloadBuildsAndRunsAssembly' \
+  -e class 'com.wuxianggujun.tinaide.core.compile.NativeCMakeAssemblyDeviceTest#managedManifestBuildsAndRunsAssembly' \
   -e vcpkgAssemblyPort 7zip \
   com.wuxianggujun.tinaide.test/androidx.test.runner.AndroidJUnitRunner
 ```

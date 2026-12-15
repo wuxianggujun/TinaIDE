@@ -17,10 +17,14 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.google.common.truth.Truth.assertThat
 import com.wuxianggujun.tinaide.core.compile.RunConfigurationManager
+import com.wuxianggujun.tinaide.core.i18n.Drawables
 import com.wuxianggujun.tinaide.core.i18n.Strings
 import org.junit.Rule
 import org.junit.Test
@@ -103,11 +107,34 @@ class RunConfigSelectorResponsiveLayoutTest {
         composeRule.runOnIdle { assertThat(stops).isEqualTo(1) }
     }
 
+    @Test
+    fun wideSlotShowsDebugToTheRightOfRun() {
+        val context = RuntimeEnvironment.getApplication()
+        var debugClicks = 0
+        showSelector(160.dp, showDebug = true, onDebug = { debugClicks++ })
+        val run = composeRule.onNodeWithContentDescription(context.getString(Strings.action_run))
+        val debug = composeRule.onNodeWithContentDescription(context.getString(Strings.content_desc_debug))
+        assertThat(debug.fetchSemanticsNode().boundsInRoot.left).isAtLeast(run.fetchSemanticsNode().boundsInRoot.right)
+        debug.assertIsDisplayed().performClick()
+        composeRule.runOnIdle { assertThat(debugClicks).isEqualTo(1) }
+    }
+
+    @Test
+    fun narrowSlotKeepsTheLongPressMenuWhenDebugDoesNotFit() {
+        val context = RuntimeEnvironment.getApplication()
+        showSelector(60.dp, showDebug = true)
+        composeRule.onAllNodesWithContentDescription(context.getString(Strings.content_desc_debug)).assertCountEquals(0)
+        composeRule.onNodeWithContentDescription(context.getString(Strings.action_run)).performTouchInput { longClick() }
+        composeRule.onNodeWithText(context.getString(Strings.action_run)).assertIsDisplayed()
+    }
+
     private fun showSelector(
         titleSlotWidth: Dp,
         isRunning: () -> Boolean = { false },
         onRun: () -> Unit = {},
         onStop: () -> Unit = {},
+        showDebug: Boolean = false,
+        onDebug: () -> Unit = {},
     ) {
         composeRule.setContent {
             MaterialTheme {
@@ -130,6 +157,9 @@ class RunConfigSelectorResponsiveLayoutTest {
                         isRunning = isRunning(),
                         onRun = onRun,
                         onStop = onStop,
+                        showDebugButton = showDebug,
+                        debugIconRes = Drawables.ic_debug,
+                        onDebug = onDebug,
                     )
                 }
             }

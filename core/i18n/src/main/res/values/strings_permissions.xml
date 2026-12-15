@@ -1,5 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="settings_app_permissions">应用权限</string>
+    <string name="microphone_permission_title">麦克风与录音</string>
+    <string name="microphone_permission_description">用于 AI 语音输入和你运行的录音程序。只在使用时授权，拒绝不影响编辑与编译。</string>
+    <string name="microphone_permission_granted">已授权</string>
+    <string name="microphone_permission_not_granted">未授权</string>
+    <string name="microphone_permission_denied">未获得录音权限。你仍可继续使用其他功能；需要录音时，可以重新申请或在系统应用权限中开启麦克风。</string>
+    <string name="microphone_permission_open_settings">打开系统权限设置</string>
+    <string name="microphone_permission_settings_unavailable">无法打开系统权限设置，请在系统设置中找到 TinaIDE 并管理麦克风权限。</string>
     <string name="public_projects_access_title">显示公共目录中的项目</string>
     <string name="public_projects_access_explanation">要浏览和编辑 Documents/TinaIDE 中的项目，需要授予存储访问权限。只使用私有目录时无需授权。</string>
     <string name="public_projects_access_denied">未获得公共目录访问权限。你仍可使用私有目录，也可以稍后在系统设置中授权。</string>

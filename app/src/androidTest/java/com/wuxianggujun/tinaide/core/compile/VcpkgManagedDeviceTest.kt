@@ -72,7 +72,7 @@ class VcpkgManagedDeviceTest {
                         report.put("stage", "source-preparation")
                         val store = VcpkgCatalogStore(context)
                         val catalog = store.readLocal()
-                        val sources = store.ensureSources(progress)
+                        val sources = store.ensureSources()
                         assertTrue(File(sources, "scripts/buildsystems/vcpkg.cmake").isFile)
                         assertEquals(catalog.revision, File(sources, ".tina-source-ready").readText(Charsets.UTF_8))
                         report.put("revision", catalog.revision).put("stage", "sources-ready")

@@ -5,8 +5,8 @@ The About page contains version information, community links, diagnostic tools, 
 ## Licenses and source code
 
 Open **Settings → About → Open-source components and licenses**, then select **TinaIDE** or
-**RikkaHub (TinaIDE embedded)** to read the bundled GPL / AGPL license text offline and open the source repository.
-RikkaHub now uses upstream's plain AGPL-3.0 license, without the former non-commercial or user-count restrictions.
+**TinaIDE AI** to read the bundled GPL / AGPL license text offline and open the TinaIDE source repository.
+The upstream-derived source remains under AGPL-3.0-only, without the former non-commercial or user-count restrictions.
 Distribution still requires source matching the APK. Use the recursive checkout instructions on the Release page;
 GitHub's ordinary source ZIP does not include submodules.
 
@@ -14,7 +14,15 @@ GitHub's ordinary source ZIP does not include submodules.
 
 Open **Profile → Donate**, between **Settings** and **About**. This page shows WeChat and Alipay donation codes and a link to Afdian to support continued development and maintenance.
 
-## Logs
+## Which log do I need?
+
+- **Install Log** shows preparation of the compiler, Android sysroot and optional Linux environment. Use the log icon during setup or open **Settings → About → Diagnostics & Debugging → Install Log**. If no history is available, the screen checks the current environment. Tap **Check environment** to repeat the check.
+- **Build Log** in the project’s bottom panel shows configuration, compiler and linker messages.
+- **Debug Console** shows LLDB output and exit status. Use the terminal for input and output when running a console program normally.
+
+All three log views support search, wrapping, selection and copying. You can also export the installation record. See [Storage](linux-storage.md) and [Debugging](debug-guide.md).
+
+## Diagnostic logs
 
 You can view, export, or upload diagnostic logs. Anonymous uploads may include device and runtime information.
 

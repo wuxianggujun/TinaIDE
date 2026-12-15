@@ -72,7 +72,7 @@ export CXX="${HOST_TOOLCHAIN}/bin/clang++ --target=${TARGET_TRIPLE}${API} --sysr
 export AR="${HOST_TOOLCHAIN}/bin/llvm-ar"
 export RANLIB="${HOST_TOOLCHAIN}/bin/llvm-ranlib"
 export STRIP="${HOST_TOOLCHAIN}/bin/llvm-strip"
-export LDFLAGS="-fuse-ld=lld -rtlib=compiler-rt -static-libstdc++"
+export LDFLAGS="-fuse-ld=lld -rtlib=compiler-rt -static-libstdc++ -Wl,-z,max-page-size=16384"
 
 log "ARCH=${ARCH} API=${API} SYSROOT=${SYSROOT}"
 log "ANDROID_TOOLS_ROOT=${ROOT}"
@@ -93,7 +93,7 @@ download() {
 }
 
 build_ninja() {
-  if [[ -x "${INSTALL_DIR}/bin/ninja" ]]; then
+  if [[ "${REBUILD_TOOLS}" != "1" && -x "${INSTALL_DIR}/bin/ninja" ]]; then
     log "== Build ninja 1.11.1 == (skip, already installed)"
     return 0
   fi
@@ -129,13 +129,14 @@ build_ninja() {
   fi
 
   cp -a "${bdir}/ninja" "${INSTALL_DIR}/bin/ninja"
+  install -Dm644 "${srcdir}/COPYING" "${INSTALL_DIR}/share/licenses/ninja/COPYING"
   if [[ "${STRIP_TOOLS_BINARIES}" != "0" ]]; then
     "${STRIP}" --strip-all "${INSTALL_DIR}/bin/ninja" 2>/dev/null || true
   fi
 }
 
 build_make() {
-  if [[ -x "${INSTALL_DIR}/bin/make" ]]; then
+  if [[ "${REBUILD_TOOLS}" != "1" && -x "${INSTALL_DIR}/bin/make" ]]; then
     log "== Build make == (skip, already installed)"
     return 0
   fi
@@ -244,6 +245,7 @@ PY
   fi
 
   cp -a "${bdir}/install/bin/make" "${INSTALL_DIR}/bin/make"
+  install -Dm644 "${srcdir}/COPYING" "${INSTALL_DIR}/share/licenses/make/COPYING"
   if [[ "${STRIP_TOOLS_BINARIES}" != "0" ]]; then
     "${STRIP}" --strip-all "${INSTALL_DIR}/bin/make" 2>/dev/null || true
   fi

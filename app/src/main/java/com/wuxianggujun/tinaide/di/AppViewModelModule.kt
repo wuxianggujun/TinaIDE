@@ -51,6 +51,7 @@ val appViewModelModule = module {
         DebugViewModel(
             application = androidApplication(),
             breakpointStore = get(),
+            projectContext = get(),
             configManager = get(),
         )
     }

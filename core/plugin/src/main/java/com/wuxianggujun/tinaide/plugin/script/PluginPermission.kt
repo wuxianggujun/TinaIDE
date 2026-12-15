@@ -19,6 +19,7 @@ enum class PluginPermission(
     UI_NOTIFICATION("ui.notification", PermissionLevel.L0_NO_RISK, "Show notifications"),
 
     EDITOR_WRITE("editor.write", PermissionLevel.L1_LOW_RISK, "Modify editor content"),
+    UI_SIDEBAR("ui.sidebar", PermissionLevel.L1_LOW_RISK, "Show plugin content in the sidebar"),
     CLIPBOARD_READ("clipboard.read", PermissionLevel.L1_LOW_RISK, "Read clipboard"),
     CLIPBOARD_WRITE("clipboard.write", PermissionLevel.L1_LOW_RISK, "Write clipboard"),
     COMMAND_EXECUTE(

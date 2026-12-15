@@ -37,6 +37,8 @@ import com.wuxianggujun.tinaide.core.linux.LinuxEnvironmentProvider
 import com.wuxianggujun.tinaide.core.linux.LinuxRunModePolicy
 import com.wuxianggujun.tinaide.core.linux.UnavailableLinuxEnvironmentProvider
 import com.wuxianggujun.tinaide.core.packages.PackageAbiCompatibility
+import com.wuxianggujun.tinaide.core.packages.VcpkgManagedPaths
+import com.wuxianggujun.tinaide.core.packages.VcpkgRepository
 import com.wuxianggujun.tinaide.core.proot.PRootEnvironment
 import com.wuxianggujun.tinaide.core.proot.ToolchainPathResolver
 import com.wuxianggujun.tinaide.project.ProjectMetadataStore
@@ -85,6 +87,11 @@ class CMakeStrategy(
             expected: CMakeCompilerCommand,
         ): Boolean = readCMakeCacheValue(cacheContent, "CMAKE_${language}_COMPILER") == expected.compiler &&
             readCMakeCacheValue(cacheContent, "CMAKE_${language}_COMPILER_ARG1").orEmpty() == expected.arg1.orEmpty()
+
+        internal fun shouldDiscardVcpkgIntegrationCache(cacheContent: String, requiresVcpkgIntegration: Boolean): Boolean =
+            !requiresVcpkgIntegration && cacheContent.lineSequence().any {
+                it.startsWith("TINA_VCPKG_INTEGRATION:") && it.endsWith("=ON")
+            }
 
         private fun readCMakeCacheValue(cacheContent: String, key: String): String? =
             Regex("""(?m)^${Regex.escape(key)}:[A-Z_]+=(.*)$""")
@@ -428,12 +435,21 @@ class CMakeStrategy(
             val cacheContent = cacheFile.readText()
             val vcpkg = com.wuxianggujun.tinaide.project.VcpkgProjectSettings.from(options.nativeCMakeArgs)
             if (vcpkg.enabled && isNativeMode(options.resolvedRunMode)) {
-                val toolchain = readCMakeCacheValue(cacheContent, "CMAKE_TOOLCHAIN_FILE") ?: return true
-                if (!File(toolchain).isFile) return true
-                if (vcpkg.mode == com.wuxianggujun.tinaide.project.VcpkgProjectSettings.SHARED) {
-                    val abi = PackageAbiCompatibility.currentAppAbi(context.applicationInfo.nativeLibraryDir, Build.SUPPORTED_ABIS)
-                    val installed = com.wuxianggujun.tinaide.core.packages.VcpkgManagedPaths.installed(context, projectRoot, vcpkg, abi)
-                    if (readCMakeCacheValue(cacheContent, "VCPKG_INSTALLED_DIR") != installed.canonicalPath) return true
+                val abi = PackageAbiCompatibility.currentAppAbi(context.applicationInfo.nativeLibraryDir, Build.SUPPORTED_ABIS)
+                val requiresVcpkgIntegration = if (vcpkg.mode == com.wuxianggujun.tinaide.project.VcpkgProjectSettings.MANIFEST) {
+                    val installed = VcpkgManagedPaths.installed(context, projectRoot, vcpkg, abi)
+                    VcpkgRepository().installRequirements(projectRoot, installed).needsInstall
+                } else true
+                if (requiresVcpkgIntegration) {
+                    val toolchain = readCMakeCacheValue(cacheContent, "CMAKE_TOOLCHAIN_FILE") ?: return true
+                    if (!File(toolchain).isFile) return true
+                    if (vcpkg.mode == com.wuxianggujun.tinaide.project.VcpkgProjectSettings.SHARED) {
+                        val installed = VcpkgManagedPaths.installed(context, projectRoot, vcpkg, abi)
+                        if (readCMakeCacheValue(cacheContent, "VCPKG_INSTALLED_DIR") != installed.canonicalPath) return true
+                    }
+                } else if (shouldDiscardVcpkgIntegrationCache(cacheContent, requiresVcpkgIntegration)) {
+                    // Reconfigure with --fresh once to discard an obsolete vcpkg toolchain cache.
+                    return true
                 }
             }
             val (expectedCCompiler, expectedCxxCompiler) = resolveExpectedCompilerConfig(options)

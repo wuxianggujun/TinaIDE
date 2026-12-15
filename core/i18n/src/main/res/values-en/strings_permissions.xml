@@ -1,5 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="settings_app_permissions">App permissions</string>
+    <string name="microphone_permission_title">Microphone and recording</string>
+    <string name="microphone_permission_description">Used for AI voice input and recording programs you run. Grant access when needed; denying it does not affect editing or building.</string>
+    <string name="microphone_permission_granted">Allowed</string>
+    <string name="microphone_permission_not_granted">Not allowed</string>
+    <string name="microphone_permission_denied">Recording permission was not granted. Other features remain available. When you need to record, request access again or enable the microphone in system app permissions.</string>
+    <string name="microphone_permission_open_settings">Open system permission settings</string>
+    <string name="microphone_permission_settings_unavailable">System permission settings could not be opened. Find TinaIDE in system settings to manage microphone access.</string>
     <string name="public_projects_access_title">Show projects in the public folder</string>
     <string name="public_projects_access_explanation">Allow storage access to browse and edit projects in Documents/TinaIDE. Private projects need no storage permission.</string>
     <string name="public_projects_access_denied">Access to the public folder was not granted. You can still use the private folder or grant access later in system settings.</string>

@@ -346,6 +346,7 @@ dependencies {
     implementation(project.dependencies.project(":core:storage"))
     implementation(project.dependencies.project(":core:proot"))
     implementation(project.dependencies.project(":core:search"))
+    implementation(project.dependencies.project(":core:security"))
     implementation(project.dependencies.project(":core:text-engine"))
     implementation(project.dependencies.project(":core:tree-sitter"))
     implementation(project.dependencies.project(":core:tree-sitter-grammars"))
@@ -372,11 +373,7 @@ dependencies {
     // Kotlin Serialization
     implementation(libs.kotlinx.serialization.json)
 
-    // Embedded RikkaHub UI and runtime. Resolved from external/rikkahub via composite build.
-    implementation("me.rerere.rikkahub:rikkahub-embedded") {
-        exclude(group = "com.termux.termux-app", module = "terminal-emulator")
-        exclude(group = "com.termux.termux-app", module = "terminal-view")
-    }
+    implementation(project.dependencies.project(":ai:chat"))
 
     // LuaJava Android native runtime. core:plugin owns the Java API dependency;
     // the app must package liblua54.so for script/hybrid plugins.

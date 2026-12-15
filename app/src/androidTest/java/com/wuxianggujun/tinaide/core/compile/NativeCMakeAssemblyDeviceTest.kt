@@ -3,6 +3,8 @@ package com.wuxianggujun.tinaide.core.compile
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.wuxianggujun.tinaide.core.compile.cmake.NativeCMakeBuildExecutor
+import com.wuxianggujun.tinaide.core.i18n.Strings
+import com.wuxianggujun.tinaide.core.i18n.str
 import com.wuxianggujun.tinaide.core.ndk.AndroidElfExecutor
 import com.wuxianggujun.tinaide.core.packages.VcpkgRepository
 import com.wuxianggujun.tinaide.project.VcpkgProjectSettings
@@ -10,6 +12,7 @@ import java.io.File
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -23,7 +26,7 @@ class NativeCMakeAssemblyDeviceTest {
     }
 
     @Test
-    fun managedVcpkgChainloadBuildsAndRunsAssembly() = runBlocking {
+    fun managedManifestBuildsAndRunsAssembly() = runBlocking {
         assertAssemblyBuild(managedVcpkg = true)
     }
 
@@ -32,7 +35,12 @@ class NativeCMakeAssemblyDeviceTest {
             val context = InstrumentationRegistry.getInstrumentation().targetContext
             val sevenZip = managedVcpkg &&
                 InstrumentationRegistry.getArguments().getString("vcpkgAssemblyPort") == "7zip"
-            val projectName = if (managedVcpkg) "native-asm-vcpkg-acceptance" else "native-asm-acceptance"
+            // A previous 7zip installation must never turn the empty case into a removal.
+            val projectName = when {
+                sevenZip -> "native-asm-vcpkg-acceptance"
+                managedVcpkg -> "native-asm-empty-manifest-acceptance"
+                else -> "native-asm-acceptance"
+            }
             val project = File(context.filesDir, projectName).apply { mkdirs() }
             File(project, "CMakeLists.txt").writeText(
                 """
@@ -111,8 +119,33 @@ class NativeCMakeAssemblyDeviceTest {
             )
             val build = File(project, "build")
             try {
+                if (managedVcpkg && !sevenZip) {
+                    // Simulate a cache left by the old empty-manifest integration.
+                    build.mkdirs()
+                    File(build, "CMakeCache.txt").writeText(
+                        "TINA_VCPKG_INTEGRATION:UNINITIALIZED=ON\n" +
+                            "VCPKG_MANIFEST_MODE:BOOL=ON\n" +
+                            "CMAKE_TOOLCHAIN_FILE:FILEPATH=/stale/scripts/buildsystems/vcpkg.cmake\n",
+                        Charsets.UTF_8,
+                    )
+                }
                 val configured = executor.configure(project, build, options)
                 assertTrue("$configured\n$output", configured is ConfigureResult.Success)
+                if (managedVcpkg) {
+                    val cache = File(build, "CMakeCache.txt").readLines(Charsets.UTF_8)
+                    assertEquals("vcpkg integration", sevenZip, cache.any {
+                        it.startsWith("TINA_VCPKG_INTEGRATION:") && it.endsWith("=ON")
+                    })
+                    assertEquals("vcpkg toolchain", sevenZip, cache.any {
+                        it.startsWith("CMAKE_TOOLCHAIN_FILE:") && it.endsWith("/vcpkg.cmake")
+                    })
+                    if (!sevenZip) {
+                        assertFalse("Unexpected vcpkg cache entry", cache.any { it.startsWith("VCPKG_") })
+                        assertTrue(output.toString(), output.contains(Strings.vcpkg_empty_manifest.str()))
+                        assertFalse(output.toString(), output.contains(Strings.vcpkg_preparing_tools.str()))
+                        assertFalse(output.toString(), output.contains(Strings.vcpkg_installing.str()))
+                    }
+                }
                 val built = executor.build(project, build, options = options)
                 assertTrue("$built\n$output", built is BuildResult.Success)
                 val result = AndroidElfExecutor.exec(context, File(build, "native_asm_probe"), emptyList(), workDir = project, timeoutMs = 5_000)

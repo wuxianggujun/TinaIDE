@@ -1,6 +1,22 @@
 # vcpkg 集成与维护
 
-用户从 [CMake 使用 vcpkg](../feature/help/src/main/assets/help/vcpkg-guide.md) 或 [English tutorial](../feature/help/src/main/assets/help/en/vcpkg-guide.md) 开始。教程和应用内帮助共用正文，市场提供直达入口；本文保留维护者所需的运行时、目录及兼容细节。
+用户可以先看[依赖状态速查](../feature/help/src/main/assets/help/vcpkg-guide.md)或 [English reference](../feature/help/src/main/assets/help/en/vcpkg-guide.md)。完整的 fmt 示例见[中文实践课](../feature/help/src/main/assets/tutorial-course/vcpkg-practice.md)和[英文实践课](../feature/help/src/main/assets/tutorial-course/en/vcpkg-practice.md)。
+
+## 为什么有进度，什么时候会联网？
+
+| 动作 | 设备执行的工作 | 网络需求 |
+| --- | --- | --- |
+| 新建项目，勾选内置 vcpkg | 保存清单和管理模式，已有模板清单保留 | 创建本身不下载库 |
+| 首次构建向导的纯空清单 | 直接配置原生 CMake，跳过 vcpkg 准备和安装 | 不因空清单访问 GitHub |
+| 打开目录或刷新本地列表 | 读取内置或已缓存的目录并按 ABI 筛选 | 可以离线 |
+| 首次安装普通依赖 | 校验与解压预编译 Android CLI、辅助工具和 ports 快照，按需编译库 | 未缓存的库源码可能需要下载 |
+| 指定 baseline 或主动更新目录 | 补齐指定版本的 Git 对象或拉取新目录 | 缺少版本数据或执行更新时需要网络 |
+
+向导的纯空清单只有 `{ "dependencies": [] }` 这一个字段。`VcpkgRepository.installRequirements` 还会检查没有 `vcpkg-configuration.json`，且应用管理的项目安装目录不存在或为空。附加字段、额外配置和移除最后一个已安装依赖等情况仍交给 CLI 处理。共享模式单独解析已发布的库。
+
+未指定 baseline 时，`VcpkgGitBootstrap` 直接使用已解压的 ports 树。ports 包含构建规则和配套脚本，实际依赖库各自的上游源码可能分布在其他服务器。遇到失败先从日志区分本地校验、目录更新、Git 版本获取和具体库下载。
+
+![内置 vcpkg 目录按设备 ABI 展示候选库](../image/marketplace.jpg)
 
 vcpkg 已内置于应用，用于 native CMake 项目；工具、源码和依赖安装目录由应用管理，设置页不提供目录输入。
 **市场 → vcpkg** 打开即显示按当前 Android 架构筛选的离线包列表，搜索不要求先选择项目；可下载更新官方 ports 目录，再向项目添加依赖、安装或取消。搜索框位于市场顶栏，与插件、包两个 Tab 共用同一份关键词；vcpkg 内容区的固定工具栏（项目选择、刷新/更新目录）随列表常驻，底部固定区承载两种安装方式、切换为内置管理和取消。
@@ -32,7 +48,8 @@ ARM64 7zip 的 ASM 修复、源码构建安装及最终 Debug APK 的压缩/解�
 - 导出采用覆盖合并，不删除其他项目已导出的库；同名库以最后一次导出为准，版本冲突需项目自行统一。
 - 导出复用 `PackageInstallCoordinator` 的共享根写锁及发布/回滚机制。取消或复制失败时只清理本次暂存目录，原库保持不变；源文件的符号链接不得越出待导出树。暂存需要额外容纳当前 ABI 已有库与新增文件，不会为了腾空间删除其他项目的依赖。
 - 复用方按 vcpkg 库布局读取 `share/<port>`、`lib`、`include`，vcpkg 生成的 CMake config 用相对前缀定位，因此导出目录改名后仍可链接；如果某个库把绝对路径写进 `.pc` 或 config，复用时应改用项目清单安装。
-- 共享目录不复制 `vcpkg/status`，所以市场在共享库模式下只显示「已在清单」，不显示安装版本；安装记录仍保留在原项目工作区。
+- 库和安装索引按 ABI 在同一代目录内发布。`VcpkgSharedLibrary.publishedRoot` 通过 `.current-<triplet>` 解析当前代，旧版未分代的库按兼容路径读取。市场使用共享索引展示真实版本，未记录版本的旧库无法补推版本号。
+- 共享目录保留当前代和上一代，活跃构建结束后再回收更旧的目录。
 - 项目切到共享库模式后 `canModify` 为 false，卡片只剩查看/复制；需要继续添加依赖时用底栏的 **使用内置 vcpkg** 切回清单模式，工作区和共享库都不会被删除。
 - 共享模式单独保存为 `TINA_VCPKG_MODE=shared`，不保存目录。首次导出先完成一次清单安装。
 
@@ -51,7 +68,9 @@ PRoot 的 Linux 库不能直接链接进 Android/Bionic 程序。启用本集成
 
 ## 自动准备本机工具
 
-Android 原生 CLI 和辅助工具快照随对应 ABI APK 分发。维护时从 Termux 官方 HTTPS 仓库固定 git、curl、zip、unzip、pkg-config 及其依赖的版本、大小和 SHA-256，打包为 `helpers.tar`；手机首次准备会校验归档和各个 Debian 包后解压，不访问可能下架旧版本的滚动仓库，也不执行安装脚本。工具快照每个 ABI 约 21 MB，保留包内许可。应用管理 `files/vcpkg` 下的工具、ports 快照和缓存，用户无需填写这些路径；库源码与 ports 更新仍按需联网。
+Android 原生 CLI、辅助工具和固定版本的完整 ports 源码归档随 APK 分发。维护时从 Termux 官方 HTTPS 仓库固定 git、curl、zip、unzip、pkg-config 及其依赖的版本、大小和 SHA-256，打包为 `helpers.tar`；手机首次准备会校验归档和各个 Debian 包后解压，不访问可能下架旧版本的滚动仓库，也不执行安装脚本。工具快照每个 ABI 约 21 MB，保留包内许可；两个 ABI 共用约 5.5 MB 的 `vcpkg/sources.tar_gz`，其 revision 和 SHA-256 与 `catalog.json` 一致。应用管理 `files/vcpkg` 下的工具、ports 快照和缓存，用户无需填写这些路径。
+
+首次使用内置版本只校验并解压，不联网下载 vcpkg 本体，也不在手机重新编译或 bootstrap vcpkg CLI。再次使用会复用已就绪的源码和工具。用户主动更新目录后，新版本仍按需下载并缓存；各依赖库的源码、缺失的 Git 对象或特定 baseline 不在 ports 归档内，缺少缓存时仍需网络，随后由当前工具链编译依赖库。
 
 目录更新直接从归档读取元数据，校验全部条目的大小、路径和类型后发布索引，不提前展开完整仓库；取消或失败保留旧列表和工具。安装阶段复用已校验的归档，再准备完整源码。应用内置目录可离线浏览；更新目录不会改写项目已有 `builtin-baseline`、features 或 overrides。
 
@@ -73,7 +92,7 @@ python tools/vcpkg/build_android_tool.py \
   --build-dir tools/vcpkg/build/arm64 --output-dir tools/vcpkg/build/arm64-package
 ```
 
-通过 `tools/vcpkg/sync_runtime.py` 将产物、许可和构建信息同步到对应 ABI assets，同时生成必需的辅助工具快照；已有 CLI 仅刷新辅助工具时使用 `--refresh-helpers`。使用 `verify_runtime.py` 校验快照、包哈希与 ELF 依赖闭包。`sync_catalog.py` 同步离线目录。
+通过 `tools/vcpkg/sync_runtime.py` 将产物、许可和构建信息同步到对应 ABI assets，同时生成必需的辅助工具快照；已有 CLI 仅刷新辅助工具时使用 `--refresh-helpers`。使用 `verify_runtime.py` 校验快照、包哈希与 ELF 依赖闭包。`sync_catalog.py` 同步离线目录、MIT 许可和对应的 `sources.tar_gz`；须一起提交，避免目录 revision 与归档不一致。扩展名使用 `.tar_gz`，防止 AAPT 预处理 `.gz` 改变字节或资源名。
 CMake、Ninja、clang 复用当前工具链。本集成设置 `VCPKG_FORCE_SYSTEM_BINARIES=1`，避免下载 Linux/glibc 宿主程序。
 编译并发沿用运行配置；原生子进程直接使用 Android 系统 shell，不需要手工创建 `/bin/sh` 映射。
 
@@ -108,8 +127,8 @@ add_executable(tina_vcpkg_example main.cpp)
 target_link_libraries(tina_vcpkg_example PRIVATE fmt::fmt)
 ```
 
-在市场点击 **添加到项目** 后选择 CMake 项目，会自动启用内置 vcpkg 并更新 manifest，无需先进入设置。也可以在 **项目设置 → vcpkg 依赖** 启用或关闭内置管理。工具目录自动管理，**安装到项目** 时依赖固定安装到私有 `files/workspace/<projectId>/vcpkg_installed`，**装到共享库** 时改写到 `files/vcpkg/shared-installed/<triplet>`。市场、编译、运行与增量输入跟踪共用 `VcpkgManagedPaths.installed()` 这一路径策略；项目重命名不改变安装位置。旧自定义目录的文件不会被删除，首次使用自动管理模式会重新安装依赖。
-构建会先执行 `vcpkg install`，成功后才配置 CMake；失败不会继续使用缺失的依赖。
+在市场点击 **添加到项目** 后选择 CMake 项目，会自动启用内置 vcpkg 并更新 manifest，无需先进入设置。也可以在 **项目设置 → vcpkg 依赖** 启用或关闭内置管理。工具目录自动管理，**安装到项目** 时依赖固定安装到私有 `files/workspace/<projectId>/vcpkg_installed`，**装到共享库** 时使用 `files/vcpkg/shared-installed` 下对应 ABI 的已发布目录。市场、编译、运行与增量输入跟踪共用 `VcpkgManagedPaths.installed()` 这一路径策略；项目重命名不改变安装位置。旧自定义目录的文件不会被删除，首次使用自动管理模式会重新安装依赖。
+当项目清单需要同步时，配置阶段先执行 `vcpkg install`，成功后才继续配置 CMake。返回纯空清单且安装目录已空时，会重新配置以去掉旧的 vcpkg 工具链缓存。
 安装使用独立进程组，取消会回收该任务的编译子进程并重新读取实际安装状态。构建成功后清理 buildtrees 和 packages staging；已安装库和源码缓存保留，便于重试。
 安装失败和异常会保留在可复制的安装日志末尾；随后刷新安装状态失败时，也保留原始构建错误。
 日志最多保留 250 条，达到上限后继续跟随新增输出滚动，避免把仍有输出的构建误看成停住。
@@ -135,13 +154,13 @@ SDL JNI 修复改变了共享模板源码，必须先执行 `buildApkTemplates` 
 定向测试入口（历史执行结果及当前验证范围见设备验收记录）：
 
 ```bash
-./gradlew :core:compile:testDebugUnitTest --tests '*VcpkgCMakeIntegrationTest' --tests '*BuildProcessRunnerTest' --no-daemon --console=plain
+./gradlew :core:compile:testDebugUnitTest --tests '*VcpkgCMakeIntegrationTest' --tests '*VcpkgGitBootstrapTest' --tests '*BuildProcessRunnerTest' --no-daemon --console=plain
 ./gradlew :core:packages:testDebugUnitTest --tests '*VcpkgAndroidSupportTest' --tests '*VcpkgAndroidCatalogTest' --tests '*VcpkgRepositoryTest' --no-daemon --console=plain
 ./gradlew :feature:packages:testDebugUnitTest --tests '*PackageFilterStateTest' --tests '*PackageManagerViewModelTest' --tests '*VcpkgMarketViewModelTest' --no-daemon --console=plain
 ```
 
 [`NativeCMakeAssemblyDeviceTest`](../app/src/androidTest/java/com/wuxianggujun/tinaide/core/compile/NativeCMakeAssemblyDeviceTest.kt)
-使用独立项目验证普通 CMake 与空 manifest 的 vcpkg chainload 两条 ASM 路径，检查 clang 包装脚本、
+默认用两个独立项目分别验证普通 CMake 和启用内置 vcpkg 但保持向导空清单的 ASM 构建。后者跳过 vcpkg 集成。两者都检查 clang 包装脚本、
 Android 目标、sysroot 头文件、链接和 `asm=42` 输出，不改用户项目。
 显式传入 `vcpkgAssemblyPort=7zip` 可启用真实库的链接与 LZMA 压缩/解压夹具；完整依赖安装、
 短测超时限制及本轮真机结果见上述 2026-11-21 验收记录。

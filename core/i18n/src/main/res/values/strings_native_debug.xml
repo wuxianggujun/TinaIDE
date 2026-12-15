@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="debug_error_native_archive_invalid">内置调试组件校验失败，请重新安装完整的 TinaIDE 安装包。</string>
+    <string name="debug_error_native_install_failed">无法安装内置调试组件，请检查应用存储空间后重试。</string>
+</resources>

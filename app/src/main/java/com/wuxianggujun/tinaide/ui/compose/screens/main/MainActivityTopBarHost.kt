@@ -199,7 +199,7 @@ private fun rememberMainActivityTopBarCallbacks(
     onOpenCommandPalette,
 ) {
     TopBarCallbacks(
-        onOpenDrawer = { drawerState.open() },
+        onOpenDrawer = { drawerState.toggle() },
         onOpenCommandPalette = onOpenCommandPalette,
         onBuild = { compileDelegate.onBuildProject() },
         onCompile = { compileDelegate.onCompileProject() },

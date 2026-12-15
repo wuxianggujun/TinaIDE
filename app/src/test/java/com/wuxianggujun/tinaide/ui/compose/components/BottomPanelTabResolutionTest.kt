@@ -4,6 +4,16 @@ import com.google.common.truth.Truth.assertThat
 import org.junit.Test
 
 class BottomPanelTabResolutionTest {
+    @Test fun endedConsoleIsAvailableUntilClearedThenFallsBackToBuildLog() {
+        val withOutput = resolveNormalModeBottomTabs(false, hasDebugConsole = true)
+        val cleared = resolveNormalModeBottomTabs(false, hasDebugConsole = false)
+        assertThat(resolveSelectedBottomPanelTab(BottomPanelTab.DEBUG_CONSOLE, withOutput))
+            .isEqualTo(BottomPanelTab.DEBUG_CONSOLE)
+        assertThat(resolveSelectedBottomPanelTab(BottomPanelTab.DEBUG_CONSOLE, cleared))
+            .isEqualTo(BottomPanelTab.BUILD_LOG)
+        assertThat(cleared).doesNotContain(BottomPanelTab.RUN_OUTPUT)
+    }
+
 
     @Test
     fun `shouldShowEditorPerformanceTab requires all gates enabled`() {

@@ -21,10 +21,18 @@ class BreakpointStore {
 
     private var nextId = AtomicInteger(1)
 
+    /** Publish one project snapshot without carrying over runtime IDs, addresses or verification. */
+    fun restore(saved: List<Breakpoint>) {
+        _breakpoints.value = saved.distinctBy { it.file to it.line }.map {
+            Breakpoint(id = nextId.getAndIncrement(), file = it.file, line = it.line, enabled = it.enabled)
+        }
+    }
+
     /**
      * 添加断点
      */
     fun add(file: String, line: Int, condition: String? = null): Breakpoint {
+        require(condition == null || isValidDebugExpression(condition))
         val bp = Breakpoint(
             id = nextId.getAndIncrement(),
             file = file,
@@ -84,13 +92,34 @@ class BreakpointStore {
             list.map { bp ->
                 if (bp.id == id) {
                     found = true
-                    bp.copy(enabled = !bp.enabled)
+                    bp.configuration().copy(enabled = !bp.enabled)
                 } else {
                     bp
                 }
             }
         }
         return found
+    }
+
+    fun configure(id: Int, condition: String?, ignoreCount: Int) {
+        require(ignoreCount >= 0 && (condition == null || isValidDebugExpression(condition)))
+        _breakpoints.update { list ->
+            list.map { bp ->
+                if (bp.id == id && (bp.condition != condition || bp.ignoreCount != ignoreCount)) {
+                    bp.configuration().copy(condition = condition, ignoreCount = ignoreCount)
+                } else bp
+            }
+        }
+    }
+
+    internal fun updateRuntime(expected: Breakpoint, verified: Boolean, hitCount: Int) {
+        _breakpoints.update { list ->
+            list.map { bp ->
+                if (bp.id == expected.id && bp.configuration() == expected) {
+                    bp.copy(verified = verified, hitCount = hitCount)
+                } else bp
+            }
+        }
     }
 
     /**
@@ -145,7 +174,7 @@ class BreakpointStore {
     fun clearVerification() {
         _breakpoints.update { list ->
             list.map { bp ->
-                bp.copy(verified = false, address = 0)
+                bp.configuration()
             }
         }
     }

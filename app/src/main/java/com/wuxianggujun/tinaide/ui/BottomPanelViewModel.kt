@@ -3,10 +3,12 @@ package com.wuxianggujun.tinaide.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.wuxianggujun.tinaide.core.compile.BuildLogEntry
 import com.wuxianggujun.tinaide.core.lsp.Diagnostic
 import com.wuxianggujun.tinaide.output.IOutputManager
 import com.wuxianggujun.tinaide.ui.compose.components.BottomPanelTab
+import com.wuxianggujun.tinaide.ui.runtime.GRAPHICAL_LOG_MAX_LINE_CHARS
+import com.wuxianggujun.tinaide.ui.runtime.LogDocument
+import com.wuxianggujun.tinaide.ui.runtime.LogEntry
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -14,7 +16,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -38,17 +39,8 @@ class BottomPanelViewModel(
 
     // ============ UI 状态 ============
 
-    private val _buildLogs = MutableStateFlow<List<BuildLogEntry>>(emptyList())
-    val buildLogs: StateFlow<List<BuildLogEntry>> = _buildLogs.asStateFlow()
-
-    private val _buildLogCount = MutableStateFlow(0)
-    val buildLogCount: StateFlow<Int> = _buildLogCount.asStateFlow()
-
-    private val _runOutputLogs = MutableStateFlow<List<BuildLogEntry>>(emptyList())
-    val runOutputLogs: StateFlow<List<BuildLogEntry>> = _runOutputLogs.asStateFlow()
-
-    private val _runOutputCount = MutableStateFlow(0)
-    val runOutputCount: StateFlow<Int> = _runOutputCount.asStateFlow()
+    internal val buildLog = LogDocument(maxLines = MAX_UI_LOG_ENTRIES, fontSizeSp = 12f)
+    internal val runOutput = LogDocument(maxLines = MAX_UI_LOG_ENTRIES, fontSizeSp = 12f)
 
     private val _diagnostics = MutableStateFlow<List<Diagnostic>>(emptyList())
     val diagnostics: StateFlow<List<Diagnostic>> = _diagnostics.asStateFlow()
@@ -97,15 +89,16 @@ class BottomPanelViewModel(
                     IOutputManager.OutputChannel.BUILD -> {
                         buildOutputGeneration++
                         pendingBuildOutput.setLength(0)
-                        _buildLogs.value = emptyList()
-                        _buildLogCount.value = 0
                     }
                     IOutputManager.OutputChannel.RUN -> {
                         runOutputGeneration++
                         pendingRunOutput.setLength(0)
-                        _runOutputLogs.value = emptyList()
-                        _runOutputCount.value = 0
                     }
+                }
+                viewModelScope.launch(Dispatchers.Main.immediate) {
+                    val document = if (channel == IOutputManager.OutputChannel.BUILD) buildLog else runOutput
+                    document.search.close()
+                    document.clear()
                 }
             }
         }
@@ -114,8 +107,8 @@ class BottomPanelViewModel(
     // ============ 初始化 ============
 
     init {
-        restoreBuildLogsFromBuffer()
-        restoreRunOutputFromBuffer()
+        buildLog.append(displayEntries(outputManager.getOutput(IOutputManager.OutputChannel.BUILD)))
+        runOutput.append(displayEntries(outputManager.getOutput(IOutputManager.OutputChannel.RUN)))
         // 注册监听器
         outputManager.addOutputListener(buildLogListener)
     }
@@ -181,6 +174,8 @@ class BottomPanelViewModel(
 
         // 清理监听器
         outputManager.removeOutputListener(buildLogListener)
+        buildLog.close()
+        runOutput.close()
     }
 
     private fun scheduleOutputFlush() {
@@ -197,15 +192,15 @@ class BottomPanelViewModel(
                 pending
             }
             val (buildEntries, runEntries) = withContext(outputDispatcher) {
-                parseLatestOutputEntries(batch.buildText) to parseLatestOutputEntries(batch.runText)
+                displayEntries(batch.buildText) to displayEntries(batch.runText)
             }
             val hasPendingOutput = synchronized(pendingOutputLock) {
                 // A clear can arrive while this batch is being parsed in the background.
                 if (batch.buildGeneration == buildOutputGeneration) {
-                    appendParsedOutput(buildEntries, IOutputManager.OutputChannel.BUILD)
+                    buildLog.append(buildEntries)
                 }
                 if (batch.runGeneration == runOutputGeneration) {
-                    appendParsedOutput(runEntries, IOutputManager.OutputChannel.RUN)
+                    runOutput.append(runEntries)
                 }
                 outputFlushScheduled.set(false)
                 pendingBuildOutput.isNotEmpty() || pendingRunOutput.isNotEmpty()
@@ -214,36 +209,10 @@ class BottomPanelViewModel(
         }
     }
 
-    private fun appendParsedOutput(entries: List<BuildLogEntry>, channel: IOutputManager.OutputChannel) {
-        if (entries.isEmpty()) return
-        when (channel) {
-            IOutputManager.OutputChannel.BUILD -> _buildLogs.update { current ->
-                retainLatestLogs(current, entries, MAX_UI_LOG_ENTRIES).also {
-                    _buildLogCount.value = it.size
-                }
-            }
-            IOutputManager.OutputChannel.RUN -> _runOutputLogs.update { current ->
-                retainLatestLogs(current, entries, MAX_UI_LOG_ENTRIES).also {
-                    _runOutputCount.value = it.size
-                }
-            }
-        }
-    }
-
-    private fun restoreBuildLogsFromBuffer() {
-        val buffered = outputManager.getOutput(IOutputManager.OutputChannel.BUILD)
-        if (buffered.isEmpty()) return
-        val entries = parseLatestOutputEntries(buffered)
-        _buildLogs.value = entries
-        _buildLogCount.value = entries.size
-    }
-
-    private fun restoreRunOutputFromBuffer() {
-        val buffered = outputManager.getOutput(IOutputManager.OutputChannel.RUN)
-        if (buffered.isEmpty()) return
-        val entries = parseLatestOutputEntries(buffered)
-        _runOutputLogs.value = entries
-        _runOutputCount.value = entries.size
+    private fun displayEntries(text: String): List<LogEntry> = parseLatestOutputEntries(text).map { entry ->
+        val prefix = "${entry.formattedTime}  "
+        val start = safeLogTailStart(entry.message, (entry.message.length + prefix.length - GRAPHICAL_LOG_MAX_LINE_CHARS).coerceAtLeast(0))
+        LogEntry(entry.level.name.first(), prefix + entry.message.substring(start))
     }
 
     private companion object {

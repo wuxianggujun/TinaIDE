@@ -228,7 +228,7 @@ fun DependencyInstallScreen(
                         installStage = uiState.installStage,
                         packageList = uiState.packageList,
                         currentPackage = uiState.currentPackage,
-                        onBack = onBack,
+                        onOpenLog = onOpenInstallLog,
                         onPauseToggle = { viewModel.togglePause() },
                         onCancel = { showCancelDialog = true },
                     )

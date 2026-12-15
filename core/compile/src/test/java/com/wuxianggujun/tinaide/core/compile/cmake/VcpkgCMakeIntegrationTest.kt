@@ -18,6 +18,19 @@ class VcpkgCMakeIntegrationTest {
     }
 
     @Test
+    fun emptyManifestSkipsVcpkgIntegrationWithoutRequiringRuntimeOrCreatingBuildFiles() {
+        val project = temporary.newFolder()
+        File(project, "vcpkg.json").writeText("""{"dependencies":[]}""")
+        val build = File(project, "build")
+        val settings = VcpkgProjectSettings(VcpkgProjectSettings.MANIFEST)
+
+        assertThat(VcpkgCMakeIntegration.prepare(
+            project, build, settings.applyTo(emptyList()), "arm64-v8a", emptyList(), installDependencies = false,
+        )).isNull()
+        assertThat(build.exists()).isFalse()
+    }
+
+    @Test
     fun manifest_shouldUseActiveAbiAndNativeCompilerWithoutShellInterpolation() {
         val project = temporary.newFolder("project with spaces")
         val root = vcpkgRoot()

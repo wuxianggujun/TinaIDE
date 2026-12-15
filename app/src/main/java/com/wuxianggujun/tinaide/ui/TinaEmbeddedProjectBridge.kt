@@ -8,13 +8,13 @@ import java.io.File
 import java.nio.charset.StandardCharsets
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import me.rerere.rikkahub.data.ai.embedded.EmbeddedProjectBridge
-import me.rerere.rikkahub.data.ai.embedded.EmbeddedProjectContext
-import me.rerere.rikkahub.data.ai.embedded.EmbeddedProjectFile
-import me.rerere.rikkahub.data.ai.embedded.EmbeddedProjectMutation
+import com.wuxianggujun.tinaide.ai.data.ai.embedded.EmbeddedProjectBridge
+import com.wuxianggujun.tinaide.ai.data.ai.embedded.EmbeddedProjectContext
+import com.wuxianggujun.tinaide.ai.data.ai.embedded.EmbeddedProjectFile
+import com.wuxianggujun.tinaide.ai.data.ai.embedded.EmbeddedProjectMutation
 
 /**
- * Exposes only the current TinaIDE project to the embedded RikkaHub instance.
+ * Exposes only the current editor project to TinaIDE AI.
  * Paths never leave the project-relative boundary enforced by PluginWorkspaceFileAccess.
  */
 class TinaEmbeddedProjectBridge(

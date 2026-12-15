@@ -26,6 +26,7 @@ import com.wuxianggujun.tinaide.core.packages.InstalledPackagePathResolver
 import com.wuxianggujun.tinaide.core.packages.PackageAbiCompatibility
 import com.wuxianggujun.tinaide.core.packages.vcpkgUserMessage
 import com.wuxianggujun.tinaide.core.packages.VcpkgRuntimeManager
+import com.wuxianggujun.tinaide.core.packages.VcpkgRepository
 import com.wuxianggujun.tinaide.core.packages.VcpkgManagedPaths
 import com.wuxianggujun.tinaide.core.packages.VcpkgBuildUse
 import com.wuxianggujun.tinaide.core.util.AndroidSystemLinker
@@ -1132,24 +1133,28 @@ class NativeCMakeBuildExecutor(
 
         val vcpkg = try {
             val settings = VcpkgProjectSettings.from(combinedExtraCMakeArgs)
-            val managed = if (settings.enabled) {
-                if (settings.mode == VcpkgProjectSettings.MANIFEST && !File(projectDir, "vcpkg.json").isFile) {
-                    throw com.wuxianggujun.tinaide.core.packages.VcpkgException(Strings.vcpkg_manifest_required)
-                }
+            val installed = if (settings.enabled) VcpkgManagedPaths.installed(appContext, projectDir, settings, androidAbi) else null
+            val requirements = if (settings.mode == VcpkgProjectSettings.MANIFEST) {
+                VcpkgRepository().installRequirements(projectDir, checkNotNull(installed))
+            } else null
+            val skipEmptyManifest = requirements?.needsInstall == false
+            val managed = if (settings.enabled && !skipEmptyManifest) {
                 options.onProgress?.invoke(Strings.vcpkg_preparing_tools.str())
                 var lastPercentage = -1
-                VcpkgRuntimeManager(appContext).prepare(androidAbi) { downloaded, total ->
+                VcpkgRuntimeManager(appContext).prepare(androidAbi) { extracted, total ->
                     if (total > 0) {
-                        val percentage = (downloaded.toDouble() / total * 100).toInt().coerceIn(0, 100)
+                        val percentage = (extracted.toDouble() / total * 100).toInt().coerceIn(0, 100)
                         if (percentage != lastPercentage) {
                             lastPercentage = percentage
-                            options.onProgress?.invoke(Strings.vcpkg_preparing_download.str(percentage))
+                            options.onProgress?.invoke(Strings.vcpkg_extracting_tools.str(percentage))
                         }
                     }
                 }
             } else null
-            if (managed != null && settings.mode == VcpkgProjectSettings.MANIFEST) {
-                VcpkgGitBootstrap.prepare(managed, projectDir) { gitCommand ->
+            if (skipEmptyManifest) options.onProgress?.invoke(Strings.vcpkg_empty_manifest.str())
+            if (managed != null && requirements != null) {
+                VcpkgGitBootstrap.prepare(managed, requirements.builtinBaseline) { gitCommand ->
+                    if ("fetch" in gitCommand) options.onProgress?.invoke(Strings.vcpkg_fetching_baseline.str())
                     val gitResult = executeNativeCommand(gitCommand, managed.root, TimeUnit.MINUTES.toMillis(5),
                         toolchainId = options.toolchainId, extraEnvironment = managed.environment +
                             mapOf("TINA_PREFIX" to "/system", "GIT_TERMINAL_PROMPT" to "0"),
@@ -1161,7 +1166,8 @@ class NativeCMakeBuildExecutor(
             VcpkgCMakeIntegration.prepare(
                 projectDir, buildDir, combinedExtraCMakeArgs, androidAbi, command,
                 parallelJobs = options.parallelJobs,
-                managedInstallationRoot = if (managed != null) VcpkgManagedPaths.installed(appContext, projectDir, settings, androidAbi) else null,
+                managedInstallationRoot = installed,
+                installDependencies = requirements?.needsInstall ?: true,
                 runtimeRoot = managed?.root,
             )?.let { plan -> plan.copy(environment = plan.environment + managed?.environment.orEmpty()) }
         } catch (error: Exception) {

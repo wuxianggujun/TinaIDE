@@ -1,6 +1,7 @@
 package com.wuxianggujun.tinaide.ui.compose.components
 
 import android.annotation.SuppressLint
+import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -22,6 +24,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.wuxianggujun.tinaide.core.config.DebugToolbarPosition
 import com.wuxianggujun.tinaide.core.config.Prefs
+import com.wuxianggujun.tinaide.core.debug.DebugState
+import com.wuxianggujun.tinaide.core.debug.SourceLocation
 import com.wuxianggujun.tinaide.core.editor.IBookmarkRepository
 import com.wuxianggujun.tinaide.core.git.GitBranch
 import com.wuxianggujun.tinaide.core.git.GitCommit
@@ -33,9 +37,12 @@ import com.wuxianggujun.tinaide.plugin.PluginPanelContentStore
 import com.wuxianggujun.tinaide.ui.BottomPanelViewModel
 import com.wuxianggujun.tinaide.ui.DebugViewModel
 import com.wuxianggujun.tinaide.ui.EditorStateViewModel
+import com.wuxianggujun.tinaide.ui.parseBuildLocation
+import com.wuxianggujun.tinaide.ui.resolveEditorSource
 import com.wuxianggujun.tinaide.ui.compose.components.SymbolsContent
 import com.wuxianggujun.tinaide.ui.compose.state.editor.EditorContainerState
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
 
@@ -120,7 +127,43 @@ fun BottomPanel(
     val breakpoints = debugViewModel.breakpoints.collectAsStateWithLifecycleWhen(isActive)
     val variables = debugViewModel.variables.collectAsStateWithLifecycleWhen(isActive)
     val callStack = debugViewModel.callStack.collectAsStateWithLifecycleWhen(isActive)
-    val consoleLines = debugViewModel.consoleLines.collectAsStateWithLifecycleWhen(isActive)
+    val endedSession by debugViewModel.endedSession.collectAsStateWithLifecycle()
+    val pause by debugViewModel.pause.collectAsStateWithLifecycle()
+    val executionSource by debugViewModel.executionSource.collectAsStateWithLifecycle()
+    var navigation by remember { mutableStateOf<Job?>(null) }
+    var inspectedPause by remember { mutableStateOf<DebugState.Paused?>(null) }
+    LaunchedEffect(pause, executionSource) {
+        val stopped = pause ?: return@LaunchedEffect
+        val source = executionSource ?: return@LaunchedEffect
+        if (debugViewModel.isCurrentPause(stopped) && inspectedPause !== stopped) {
+            editorContainerState.openFileAndGoToPosition(source.file, source.line, source.column)
+        }
+    }
+
+    fun navigateToSource(location: SourceLocation, stopped: DebugState.Paused? = null) {
+        val root = editorContainerState.getEditorProjectRootPathOrNull()
+        navigation?.cancel()
+        navigation = scope.launch {
+            val source = resolveEditorSource(context, root, location)
+            if (root != editorContainerState.getEditorProjectRootPathOrNull() ||
+                (stopped != null && !debugViewModel.isCurrentPause(stopped))
+            ) return@launch
+            if (source == null || !editorContainerState.openFileAndGoToPosition(source.file, source.line, source.column)) {
+                Toast.makeText(context, Strings.debug_source_unavailable, Toast.LENGTH_SHORT).show()
+            } else if (bottomPanelState.isNearFullScreen) {
+                bottomPanelState.expandToDefault()
+            }
+        }
+    }
+    val console = debugViewModel.console
+    val hasDebugConsole = endedSession != null && console.lineCount > 0
+    var lastShownSession by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(endedSession, hasDebugConsole) {
+        if (hasDebugConsole && lastShownSession != endedSession) {
+            lastShownSession = endedSession
+            bottomPanelViewModel.setSelectedTab(BottomPanelTab.DEBUG_CONSOLE)
+        }
+    }
     val pluginManager = remember(context) { PluginManager.getInstance(context) }
     val pluginState by pluginManager.pluginStateFlow.collectAsStateWithLifecycle()
     val pluginPanelContents by PluginPanelContentStore.contents.collectAsStateWithLifecycle()
@@ -134,6 +177,7 @@ fun BottomPanel(
     val normalModeTabs = resolveNormalModeBottomTabs(
         showEditorPerformanceTab = showEditorPerformanceTab,
         hasPluginPanels = pluginState.resolvedPanels.isNotEmpty(),
+        hasDebugConsole = hasDebugConsole,
     )
     val visibleBottomTabs = resolveVisibleBottomPanelTabs(
         normalModeTabs = normalModeTabs,
@@ -143,22 +187,14 @@ fun BottomPanel(
         selectedBottomTab = selectedBottomTab,
         normalModeTabs = normalModeTabs
     )
-    val buildLogs = bottomPanelViewModel.buildLogs.collectAsStateWithLifecycleWhen(
-        !isActive && resolvedBottomTab == BottomPanelTab.BUILD_LOG
-    )
-    val runOutputLogs = bottomPanelViewModel.runOutputLogs.collectAsStateWithLifecycleWhen(
-        !isActive && resolvedBottomTab == BottomPanelTab.RUN_OUTPUT
-    )
     val diagnostics = bottomPanelViewModel.diagnostics.collectAsStateWithLifecycleWhen(
         !isActive && resolvedBottomTab == BottomPanelTab.DIAGNOSTICS
     )
     val quickFixProbeKey = editorContainerState.getCodeActionProbeContext()
     val fixAllProbeKey = editorContainerState.getActiveCodeActionProbeContext()
-    val buildLogCount by bottomPanelViewModel.buildLogCount.collectAsStateWithLifecycle()
-    val runOutputCount by bottomPanelViewModel.runOutputCount.collectAsStateWithLifecycle()
     val normalModeTabBadges = mapOf(
-        BottomPanelTab.BUILD_LOG to buildLogCount,
-        BottomPanelTab.RUN_OUTPUT to runOutputCount
+        BottomPanelTab.BUILD_LOG to bottomPanelViewModel.buildLog.lineCount,
+        BottomPanelTab.RUN_OUTPUT to bottomPanelViewModel.runOutput.lineCount,
     )
 
     val bookmarkRepository: IBookmarkRepository = koinInject()
@@ -203,6 +239,7 @@ fun BottomPanel(
             AnimatedVisibility(visible = showDebugBarInBottom) {
                 DebugBar(
                     debugStatus = debugStatus,
+                    canPause = debugViewModel.canPause.collectAsStateWithLifecycle().value,
                     onContinue = { debugViewModel.continueExecution() },
                     onStepOver = { debugViewModel.stepOver() },
                     onStepInto = { debugViewModel.stepInto() },
@@ -232,16 +269,27 @@ fun BottomPanel(
                         if (isActive) {
                             DebugContentWithHorizontalTabs(
                                 breakpoints = breakpoints,
-                                variables = variables,
-                                callStack = callStack,
-                                consoleLines = consoleLines,
+                                variables = if (pause == null) emptyList() else variables,
+                                callStack = if (pause == null) emptyList() else callStack,
+                                console = console,
+                                pause = pause,
+                                watches = debugViewModel.watches.collectAsStateWithLifecycle().value,
+                                onAddWatch = debugViewModel::addWatch,
+                                onRemoveWatch = debugViewModel::removeWatch,
+                                onConfigureBreakpoint = debugViewModel::configureBreakpoint,
                                 onBreakpointToggle = { id -> debugViewModel.toggleBreakpoint(id) },
                                 onBreakpointRemove = { id -> debugViewModel.removeBreakpoint(id) },
                                 onVariableClick = { variable ->
                                     selectedVariableForDetail = variable
                                     showVariableDetailDialog = true
                                 },
-                                onStackFrameClick = { frame -> debugViewModel.requestVariables(frame.id) },
+                                onStackFrameClick = { frame ->
+                                    pause?.let { stopped ->
+                                        inspectedPause = stopped
+                                        debugViewModel.requestVariables(frame.id)
+                                        navigateToSource(SourceLocation(frame.file, frame.line, frame.column), stopped)
+                                    }
+                                },
                                 onClearConsole = { debugViewModel.clearConsole() },
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -282,37 +330,22 @@ fun BottomPanel(
                                     .weight(1f)
                             ) {
                                 when (resolvedBottomTab) {
-                                    BottomPanelTab.BUILD_LOG -> BuildLogContent(
-                                        logs = buildLogs,
-                                        modifier = Modifier.fillMaxSize(),
-                                        copyActionTitleRes = Strings.btn_copy_log,
-                                        onCopyAll = {
-                                            copyLogEntriesToClipboard(
-                                                context = context,
-                                                logs = bottomPanelViewModel.buildLogs.value,
-                                                clipboardLabelRes = Strings.build_log_clipboard_label,
-                                                emptyMessageRes = Strings.build_log_empty
-                                            )
-                                        },
-                                        onClear = { bottomPanelViewModel.clearBuildLogs() }
+                                    BottomPanelTab.BUILD_LOG -> OutputLogPanel(
+                                        bottomPanelViewModel.buildLog, Strings.build_log_empty,
+                                        Strings.build_log_clipboard_label, bottomPanelViewModel::clearBuildLogs,
+                                        onLineTap = { line -> parseBuildLocation(line)?.let { navigateToSource(it) } },
                                     )
-                                    BottomPanelTab.RUN_OUTPUT -> {
-                                        BuildLogContent(
-                                            logs = runOutputLogs,
-                                            modifier = Modifier.fillMaxSize(),
-                                            emptyMessageRes = Strings.run_output_empty,
-                                            copyActionTitleRes = Strings.action_copy,
-                                            onCopyAll = {
-                                                copyLogEntriesToClipboard(
-                                                    context = context,
-                                                    logs = bottomPanelViewModel.runOutputLogs.value,
-                                                    clipboardLabelRes = Strings.run_output_clipboard_label,
-                                                    emptyMessageRes = Strings.run_output_empty
-                                                )
-                                            },
-                                            onClear = { bottomPanelViewModel.clearRunOutput() }
-                                        )
-                                    }
+                                    BottomPanelTab.RUN_OUTPUT -> OutputLogPanel(
+                                        bottomPanelViewModel.runOutput, Strings.run_output_empty,
+                                        Strings.run_output_clipboard_label, bottomPanelViewModel::clearRunOutput,
+                                    )
+                                    BottomPanelTab.DEBUG_CONSOLE -> OutputLogPanel(
+                                        console, Strings.debug_empty_console, Strings.bottom_panel_debug_console,
+                                        onClear = {
+                                            debugViewModel.clearConsole()
+                                            bottomPanelViewModel.setSelectedTab(BottomPanelTab.BUILD_LOG)
+                                        },
+                                    )
                                     BottomPanelTab.DIAGNOSTICS -> DiagnosticsContent(
                                         diagnostics = diagnostics,
                                         onDiagnosticClick = onDiagnosticClick,

@@ -103,8 +103,8 @@ dependencyResolutionManagement {
 ## 版本说明
 #### [点我查看版本说明](https://github.com/gyf-dev/ImmersionBar/wiki)
 
-## 下载demo 
-#### [点我下载immersionBar-3.2.2.apk](https://github.com/gyf-dev/ImmersionBar/blob/master/apk/immersionbar-3.2.2.apk)
+## 下载 demo
+本仓库不保留预编译 demo APK；如需体验，请在 `immersionbar-sample` 中自行构建。
 
 ## 关于全面屏与刘海
 #### 关于全面屏

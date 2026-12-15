@@ -12,20 +12,28 @@ import java.util.concurrent.TimeUnit
 enum class DebugBackend { NATIVE, PROOT }
 
 internal object NativeDebuggerFactory {
-    fun create(context: Context, toolchainId: String?): LldbDebugger {
-        val bin = AndroidNativeToolchainManager(context).getBinDir(toolchainId)
+    suspend fun create(context: Context, toolchainId: String?): LldbDebugger {
+        val toolchainBin = AndroidNativeToolchainManager(context).getBinDir(toolchainId)
+        val bin = BundledNativeDebugger.resolve(context)
         val lldb = File(bin, "lldb")
         val server = File(bin, "lldb-server")
         check(lldb.isFile && server.isFile) { Strings.debug_error_native_lldb_unavailable.strOr(context) }
-        return LldbDebugger(lldb.absolutePath) { command, directory, extraEnv ->
+        return LldbDebugger(lldb.absolutePath, setupCommands = listOf("settings set target.disable-aslr false")) { command, directory, extraEnv ->
             val process = NativeExecutableRunner.createProcessBuilder(
                 executable = command.first(), args = command.drop(1), workingDir = File(directory),
                 nativeLibDir = context.applicationInfo.nativeLibraryDir,
-                toolchainBinDir = bin.absolutePath, tmpDir = context.cacheDir.absolutePath,
+                toolchainBinDir = toolchainBin.absolutePath, tmpDir = context.cacheDir.absolutePath,
                 homeDir = context.filesDir.absolutePath, tinaExecContext = context,
             ).apply {
                 environment().putAll(extraEnv)
                 environment()["LLDB_DEBUGSERVER_PATH"] = server.absolutePath
+                environment()["TINAIDE_LLDB_LINKER64"] = if (NativeExecutableRunner.shouldPreferLinker64()) "1" else "0"
+                environment()["TINAIDE_LLDB_PIPE_MODE"] = "1"
+                environment()["LD_LIBRARY_PATH"] = listOf(
+                    File(bin.parentFile, "lib").absolutePath,
+                    File(toolchainBin.parentFile, "lib").absolutePath,
+                    environment()["LD_LIBRARY_PATH"].orEmpty(),
+                ).filter { it.isNotBlank() }.distinct().joinToString(":")
             }.start()
             object : InteractiveProcess {
                 override val stdin get() = process.outputStream

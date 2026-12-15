@@ -1,0 +1,147 @@
+{
+  "date": "2026-12-12",
+  "changeset": "22b1040ba03fb897fd051e1d75d81b3ab2c7a0d4",
+  "nativeSourceCommit": "40f96e8822965cfc8f01a5da08bbfb214a0d1e28",
+  "runtimeArchives": {
+    "arm64-v8a": "9deb93b2d9c8139709cc615b57aac7e74dc725afbe843a089d361f3b1d306f12",
+    "x86_64": "5a910b076ac695ca315621e55e619a78d4c7e14520f74a3327cf09f9a6401175"
+  },
+  "physicalInstallation": {
+    "model": "PMS110",
+    "package": "com.wuxianggujun.tinaide",
+    "versionName": "0.19.15",
+    "versionCode": 19172,
+    "variant": "arm64Debug",
+    "lastUpdateTimeAsiaShanghai": "2026-12-12T21:16:48+08:00",
+    "apkBytes": 387952782,
+    "apkSha256": "c908ad9076a47d1f50116f9bad7336fa62641af048ab3ef3a2d2dde064751faa",
+    "signingCertificateSha256": "e1ef5c24ca8349376e6f3ebf0d9b93a7c44c20d7bb9ae2144f053abb649fd45c",
+    "installMode": "adb install -r; existing application data retained",
+    "recordAudioGrantedAfterInstall": false,
+    "activityStartedByValidation": false
+  },
+  "observations": [
+    {
+      "localEvidence": "native-debugger-smoke-f5ee4933e67544dcba647743d329e6cb",
+      "deviceType": "emulator",
+      "androidBuild": "sdk_gphone16k_x86_64",
+      "nativeSourceCommit": "c0d3efbfbffc6830380b74bdff2f2c48514c167e",
+      "runtimeArchiveSha256": "e6cba087ae17217431d582a9c078dd2587fc5c2a6591152eb91fcade51ffb998",
+      "language": "C",
+      "abi": "x86_64",
+      "api": "35",
+      "pageSize": "16384",
+      "nativePreload": true,
+      "verified": [
+        "main breakpoint",
+        "source breakpoint",
+        "variables",
+        "backtrace",
+        "next",
+        "step",
+        "finish",
+        "expression",
+        "arguments/environment/UTF-8",
+        "SIGINT pause",
+        "kill",
+        "restart",
+        "exit"
+      ]
+    },
+    {
+      "localEvidence": "native-debugger-smoke-a4fe2f61dcb440b89f13adc356144650",
+      "deviceType": "emulator",
+      "androidBuild": "sdk_gphone16k_x86_64",
+      "nativeSourceCommit": "c0d3efbfbffc6830380b74bdff2f2c48514c167e",
+      "runtimeArchiveSha256": "e6cba087ae17217431d582a9c078dd2587fc5c2a6591152eb91fcade51ffb998",
+      "abi": "x86_64",
+      "language": "C++",
+      "api": "35",
+      "pageSize": "16384",
+      "nativePreload": true,
+      "verified": [
+        "main breakpoint",
+        "source breakpoint",
+        "variables",
+        "backtrace",
+        "next",
+        "step",
+        "finish",
+        "expression",
+        "arguments/environment/UTF-8",
+        "SIGINT pause",
+        "kill",
+        "restart",
+        "exit"
+      ]
+    },
+    {
+      "localEvidence": "native-debugger-smoke-03ee4a8410874efe99d06f0a308dc308",
+      "deviceType": "physical",
+      "model": "PMS110",
+      "runtimeArchiveSha256": "9deb93b2d9c8139709cc615b57aac7e74dc725afbe843a089d361f3b1d306f12",
+      "language": "C",
+      "abi": "arm64-v8a",
+      "api": "37",
+      "pageSize": "4096",
+      "nativePreload": true,
+      "verified": [
+        "main breakpoint",
+        "source breakpoint",
+        "variables",
+        "backtrace",
+        "next",
+        "step",
+        "finish",
+        "expression",
+        "arguments/environment/UTF-8",
+        "SIGINT pause",
+        "kill",
+        "restart",
+        "exit"
+      ]
+    },
+    {
+      "localEvidence": "native-debugger-smoke-0be3ae8197524564a546352dbf07e9b9",
+      "deviceType": "physical",
+      "model": "PMS110",
+      "runtimeArchiveSha256": "9deb93b2d9c8139709cc615b57aac7e74dc725afbe843a089d361f3b1d306f12",
+      "language": "C++",
+      "abi": "arm64-v8a",
+      "api": "37",
+      "pageSize": "4096",
+      "nativePreload": true,
+      "verified": [
+        "main breakpoint",
+        "source breakpoint",
+        "variables",
+        "backtrace",
+        "next",
+        "step",
+        "finish",
+        "expression",
+        "arguments/environment/UTF-8",
+        "SIGINT pause",
+        "kill",
+        "restart",
+        "exit"
+      ]
+    }
+  ],
+  "appSessionValidation": {
+    "x86_64Api35": {
+      "nativeDebugSession": "PASS",
+      "runtimeArchiveSha256": "5a910b076ac695ca315621e55e619a78d4c7e14520f74a3327cf09f9a6401175",
+      "vcpkgBundledRuntime": "PROCESS_CRASHED; root cause unconfirmed",
+      "combinedRunner": "NOT_PASSED"
+    },
+    "arm64Api37": {
+      "instrumentation": "NOT_RUN; additional test package installation intercepted by device system and withdrawn",
+      "mainIdeInstalled": true,
+      "installedBaseApkHashMatchesDeliveredApk": true,
+      "additionalTestPackageInstalled": false,
+      "vcpkgAppProcessProbe": "NOT_PASSED; process killed before prepare"
+    }
+  },
+  "physicalDeviceVerified": true
+}

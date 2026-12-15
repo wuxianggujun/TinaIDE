@@ -1,5 +1,6 @@
 app/src/main/assets/proot/**/*.tar.gz filter=lfs diff=lfs merge=lfs -text
 app/src/**/assets/tina-toolchain/*.tar.xz filter=lfs diff=lfs merge=lfs -text
+app/src/**/assets/native-debugger/*.tar.xz filter=lfs diff=lfs merge=lfs -text
 
 # Ensure bash scripts/patches stay LF for Docker/Linux.
 *.sh text eol=lf
@@ -21,6 +22,7 @@ app/src/*/assets/vcpkg/*.json text eol=lf
 app/src/*/assets/vcpkg/*.txt text eol=lf
 core/packages/src/main/assets/vcpkg/*.json text eol=lf
 core/packages/src/main/assets/vcpkg/*.txt text eol=lf
+core/packages/src/main/assets/vcpkg/*.tar_gz -text
 
 # Preserve bundled third-party license text, including upstream trailing spaces.
 core/packages/src/main/assets/vcpkg/helpers-NOTICE.txt text eol=lf whitespace=-blank-at-eol,-blank-at-eof

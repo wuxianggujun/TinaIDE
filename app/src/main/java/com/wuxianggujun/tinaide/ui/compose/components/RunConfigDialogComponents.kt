@@ -3,7 +3,6 @@ package com.wuxianggujun.tinaide.ui.compose.components
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -457,9 +456,10 @@ fun RunConfigSelector(
             .fillMaxWidth(),
         contentAlignment = Alignment.CenterEnd,
     ) {
-        val showConfigSegment =
-            maxWidth >= RunConfigActionSize + RunConfigDividerThickness +
-            RunConfigCompactSegmentMinWidth
+        val actionsWidth = RunConfigActionSize + actionSegmentWidth * (inlineActionCount - 1).toFloat()
+        val inlineFits = maxWidth >= actionsWidth
+        val visibleActionsWidth = if (inlineFits) actionsWidth else RunConfigActionSize
+        val showConfigSegment = maxWidth >= visibleActionsWidth + RunConfigDividerThickness + RunConfigCompactSegmentMinWidth
 
         // 配置 + Run（可选内联 Build/Debug，默认关闭以保持顶栏简洁）
         TinaOverlayPanelSurface(
@@ -472,7 +472,7 @@ fun RunConfigSelector(
                     .fillMaxWidth()
                     .height(RunConfigActionSize)
             } else {
-                Modifier.size(RunConfigActionSize)
+                Modifier.width(visibleActionsWidth).height(RunConfigActionSize)
             },
         ) {
             Row(
@@ -535,7 +535,7 @@ fun RunConfigSelector(
                     onStop = onStop,
                 )
 
-                if (showInlineBuild) {
+                if (inlineFits && showInlineBuild) {
                     VerticalDivider(
                         modifier = Modifier.height(20.dp),
                         thickness = RunConfigDividerThickness,
@@ -560,7 +560,7 @@ fun RunConfigSelector(
                     }
                 }
 
-                if (showInlineDebug) {
+                if (inlineFits && showInlineDebug) {
                     VerticalDivider(
                         modifier = Modifier.height(20.dp),
                         thickness = RunConfigDividerThickness,
@@ -722,7 +722,6 @@ internal fun RunActionButton(
     onStop: () -> Unit = {},
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
-    val interactionSource = remember { MutableInteractionSource() }
     val actionLabel = stringResource(if (isRunning) Strings.content_desc_stop else Strings.action_run)
     val actionEnabled = enabled || isRunning
 
@@ -735,15 +734,21 @@ internal fun RunActionButton(
     Box(
         modifier = Modifier.size(RunConfigActionSize)
     ) {
-        TinaPanelSegmentButton(
-            onClick = {},
-            enabled = actionEnabled,
-            modifier = Modifier.matchParentSize(),
-            contentPadding = PaddingValues(0.dp)
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .semantics { contentDescription = actionLabel }
+                .combinedClickable(
+                    enabled = actionEnabled,
+                    role = Role.Button,
+                    onClick = { if (isRunning) onStop() else onRun() },
+                    onLongClick = if (isRunning) null else ({ menuExpanded = true }),
+                ),
+            contentAlignment = Alignment.Center,
         ) {
             Icon(
                 imageVector = if (isRunning) Icons.Default.Stop else Icons.Default.PlayArrow,
-                contentDescription = actionLabel,
+                contentDescription = null,
                 tint = when {
                     isRunning -> MaterialTheme.colorScheme.error
                     enabled -> runTint
@@ -752,21 +757,6 @@ internal fun RunActionButton(
                 modifier = Modifier.size(22.dp)
             )
         }
-        Box(
-            modifier = Modifier
-                .matchParentSize()
-                // 覆盖层接管了点击，必须自带语义标签；否则无障碍与 UI 自动化
-                // 只能看到一个无名可点区域（NAF），下层 Icon 的描述被完全遮挡。
-                .semantics { contentDescription = actionLabel }
-                .combinedClickable(
-                    enabled = actionEnabled,
-                    role = Role.Button,
-                    interactionSource = interactionSource,
-                    indication = null,
-                    onClick = { if (isRunning) onStop() else onRun() },
-                    onLongClick = if (isRunning) null else ({ menuExpanded = true }),
-                )
-        )
         RunMenu(
             expanded = menuExpanded,
             onDismiss = { menuExpanded = false },

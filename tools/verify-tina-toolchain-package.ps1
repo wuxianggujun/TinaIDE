@@ -427,9 +427,15 @@ if ($script:Failures.Count -eq 0 -and $props.ContainsKey("tools") -and -not $pro
     } else {
         Write-Ok "tools layer sha256 matches: $toolsName"
         $toolsEntries = Invoke-TarList $toolsPath
-        foreach ($tool in @("cmake", "ctest", "cpack")) {
+        $requiredTools = @("cmake", "ctest", "cpack", "ninja", "make")
+        foreach ($tool in $requiredTools) {
             if (-not (Test-EntryExact $toolsEntries "$root/bin/$tool")) {
                 Add-Failure "tools layer missing: $root/bin/$tool"
+            }
+        }
+        foreach ($tool in @("ninja", "make")) {
+            if (-not (Test-EntryExact $toolsEntries "$root/share/licenses/$tool/COPYING")) {
+                Add-Failure "tools layer missing license for $tool"
             }
         }
         if ($props.ContainsKey("cmakeVersion")) {
@@ -448,7 +454,7 @@ if ($script:Failures.Count -eq 0 -and $props.ContainsKey("tools") -and -not $pro
             }
         }
         $toolsSizes = Get-TarEntrySizeMap $toolsPath
-        foreach ($tool in @("cmake", "ctest", "cpack")) {
+        foreach ($tool in $requiredTools) {
             $entry = "$root/bin/$tool"
             if (-not $toolsSizes.ContainsKey($entry) -or $toolsSizes[$entry] -gt 40MB) {
                 Add-Failure "tools layer binary missing size or exceeds strip guard: $entry"

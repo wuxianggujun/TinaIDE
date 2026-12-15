@@ -1,0 +1,45 @@
+package com.wuxianggujun.tinaide.core.debug
+
+import com.google.common.truth.Truth.assertThat
+import kotlinx.coroutines.runBlocking
+import org.junit.Test
+
+class LldbBreakpointsTest {
+    @Test fun unchangedPointsKeepTheirIdsAndCounters() = runBlocking {
+        val store = BreakpointStore()
+        val first = store.add("src/中文 main.cpp", 4)
+        store.configure(first.id, "x > 2", 3)
+        val points = LldbBreakpoints()
+        points.sync(store) { command ->
+            if (command == "breakpoint list") return@sync "No breakpoints currently set."
+            assertThat(command).isEqualTo("""breakpoint set --file "src/中文 main.cpp" --line 5 --condition "x > 2" --ignore-count 3""")
+            "Breakpoint 3: where = app, address = 0xab"
+        }
+        val second = store.add("b.cpp", 0)
+        points.sync(store) { command ->
+            assertThat(command).contains("b.cpp")
+            "Breakpoint 4: no locations (pending)."
+        }
+        assertThat(store.getAt(second.file, 0)?.verified).isFalse()
+        points.refreshCounts(store) {
+            "3: file = 'main.cpp', locations = 1, resolved = 1, hit count = 12\n" +
+                "  3.1: address = 0x12, hit count = 1\n4: locations = 0 (pending), hit count = 0"
+        }
+        assertThat(store.getAt(first.file, first.line)?.hitCount).isEqualTo(12)
+        store.toggleEnabled(second.id)
+        points.sync(store) { command ->
+            assertThat(command).isEqualTo("breakpoint delete 4")
+            "1 breakpoints deleted."
+        }
+        assertThat(store.getAt(first.file, first.line)?.hitCount).isEqualTo(12)
+        store.configure(first.id, null, 0)
+        assertThat(store.getAt(first.file, first.line)).isEqualTo(first)
+    }
+
+    @Test fun expressionsAreSingleLineAndBounded() {
+        assertThat(isValidDebugExpression("v[0] + 1")).isTrue()
+        for (invalid in listOf("", "  ", "x\nnext", "x\r", "x\u0000", "x".repeat(513), "\u0060x\u0060")) {
+            assertThat(isValidDebugExpression(invalid)).isFalse()
+        }
+    }
+}

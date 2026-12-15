@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 import sys
+from itertools import chain
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
@@ -21,6 +22,11 @@ CURRENT_FACT_DOCUMENTS = (
     "docs/toolchain-build-guide.md",
     "docs/proguard-rules-reference.md",
     "docs/guides/MT-Data-Files-Provider.md",
+    "docs/guides/File-Viewer-Guide.md",
+    "docs/guides/Native-Debug-Walkthrough.md",
+    "docs/examples/android-cmake-debug/README.md",
+    "docs/vcpkg.md",
+    "core/linux-desktop/README.md",
 )
 
 HELP_ASSET_DIRECTORY = "feature/help/src/main/assets/help"
@@ -46,6 +52,9 @@ REGISTRY_PATHS = (
 FENCED_CODE_PATTERN = re.compile(r"```.*?```|~~~.*?~~~", re.DOTALL)
 INLINE_CODE_PATTERN = re.compile(r"`[^`\n]+`")
 MARKDOWN_LINK_PATTERN = re.compile(r"!?\[[^\]]*]\(([^)]+)\)")
+HTML_IMAGE_PATTERN = re.compile(
+    r"""<img\b[^>]*?\s+src\s*=\s*(["'])(.*?)\1""", re.IGNORECASE | re.DOTALL
+)
 HELP_FILE_PATTERN = re.compile(r'fileName\s*=\s*"([^"]+\.md)"')
 SDK_ASSIGNMENT_PATTERN = re.compile(r"\b(compileSdk|minSdk|targetSdk)\s*=\s*(\d+)")
 SDK_DOCUMENT_PATTERN = re.compile(r"\b(compileSdk|minSdk|targetSdk)\s*[:=]\s*(\d+)")
@@ -96,8 +105,12 @@ def check_markdown_links(root: Path) -> list[str]:
 
         content = document.read_text(encoding="utf-8")
         searchable = INLINE_CODE_PATTERN.sub("", FENCED_CODE_PATTERN.sub("", content))
-        for match in MARKDOWN_LINK_PATTERN.finditer(searchable):
-            target = markdown_target(match.group(1))
+        links = (
+            markdown_target(value)
+            for value in MARKDOWN_LINK_PATTERN.findall(searchable)
+        )
+        images = (match.group(2).strip() for match in HTML_IMAGE_PATTERN.finditer(searchable))
+        for target in chain(links, images):
             if not target or target.startswith("#"):
                 continue
 
@@ -135,6 +148,7 @@ def check_inline_repository_paths(root: Path) -> list[str]:
     for relative_path in CURRENT_FACT_DOCUMENTS:
         document = root / relative_path
         if not document.is_file():
+            failures.append(f"missing current fact document: {relative_path}")
             continue
         content = document.read_text(encoding="utf-8")
         for raw_path in INLINE_REPOSITORY_PATH_PATTERN.findall(content):
