@@ -259,6 +259,20 @@ class DebugViewModel(
         debugSessionService.continueExecution()
     }
 
+    fun runToCursor(file: File, line: Int) {
+        if (line < 0) return
+        val project = projectContext.getCurrentProject()?.rootPath ?: return
+        viewModelScope.launch {
+            projectJob?.join()
+            val storage = projectStorage ?: return@launch
+            if (storage.root.absolutePath != File(project).absolutePath) return@launch
+            val accepted = withContext(Dispatchers.IO) { storage.accepts(file) }
+            if (accepted && storage === projectStorage) {
+                debugSessionService.runToCursor(file.absolutePath, line)
+            }
+        }
+    }
+
     /**
      * 单步跳过
      */

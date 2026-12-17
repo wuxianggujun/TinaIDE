@@ -11,6 +11,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
@@ -36,6 +37,8 @@ fun DebugBar(
     onStepOut: () -> Unit,
     onPause: () -> Unit,
     onStop: () -> Unit,
+    onRunToCursor: () -> Unit = {},
+    canRunToCursor: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val isPaused = debugStatus == DebugStatus.PAUSED
@@ -103,6 +106,13 @@ fun DebugBar(
                 enabled = canStep,
                 imageVector = Icons.Default.ArrowUpward,
                 contentDescription = stringResource(Strings.content_desc_step_out)
+            )
+
+            DebugIconButton(
+                onClick = onRunToCursor,
+                enabled = canStep && canRunToCursor,
+                imageVector = Icons.Default.GpsFixed,
+                contentDescription = stringResource(Strings.content_desc_run_to_cursor)
             )
 
             DebugIconButton(

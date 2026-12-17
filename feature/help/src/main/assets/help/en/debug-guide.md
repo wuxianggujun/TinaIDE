@@ -18,6 +18,7 @@ At 600 dp or wider, choose **Settings → Appearance → Tablet sidebar position
 
 - Start and stop an LLDB session
 - Continue and pause
+- Run to cursor from the active source editor with a temporary one-shot breakpoint
 - Step over, into, and out
 - Refresh variables, call stacks, watches, and breakpoint hit counts while paused
 - Show LLDB output in the debugging console
@@ -46,7 +47,7 @@ Add a single-line expression such as `items[index]` under **Watch**. It is evalu
 3. Open the `.c` / `.cpp` file and tap a line number to add or remove a breakpoint.
 4. Tap the toolbar's debug icon. In a compact window, long-press Run and choose **Debug**. The action saves and builds the project before starting LLDB; the first session extracts the bundled debugger.
 5. Execution first stops at `main`. Choose **Continue** to reach your breakpoint, then inspect **Variables / Call stack / Console** in the debug panel.
-6. Use **Step over / Step into / Step out** to follow execution, and choose **Stop** when finished.
+6. Or place the caret on a source line and choose **Run to cursor** to stop there temporarily. Use **Step over / Step into / Step out** to follow execution, and choose **Stop** when finished.
 
 Debugging is most useful for unclear crashes, unexpected branches, incorrect state, and call-order problems.
 

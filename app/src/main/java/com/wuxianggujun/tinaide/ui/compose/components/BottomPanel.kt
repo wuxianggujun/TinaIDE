@@ -252,6 +252,13 @@ fun BottomPanel(
                     onStepOut = { debugViewModel.stepOut() },
                     onPause = { debugViewModel.pauseExecution() },
                     onStop = { debugViewModel.stopSession() },
+                    onRunToCursor = {
+                        val file = editorContainerState.getActiveFileOrNull()
+                        val cursor = editorContainerState.getCursorPositionInActiveTab()
+                        if (file != null && cursor != null) debugViewModel.runToCursor(file, cursor.line)
+                    },
+                    canRunToCursor = activeTabHasCodeEditor &&
+                        editorContainerState.getCursorPositionInActiveTab() != null,
                     modifier = Modifier.fillMaxWidth()
                 )
             }

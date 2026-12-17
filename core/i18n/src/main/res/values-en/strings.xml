@@ -2750,7 +2750,9 @@ kept=%3$d bytes
   <string name="debug_error_start_failed">Start failed</string>
   <string name="debug_error_cannot_continue">Cannot continue: not paused</string>
   <string name="debug_error_cannot_step">Cannot step: not paused</string>
+  <string name="debug_error_cannot_run_to_cursor">Cannot run to cursor: target is not paused</string>
   <string name="debug_error_execute_failed">Execute failed: %1$s</string>
+  <string name="debug_error_run_to_cursor_failed">Run to cursor failed: %1$s</string>
   <string name="debug_error_step_out_no_return">Current frame has no return address (e.g. exit), cannot step out, changed to continue</string>
   <string name="debug_error_continue_failed">Continue failed: %1$s</string>
   <string name="debug_error_cannot_pause">Cannot pause: not running</string>
@@ -2759,6 +2761,7 @@ kept=%3$d bytes
   <string name="debug_error_not_paused">Not paused</string>
   <string name="debug_error_refresh_state_failed">Refresh debug state failed: %1$s</string>
   <string name="debug_error_set_breakpoint_failed">Set breakpoint failed: %1$s</string>
+  <string name="debug_error_run_to_cursor_no_location">The cursor line has no executable code location</string>
   <string name="debug_session_ended_exit">Program exited, return code: %1$d</string>
 
   <!-- Toolchain Packages -->
@@ -3208,6 +3211,7 @@ kept=%3$d bytes
   <string name="content_desc_add_file">Add file</string>
   <string name="content_desc_close_panel">Close bottom panel</string>
   <string name="content_desc_continue">Continue</string>
+  <string name="content_desc_run_to_cursor">Run to cursor</string>
   <string name="content_desc_discard_changes">Discard changes</string>
   <string name="content_desc_emoji">Emoji</string>
   <string name="content_desc_expand_fullscreen">Expand to fullscreen</string>

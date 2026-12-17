@@ -65,6 +65,9 @@ internal fun MainActivityTopBarHost(
     val recentCommandIds by commandStore.recentCommandIdsFlow.collectAsStateWithLifecycle()
     val canPackageApk = resolveCanPackageApk(buildUiState)
     val activeFile = editorContainerState.getActiveFileOrNull()
+    val activeCursor = editorContainerState.getCursorPositionInActiveTab()
+    val canRunToCursor = activeFile != null && activeCursor != null &&
+        editorContainerState.activeTabHasAttachedCodeEditor()
     val isBasicLspNavigationAvailable = activeFile?.let(editorContainerState::supportsBasicLspNavigation) == true
     val isAdvancedLspNavigationAvailable = activeFile?.let(editorContainerState::supportsAdvancedLspNavigation) == true
     val isCallHierarchyIncomingAvailable = editorContainerState.supportsActiveCallHierarchyIncoming()
@@ -139,6 +142,12 @@ internal fun MainActivityTopBarHost(
         canRedo = canRedo,
         isDebugActive = isDebugActive,
         debugStatus = debugStatus,
+        canRunToCursor = canRunToCursor,
+        onRunToCursor = {
+            val file = editorContainerState.getActiveFileOrNull()
+            val cursor = editorContainerState.getCursorPositionInActiveTab()
+            if (file != null && cursor != null) debugViewModel.runToCursor(file, cursor.line)
+        },
         runConfigManager = buildUiState.runConfigManager,
         isRunConfigLoading = buildUiState.isRunConfigLoading,
         onRunConfigManagerChange = { updated ->

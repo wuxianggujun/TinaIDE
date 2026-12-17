@@ -5,6 +5,13 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Test
 
 class LldbBreakpointsTest {
+    @Test fun temporaryBreakpointIsOneShotAndUsesOneBasedLines() {
+        assertThat(temporaryBreakpointCommand("""src/中文 "main".cpp""", 0))
+            .isEqualTo("""breakpoint set --file "src/中文 \"main\".cpp" --line 1 --one-shot true""")
+        assertThat(parseCreatedBreakpointId("Breakpoint 12: where = app, address = 0xab")).isEqualTo(12L)
+        assertThat(isBreakpointResolved("Breakpoint 12: no locations (pending).")).isFalse()
+    }
+
     @Test fun unchangedPointsKeepTheirIdsAndCounters() = runBlocking {
         val store = BreakpointStore()
         val first = store.add("src/中文 main.cpp", 4)

@@ -6,6 +6,7 @@ import com.wuxianggujun.tinaide.core.i18n.strOr
 import com.wuxianggujun.tinaide.core.proot.PRootEnvironment
 import com.wuxianggujun.tinaide.core.proot.ToolchainPathResolver
 import java.io.File
+import java.io.IOException
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
@@ -77,6 +78,7 @@ class DebugSessionService internal constructor(
     private var isFirstStop: Boolean = true
 
     @Volatile private var sessionBreakpoints = LldbBreakpoints()
+    @Volatile private var runToCursorBreakpointId: Long? = null
     @Volatile private var stateRefreshMutex = Mutex()
     private val outputBufferLock = Any()
     private var outputBuffer = StringBuilder()
@@ -238,6 +240,54 @@ class DebugSessionService internal constructor(
             command = "continue",
             timeoutMs = 300_000
         )
+    }
+
+    /** Continue until the active source location, using a temporary one-shot LLDB breakpoint. */
+    fun runToCursor(file: String, line: Int) {
+        val current = _state.value
+        if (current !is DebugState.Paused) {
+            _events.tryEmit(DebugEvent.Error(Strings.debug_error_cannot_run_to_cursor.strOr(context)))
+            return
+        }
+        val command = runCatching { temporaryBreakpointCommand(file, line) }.getOrElse { error ->
+            _events.tryEmit(
+                DebugEvent.Error(Strings.debug_error_run_to_cursor_failed.strOr(context, error.message.orEmpty()))
+            )
+            return
+        }
+        scope.launch {
+            if (sessionId != current.sessionId) return@launch
+            val dbg = debugger ?: return@launch
+            val previousState = current
+            if (!prepareToResume(current)) return@launch
+
+            var temporaryId: Long? = null
+            try {
+                val setOutput = dbg.sendCommand(command, timeoutMs = 10_000).getOrThrow()
+                parseFirstError(setOutput)?.let { throw IOException(it) }
+                temporaryId = parseCreatedBreakpointId(setOutput)
+                    ?: throw IOException(setOutput.trim().ifBlank { "LLDB did not return a breakpoint id" })
+                if (!isBreakpointResolved(setOutput)) {
+                    throw IOException(Strings.debug_error_run_to_cursor_no_location.strOr(context))
+                }
+                if (sessionId != current.sessionId || debugger !== dbg) return@launch
+                runToCursorBreakpointId = temporaryId
+
+                val continueOutput = dbg.sendCommand("continue", timeoutMs = 300_000).getOrThrow()
+                if (sessionId != current.sessionId || debugger !== dbg) return@launch
+                parseFirstError(continueOutput)?.let { throw IOException(it) }
+            } catch (error: Throwable) {
+                if (error is CancellationException) throw error
+                if (sessionId != current.sessionId || debugger !== dbg) return@launch
+                temporaryId?.let { removeTemporaryBreakpoint(current.sessionId, dbg, it) }
+                if (_state.value is DebugState.Running) _state.value = previousState
+                _events.emit(
+                    DebugEvent.Error(
+                        Strings.debug_error_run_to_cursor_failed.strOr(context, error.message.orEmpty())
+                    )
+                )
+            }
+        }
     }
 
     fun stepOver() {
@@ -564,6 +614,17 @@ class DebugSessionService internal constructor(
         }
     }
 
+    private suspend fun removeTemporaryBreakpoint(sid: String, dbg: PRootDebugger, id: Long) {
+        if (runToCursorBreakpointId == id) runToCursorBreakpointId = null
+        if (sessionId != sid || debugger !== dbg) return
+        try {
+            dbg.sendCommand("breakpoint delete $id", timeoutMs = 10_000).getOrThrow()
+        } catch (error: Throwable) {
+            if (error is CancellationException) throw error
+            // LLDB removes one-shot breakpoints itself when they stop execution at the requested line.
+        }
+    }
+
     private fun parsePauseReason(output: String): PauseReason {
         if (isFirstStop) return PauseReason.ENTRY
         val lower = output.lowercase()
@@ -685,6 +746,9 @@ class DebugSessionService internal constructor(
     private suspend fun handleStopped(outputSnapshot: String, sid: String, marker: Long) {
         stateRefreshMutex.withLock {
             if (sessionId != sid) return
+            val temporaryId = runToCursorBreakpointId
+            val dbg = debugger
+            if (temporaryId != null && dbg != null) removeTemporaryBreakpoint(sid, dbg, temporaryId)
             val reason = parsePauseReason(outputSnapshot)
             val location = parseLocation(outputSnapshot)
             _callStack.value = emptyList()
@@ -718,6 +782,7 @@ class DebugSessionService internal constructor(
 
     private fun cleanupSession() {
         sessionId = null
+        runToCursorBreakpointId = null
         _breakpointSyncPending.value = false
         breakpointStore.clearVerification()
         targetPid = null

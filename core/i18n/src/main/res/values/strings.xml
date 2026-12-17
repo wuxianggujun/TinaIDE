@@ -2766,6 +2766,7 @@
   <string name="content_desc_step_over">单步跳过</string>
   <string name="content_desc_step_into">单步进入</string>
   <string name="content_desc_step_out">单步跳出</string>
+  <string name="content_desc_run_to_cursor">运行到光标</string>
 
   <!-- CodeActionsMenu -->
   <string name="code_actions_title">代码操作</string>
@@ -3978,7 +3979,9 @@ kept=%3$d bytes
   <string name="debug_error_start_failed">启动失败</string>
   <string name="debug_error_cannot_continue">无法继续：当前未暂停</string>
   <string name="debug_error_cannot_step">无法单步：当前未暂停</string>
+  <string name="debug_error_cannot_run_to_cursor">无法运行到光标：目标当前未暂停</string>
   <string name="debug_error_execute_failed">执行失败: %1$s</string>
+  <string name="debug_error_run_to_cursor_failed">运行到光标失败: %1$s</string>
   <string name="debug_error_step_out_no_return">当前停在无可用返回地址的帧（如 exit），无法 step out，已改为 continue</string>
   <string name="debug_error_continue_failed">继续执行失败: %1$s</string>
   <string name="debug_error_cannot_pause">无法暂停：当前未运行</string>
@@ -3987,6 +3990,7 @@ kept=%3$d bytes
   <string name="debug_error_not_paused">当前未暂停</string>
   <string name="debug_error_refresh_state_failed">刷新调试状态失败: %1$s</string>
   <string name="debug_error_set_breakpoint_failed">设置断点失败: %1$s</string>
+  <string name="debug_error_run_to_cursor_no_location">光标所在行没有可执行代码位置</string>
   <string name="debug_session_ended_exit">程序退出，返回码: %1$d</string>
 
   <!-- Toolchain Packages -->

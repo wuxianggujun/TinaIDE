@@ -18,6 +18,14 @@ internal fun Breakpoint.setCommand(): String = buildString {
     if (ignoreCount > 0) append(" --ignore-count ").append(ignoreCount)
 }
 
+internal fun temporaryBreakpointCommand(file: String, line: Int): String =
+    Breakpoint(id = 0, file = file, line = line).setCommand() + " --one-shot true"
+
+internal fun parseCreatedBreakpointId(output: String): Long? =
+    createdId.find(output)?.groupValues?.get(1)?.toLongOrNull()
+
+internal fun isBreakpointResolved(output: String): Boolean = !unresolved.containsMatchIn(output)
+
 /** LLDB assigns its own ids. Keep unchanged breakpoints installed so their counters survive edits. */
 internal class LldbBreakpoints {
     private val installed = mutableMapOf<Breakpoint, Long>()
@@ -43,10 +51,10 @@ internal class LldbBreakpoints {
         }
         for (point in enabled - installed.keys) {
             val output = command(point.setCommand())
-            val id = createdId.find(output)?.groupValues?.get(1)?.toLongOrNull()
+            val id = parseCreatedBreakpointId(output)
                 ?: error(output.trim().ifBlank { "LLDB did not return a breakpoint id" })
             installed[point] = id
-            store.updateRuntime(point, verified = !unresolved.containsMatchIn(output), hitCount = 0)
+            store.updateRuntime(point, verified = isBreakpointResolved(output), hitCount = 0)
         }
     }
 
