@@ -55,7 +55,7 @@ import com.wuxianggujun.tinaide.core.editorview.EditorCompletionKind
 import com.wuxianggujun.tinaide.core.editorview.EditorCompletionTextEdit
 import com.wuxianggujun.tinaide.core.editorview.EditorDiagnostic
 import com.wuxianggujun.tinaide.core.editorview.EditorRenderPerformanceSnapshot
-import com.wuxianggujun.tinaide.core.editorview.EditorState
+import com.wuxianggujun.tinaide.core.editorview.BreakpointAppearance
 import com.wuxianggujun.tinaide.core.editorview.GutterDecoration
 import com.wuxianggujun.tinaide.core.editorview.TinaEditor
 import com.wuxianggujun.tinaide.core.font.AppFontManager
@@ -66,7 +66,6 @@ import com.wuxianggujun.tinaide.core.i18n.strOr
 import com.wuxianggujun.tinaide.core.lang.CxxFileSupport
 import com.wuxianggujun.tinaide.core.lsp.Diagnostic
 import com.wuxianggujun.tinaide.core.textengine.Position
-import com.wuxianggujun.tinaide.core.textengine.RopeTextBuffer
 import com.wuxianggujun.tinaide.core.textengine.TextChange
 import com.wuxianggujun.tinaide.core.textengine.TextChangeListener
 import com.wuxianggujun.tinaide.core.treesitter.TreeSitterHighlighter
@@ -421,6 +420,7 @@ fun TinaCodeEditorPage(
                 editorState = editorState,
                 textSnapshot = textSnapshot
             ) { _, _, documentVersion, change ->
+                if (change.lineDelta != 0) debugViewModel.onSourceEdited(tab.file, change)
                 state.notifyTinaTextChanged(tab.id, change, documentVersion)
             }
         }
@@ -563,28 +563,13 @@ fun TinaCodeEditorPage(
         }
     }
 
-    DisposableEffect(tab.id, editorState, buffer, debugViewModel, tab.file) {
+    DisposableEffect(tab.id, editorState, debugViewModel, tab.file) {
         val stateBinding = runtime.getOrCreateStateBinding(GUTTER_EDITOR_STATE_BINDING_KEY) {
-            val toggleBreakpoint: (Int) -> Unit = { requestedLine ->
+            breakpointGutterBinding(editorState) { line ->
                 if (tab.file.extension.lowercase() in breakpointSupportedExtensions) {
-                    val targetLine = resolveMarkerLine(buffer, requestedLine)
-                    if (targetLine != null) {
-                        debugViewModel.toggleBreakpointAt(tab.file, targetLine)
-                    }
+                    debugViewModel.toggleBreakpointAt(tab.file, line)
                 }
             }
-            RuntimeEditorStateBinding(
-                onAttach = {
-                    editorState.onLineNumberTap = toggleBreakpoint
-                    editorState.onLineNumberLongPress = toggleBreakpoint
-                    editorState.onGutterFoldToggle = { line -> editorState.folding.toggleFoldAtLine(line) }
-                },
-                onDetach = {
-                    editorState.onLineNumberTap = null
-                    editorState.onLineNumberLongPress = null
-                    editorState.onGutterFoldToggle = null
-                }
-            )
         }
         runtime.acquireStateBinding(GUTTER_EDITOR_STATE_BINDING_KEY, stateBinding)
         onDispose {
@@ -602,10 +587,14 @@ fun TinaCodeEditorPage(
             val tabAbsolutePath = tab.file.absolutePath
             debugViewModel.breakpoints.collect { breakpoints ->
                 val lines = breakpoints.asSequence()
-                    .filter { it.enabled && it.file == tabAbsolutePath }
-                    .map { it.line }
-                    .filter { it >= 0 }
-                    .toSet()
+                    .filter { it.file == tabAbsolutePath && it.line >= 0 }
+                    .associate { bp ->
+                        bp.line to when {
+                            !bp.enabled -> BreakpointAppearance.DISABLED
+                            bp.verified -> BreakpointAppearance.SOLID
+                            else -> BreakpointAppearance.PENDING
+                        }
+                    }
                 applyBreakpoints(editorState, lines)
             }
         }

@@ -42,4 +42,17 @@ class LldbBreakpointsTest {
             assertThat(isValidDebugExpression(invalid)).isFalse()
         }
     }
+
+    @Test fun failedBreakpointCreationIsReportedAsSyncFailure() = runBlocking {
+        val store = BreakpointStore().apply { add("main.cpp", 0) }
+        val points = LldbBreakpoints()
+        val result = runCatching {
+            points.sync(store) { command ->
+                if (command == "breakpoint list") "No breakpoints currently set." else "error: invalid source location"
+            }
+        }
+
+        assertThat(result.isFailure).isTrue()
+        assertThat(result.exceptionOrNull()?.message).contains("invalid source location")
+    }
 }

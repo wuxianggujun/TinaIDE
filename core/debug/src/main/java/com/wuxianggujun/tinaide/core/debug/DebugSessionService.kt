@@ -64,6 +64,9 @@ class DebugSessionService internal constructor(
     private val _watches = MutableStateFlow<List<WatchExpression>>(emptyList())
     val watches = _watches.asStateFlow()
 
+    private val _breakpointSyncPending = MutableStateFlow(false)
+    val breakpointSyncPending: StateFlow<Boolean> = _breakpointSyncPending.asStateFlow()
+
     @Volatile private var debugger: PRootDebugger? = null
     private var outputJob: Job? = null
     private var failureJob: Job? = null
@@ -95,9 +98,12 @@ class DebugSessionService internal constructor(
                 .map { list -> list.map { it.configuration() } }
                 .distinctUntilChanged()
                 .collect {
-                    val stopped = _state.value as? DebugState.Paused ?: return@collect
-                    stateRefreshMutex.withLock {
-                        if (_state.value === stopped) syncBreakpoints(stopped.sessionId)
+                    when (val current = _state.value) {
+                        is DebugState.Paused -> stateRefreshMutex.withLock {
+                            if (_state.value === current) syncBreakpoints(current.sessionId)
+                        }
+                        is DebugState.Starting, is DebugState.Running -> _breakpointSyncPending.value = true
+                        else -> Unit
                     }
                 }
         }
@@ -133,6 +139,7 @@ class DebugSessionService internal constructor(
         // A closing debugger can still have in-flight commands. Never queue its successor behind them.
         stateRefreshMutex = Mutex()
         sessionBreakpoints = LldbBreakpoints()
+        _breakpointSyncPending.value = true
         sessionId = newSessionId
         activeBackend = backend
         isFirstStop = true
@@ -188,7 +195,10 @@ class DebugSessionService internal constructor(
             if (sessionId != newSessionId) return@withContext Result.failure(CancellationException("Session stopped"))
 
             breakpointStore.clearVerification()
-            stateRefreshMutex.withLock { syncBreakpoints(newSessionId) }
+            val breakpointsSynced = stateRefreshMutex.withLock {
+                syncBreakpoints(newSessionId, emitError = false)
+            }
+            check(breakpointsSynced) { Strings.debug_error_set_breakpoint_failed.strOr(context, "") }
             // 总是停在入口（main）：保证一定能进入暂停态，从而可查看变量/调用栈并进行单步调试
             dbg.sendCommand("breakpoint set --name main --one-shot true", timeoutMs = 10_000).getOrThrow()
 
@@ -442,12 +452,17 @@ class DebugSessionService internal constructor(
     }
 
     private suspend fun prepareToResume(stopped: DebugState.Paused): Boolean {
-        if (!_state.compareAndSet(stopped, runningState(stopped.sessionId))) return false
+        val resuming = runningState(stopped.sessionId)
+        if (!_state.compareAndSet(stopped, resuming)) return false
         clearWatchResults()
         // Flush breakpoint edits before resuming, even if the flow collector hasn't run yet.
-        stateRefreshMutex.withLock {
-            if (sessionId != stopped.sessionId) return false
+        val synchronized = stateRefreshMutex.withLock {
+            if (sessionId != stopped.sessionId) return@withLock false
             syncBreakpoints(stopped.sessionId)
+        }
+        if (!synchronized) {
+            _state.compareAndSet(resuming, stopped)
+            return false
         }
         return sessionId == stopped.sessionId && _state.value is DebugState.Running
     }
@@ -515,10 +530,14 @@ class DebugSessionService internal constructor(
         }
     }
 
-    private suspend fun syncBreakpoints(sid: String, refreshCounts: Boolean = false) {
-        val dbg = debugger ?: return
+    private suspend fun syncBreakpoints(
+        sid: String,
+        refreshCounts: Boolean = false,
+        emitError: Boolean = true,
+    ): Boolean {
+        val dbg = debugger ?: return false
         val points = sessionBreakpoints
-        if (sessionId != sid) return
+        if (sessionId != sid) return false
         suspend fun command(text: String): String {
             val result = dbg.sendCommand(text, timeoutMs = 10_000).getOrThrow()
             check(debugger === dbg && sessionId == sid)
@@ -527,11 +546,21 @@ class DebugSessionService internal constructor(
         try {
             points.sync(breakpointStore, ::command)
             if (refreshCounts) points.refreshCounts(breakpointStore, ::command)
+            _breakpointSyncPending.value = false
+            return true
         } catch (error: Exception) {
             if (error is CancellationException) throw error
             if (sessionId == sid) {
-                _events.emit(DebugEvent.Error(Strings.debug_error_set_breakpoint_failed.strOr(context, error.message.orEmpty())))
+                _breakpointSyncPending.value = true
+                if (emitError) {
+                    _events.emit(
+                        DebugEvent.Error(
+                            Strings.debug_error_set_breakpoint_failed.strOr(context, error.message.orEmpty())
+                        )
+                    )
+                }
             }
+            return false
         }
     }
 
@@ -689,6 +718,7 @@ class DebugSessionService internal constructor(
 
     private fun cleanupSession() {
         sessionId = null
+        _breakpointSyncPending.value = false
         breakpointStore.clearVerification()
         targetPid = null
         val closed = debugger

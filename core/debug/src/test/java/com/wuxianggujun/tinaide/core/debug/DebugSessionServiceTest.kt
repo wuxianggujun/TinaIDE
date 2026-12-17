@@ -203,6 +203,67 @@ class DebugSessionServiceTest {
     }
 
     @Test
+    fun runningBreakpointEditsWaitForPauseAndThenSynchronize() = runBlocking {
+        val dialogue = Dialogue()
+        val store = BreakpointStore()
+        val service = DebugSessionService(
+            RuntimeEnvironment.getApplication(), mockk<PRootEnvironment>(relaxed = true), store,
+            debuggerFactory = { _, _ -> dialogue.debugger },
+        )
+        coEvery {
+            dialogue.debugger.sendCommand(match { it.startsWith("breakpoint set") }, any())
+        } returns Result.success("Breakpoint 8: where = main, address = 0x100")
+        try {
+            service.startSession("/main").getOrThrow()
+            awaitPaused(service)
+            service.continueExecution()
+            withTimeout(5_000) { service.state.first { it is DebugState.Running } }
+
+            store.add("/project/main.cpp", 12)
+            withTimeout(5_000) { service.breakpointSyncPending.first { it } }
+            coVerify(exactly = 0) {
+                dialogue.debugger.sendCommand(match { it.startsWith("breakpoint set --file") }, any())
+            }
+
+            dialogue.output.emit(LldbDebugger.OutputChunk("Process 42 stopped\n", false))
+            withTimeout(5_000) { service.breakpointSyncPending.first { !it } }
+            coVerify(atLeast = 1) {
+                dialogue.debugger.sendCommand("breakpoint set --file \"/project/main.cpp\" --line 13", any())
+            }
+        } finally {
+            service.close()
+        }
+    }
+
+    @Test
+    fun failedBreakpointSyncKeepsTargetPausedInsteadOfResuming() = runBlocking {
+        val dialogue = Dialogue()
+        val store = BreakpointStore()
+        val service = DebugSessionService(
+            RuntimeEnvironment.getApplication(), mockk<PRootEnvironment>(relaxed = true), store,
+            debuggerFactory = { _, _ -> dialogue.debugger },
+        )
+        coEvery {
+            dialogue.debugger.sendCommand(match { it.startsWith("breakpoint set") }, any())
+        } returns Result.success("error: invalid source location")
+        try {
+            service.startSession("/main").getOrThrow()
+            awaitPaused(service)
+            store.add("/project/main.cpp", 4)
+            withTimeout(5_000) { service.breakpointSyncPending.first { it } }
+
+            service.continueExecution()
+            delay(100)
+
+            assertThat(service.state.value).isInstanceOf(DebugState.Paused::class.java)
+            assertThat(service.breakpointSyncPending.value).isTrue()
+            coVerify(exactly = 0) { dialogue.debugger.sendCommand("continue", any()) }
+        } finally {
+            service.close()
+        }
+    }
+
+    @Test
     fun oldStepOutFailureCannotRestoreStateAfterRestart() = runBlocking {
         val first = Dialogue()
         val second = Dialogue()

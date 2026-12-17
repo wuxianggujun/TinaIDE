@@ -124,7 +124,13 @@ fun BottomPanel(
         activeTabSupportsEditorPerformancePanel = activeTabHasCodeEditor
     )
     val debugStatus = debugViewModel.debugStatus.collectAsStateWithLifecycleWhen(showDebugBarInBottom)
-    val breakpoints = debugViewModel.breakpoints.collectAsStateWithLifecycleWhen(isActive)
+    val breakpointListVisible = isActive || selectedBottomTab == BottomPanelTab.BREAKPOINTS
+    val breakpoints = debugViewModel.breakpoints.collectAsStateWithLifecycleWhen(breakpointListVisible)
+    val breakpointPersistenceEnabled = debugViewModel.breakpointPersistenceEnabled
+        .collectAsStateWithLifecycleWhen(breakpointListVisible)
+    val breakpointSyncPending = debugViewModel.breakpointSyncPending
+        .collectAsStateWithLifecycleWhen(breakpointListVisible)
+    val canPauseForBreakpointSync = debugViewModel.canPause.collectAsStateWithLifecycleWhen(breakpointListVisible)
     val variables = debugViewModel.variables.collectAsStateWithLifecycleWhen(isActive)
     val callStack = debugViewModel.callStack.collectAsStateWithLifecycleWhen(isActive)
     val endedSession by debugViewModel.endedSession.collectAsStateWithLifecycle()
@@ -279,6 +285,14 @@ fun BottomPanel(
                                 onConfigureBreakpoint = debugViewModel::configureBreakpoint,
                                 onBreakpointToggle = { id -> debugViewModel.toggleBreakpoint(id) },
                                 onBreakpointRemove = { id -> debugViewModel.removeBreakpoint(id) },
+                                onBreakpointClick = { breakpoint ->
+                                    navigateToSource(SourceLocation(breakpoint.file, breakpoint.line + 1))
+                                },
+                                breakpointPersistenceEnabled = breakpointPersistenceEnabled,
+                                onBreakpointPersistenceChange = debugViewModel::setBreakpointPersistenceEnabled,
+                                breakpointSyncPending = breakpointSyncPending,
+                                canPauseForBreakpointSync = canPauseForBreakpointSync,
+                                onPauseForBreakpointSync = debugViewModel::pauseAndSyncBreakpoints,
                                 onVariableClick = { variable ->
                                     selectedVariableForDetail = variable
                                     showVariableDetailDialog = true
@@ -391,6 +405,20 @@ fun BottomPanel(
                                         onRefresh = onGitRefresh,
                                         onBranchSelect = onGitBranchSelect,
                                         onCommitClick = onGitCommitClick
+                                    )
+                                    BottomPanelTab.BREAKPOINTS -> BreakpointsTabContent(
+                                        breakpoints = breakpoints,
+                                        onBreakpointToggle = debugViewModel::toggleBreakpoint,
+                                        onConfigureBreakpoint = debugViewModel::configureBreakpoint,
+                                        onBreakpointRemove = debugViewModel::removeBreakpoint,
+                                        onBreakpointClick = { breakpoint ->
+                                            navigateToSource(SourceLocation(breakpoint.file, breakpoint.line + 1))
+                                        },
+                                        persistenceEnabled = breakpointPersistenceEnabled,
+                                        onPersistenceChange = debugViewModel::setBreakpointPersistenceEnabled,
+                                        syncPending = breakpointSyncPending,
+                                        canPauseForSync = canPauseForBreakpointSync,
+                                        onPauseForSync = debugViewModel::pauseAndSyncBreakpoints,
                                     )
                                 }
                             }

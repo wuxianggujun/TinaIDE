@@ -16,6 +16,7 @@ enum class BottomPanelTab(@param:StringRes @get:StringRes val titleRes: Int) {
     BOOKMARKS(Strings.bottom_panel_bookmarks),
     PLUGINS(Strings.bottom_panel_plugins),
     GIT(Strings.bottom_panel_git),
+    BREAKPOINTS(Strings.debug_tab_breakpoints_label),
     DEBUG_CONSOLE(Strings.bottom_panel_debug_console),
 }
 
@@ -37,6 +38,7 @@ private val secondaryBottomPanelTabs = listOf(
     BottomPanelTab.SYMBOLS,
     BottomPanelTab.BOOKMARKS,
     BottomPanelTab.GIT,
+    BottomPanelTab.BREAKPOINTS,
 )
 
 // Current run modes surface output in Terminal or SDL. Keep RUN_OUTPUT in the

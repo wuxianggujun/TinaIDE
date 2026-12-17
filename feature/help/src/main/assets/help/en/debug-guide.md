@@ -27,9 +27,11 @@ A command timeout or unexpected stdout closure ends the session. Start debugging
 
 ## Breakpoints, frames and watches
 
-In **Breakpoints**, tap a row to enable or disable it. Use the pencil to set a condition such as `i == 5` or skip the first three hits by setting the ignore count to 3. Editing that breakpoint resets its count. Changes made while running are synchronized at the next pause. A pending breakpoint may have no matching executable line yet.
+In normal editing mode, open **Breakpoints** from the bottom panel's overflow menu. Debug mode also has a dedicated Breakpoints page. Tap a row to open its source, use the checkbox to enable or disable it, and use the pencil to set a condition such as `i == 5` or skip the first three hits by setting the ignore count to 3. Editing that breakpoint resets its count.
 
-The project remembers locations and enabled states. Conditions, ignore counts and watches last until you switch projects or close the workspace. While paused, select a frame under **Call stack** to inspect its source and variables. Tap the pause location to return to the current execution line.
+Breakpoints follow inserted and deleted source lines; breakpoints on deleted middle lines are removed. **Remember breakpoints between project sessions** is enabled by default and saves locations, enabled states, conditions, and ignore counts per project. Turning it off clears persisted breakpoints for that project and keeps them only in the current workspace. Watches are not persisted. Changes made while running show a pending-sync message and apply when the target pauses. Native debugging offers **Pause and apply**; with PRoot, wait for the program to pause or hit a breakpoint. A pending breakpoint may have no matching executable line yet.
+
+While paused, select a frame under **Call stack** to inspect its source and variables. Tap the pause location to return to the current execution line.
 
 Add a single-line expression such as `items[index]` under **Watch**. It is evaluated when you pause or switch frames. Prefer expressions without side effects. Check **Console** for evaluation errors. Swipe across the tabs in narrow windows.
 

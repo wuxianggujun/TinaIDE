@@ -44,8 +44,9 @@ internal class LldbBreakpoints {
         for (point in enabled - installed.keys) {
             val output = command(point.setCommand())
             val id = createdId.find(output)?.groupValues?.get(1)?.toLongOrNull()
-            if (id != null) installed[point] = id
-            store.updateRuntime(point, verified = id != null && !unresolved.containsMatchIn(output), hitCount = 0)
+                ?: error(output.trim().ifBlank { "LLDB did not return a breakpoint id" })
+            installed[point] = id
+            store.updateRuntime(point, verified = !unresolved.containsMatchIn(output), hitCount = 0)
         }
     }
 

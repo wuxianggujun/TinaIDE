@@ -2329,6 +2329,7 @@
   <!-- SyncStatusDialog -->
 
   <!-- DebugContentWithHorizontalTabs -->
+  <string name="debug_tab_breakpoints_label">断点</string>
   <string name="debug_tab_breakpoints">断点 (%1$d)</string>
   <string name="debug_tab_variables">变量 (%1$d)</string>
   <string name="debug_tab_call_stack">调用栈 (%1$d)</string>
@@ -2354,7 +2355,11 @@
   <string name="debug_breakpoint_condition">暂停条件（可选）</string>
   <string name="debug_breakpoint_ignore">忽略前几次命中</string>
   <string name="debug_breakpoint_counts">命中 %1$d 次 · 忽略前 %2$d 次</string>
-  <string name="debug_expression_scope">只在当前工作区保留。表达式可能改变程序状态。</string>
+  <string name="debug_breakpoint_persistence">跨次打开项目保留断点</string>
+  <string name="debug_breakpoint_persistence_desc">按当前项目单独保存位置、条件和忽略次数。</string>
+  <string name="debug_breakpoints_sync_pending">断点更改将在目标暂停后同步</string>
+  <string name="debug_breakpoints_pause_to_apply">暂停并应用</string>
+  <string name="debug_expression_scope">观察表达式仅在当前工作区保留；求值可能改变程序状态。</string>
   <string name="debug_breakpoint_disabled">已禁用 · %1$s</string>
   <string name="debug_breakpoint_pending">未验证 · %1$s</string>
   <string name="debug_breakpoint_verified">已验证 · %1$s</string>

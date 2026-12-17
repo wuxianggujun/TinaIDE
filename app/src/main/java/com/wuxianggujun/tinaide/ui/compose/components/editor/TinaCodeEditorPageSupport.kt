@@ -32,7 +32,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.wuxianggujun.tinaide.core.config.Prefs
-import com.wuxianggujun.tinaide.core.debug.BreakpointStore
 import com.wuxianggujun.tinaide.core.editor.IBookmarkRepository
 import com.wuxianggujun.tinaide.core.editorlsp.CompletionFetchResult
 import com.wuxianggujun.tinaide.core.editorlsp.CompletionItem
@@ -43,6 +42,7 @@ import com.wuxianggujun.tinaide.core.editorlsp.DefaultCompletionProvider
 import com.wuxianggujun.tinaide.core.editorlsp.InlayHint as LspInlayHint
 import com.wuxianggujun.tinaide.core.editorlsp.InlayHintKind as LspInlayHintKind
 import com.wuxianggujun.tinaide.core.editorapi.SemanticToken as LspSemanticToken
+import com.wuxianggujun.tinaide.core.editorview.BreakpointAppearance
 import com.wuxianggujun.tinaide.core.editorview.DiagnosticSeverity
 import com.wuxianggujun.tinaide.core.editorview.EditorCompletionFetchResult
 import com.wuxianggujun.tinaide.core.editorview.EditorCompletionItem
@@ -289,7 +289,40 @@ internal class VersionedBufferTextSnapshot(
     }
 }
 
-internal fun applyBreakpoints(editorState: EditorState, lines: Set<Int>) {
+internal fun breakpointGutterBinding(
+    editorState: EditorState,
+    onToggle: (Int) -> Unit,
+): CodeEditorStateBinding {
+    val toggle: (Int) -> Unit = { line ->
+        // 断点只作用于点中的源码行，不沿用书签向上查找的规则。
+        if (editorState.config.showLineNumbers && !editorState.multiCursorTapMode &&
+            line in 0 until editorState.textBuffer.lineCount
+        ) {
+            onToggle(line)
+        }
+    }
+    return RuntimeEditorStateBinding(
+        onAttach = {
+            editorState.onLineNumberTap = toggle
+            editorState.onLineNumberLongPress = toggle
+            // 内核在单击时优先分派折叠箭头，长按则直接进入 onGutterLongPress。
+            editorState.onGutterFoldToggle = editorState.folding::toggleFoldAtLine
+            editorState.onGutterTap = toggle
+            editorState.onGutterLongPress = { line ->
+                if (editorState.gutterDecorations[line]?.foldable != true) toggle(line)
+            }
+        },
+        onDetach = {
+            editorState.onLineNumberTap = null
+            editorState.onLineNumberLongPress = null
+            editorState.onGutterFoldToggle = null
+            editorState.onGutterTap = null
+            editorState.onGutterLongPress = null
+        },
+    )
+}
+
+internal fun applyBreakpoints(editorState: EditorState, lines: Map<Int, BreakpointAppearance>) {
     val linesWithOldBreakpoint = editorState.gutterDecorations
         .filterValues { it.breakpoint }
         .keys
@@ -298,17 +331,19 @@ internal fun applyBreakpoints(editorState: EditorState, lines: Set<Int>) {
     linesWithOldBreakpoint.forEach { line ->
         val existing = editorState.gutterDecorations[line] ?: return@forEach
         if (line in lines) return@forEach
-        val updated = existing.copy(breakpoint = false)
-        if (updated.bookmark || updated.hasDiagnostic || updated.foldable) {
+        val updated = existing.copy(breakpoint = false, breakpointAppearance = BreakpointAppearance.SOLID)
+        if (updated.bookmark || updated.hasDiagnostic || updated.foldable || updated.label != null) {
             editorState.gutterDecorations[line] = updated
         } else {
             editorState.gutterDecorations.remove(line)
         }
     }
 
-    lines.forEach { line ->
+    lines.forEach { (line, appearance) ->
         val existing = editorState.gutterDecorations[line] ?: GutterDecoration()
-        editorState.gutterDecorations[line] = existing.copy(breakpoint = true)
+        if (!existing.breakpoint || existing.breakpointAppearance != appearance) {
+            editorState.gutterDecorations[line] = existing.copy(breakpoint = true, breakpointAppearance = appearance)
+        }
     }
 }
 
@@ -378,12 +413,6 @@ internal fun resolveRepoRelativePath(projectRoot: String, file: File): String? =
 
 internal fun resolveCharsetOrDefault(charsetName: String): Charset =
     runCatching { Charset.forName(charsetName) }.getOrDefault(Charsets.UTF_8)
-
-internal fun resolveMarkerLine(buffer: RopeTextBuffer, requestedLine: Int): Int? = com.wuxianggujun.tinaide.ui.compose.state.editor.resolveMarkerLine(
-    requestedLine = requestedLine,
-    lineCount = buffer.lineCount,
-    lineTextAt = { line -> buffer.getLine(line) }
-)
 
 internal fun applyDiagnostics(
     editorState: EditorState,
