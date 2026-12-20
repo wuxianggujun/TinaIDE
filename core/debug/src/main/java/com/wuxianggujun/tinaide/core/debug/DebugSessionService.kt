@@ -629,6 +629,7 @@ class DebugSessionService internal constructor(
         if (isFirstStop) return PauseReason.ENTRY
         val lower = output.lowercase()
         return when {
+            "stop reason = exception" in lower -> PauseReason.EXCEPTION
             "stop reason = breakpoint" in lower -> PauseReason.BREAKPOINT
             "stop reason = step" in lower -> PauseReason.STEP
             "stop reason = instruction step" in lower -> PauseReason.STEP

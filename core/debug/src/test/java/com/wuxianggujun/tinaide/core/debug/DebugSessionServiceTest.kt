@@ -163,6 +163,29 @@ class DebugSessionServiceTest {
     }
 
     @Test
+    fun exceptionStopReasonIsNotReportedAsBreakpoint() = runBlocking {
+        val dialogue = Dialogue()
+        val service = service { dialogue.debugger }
+        try {
+            service.startSession("/main").getOrThrow()
+            awaitPaused(service)
+            coEvery { dialogue.debugger.sendCommand("thread backtrace", any()) } returns Result.success(
+                "* thread #1, stop reason = exception\n" +
+                    "  * frame #0: 0x1234 inferior`main at /project/main.cpp:18:3\n"
+            )
+
+            dialogue.output.emit(LldbDebugger.OutputChunk("Process 42 stopped\n", false))
+
+            val paused = withTimeout(5_000) {
+                service.state.first { it is DebugState.Paused && it.reason == PauseReason.EXCEPTION }
+            } as DebugState.Paused
+            assertThat(paused.location?.line).isEqualTo(18)
+        } finally {
+            service.close()
+        }
+    }
+
+    @Test
     fun exitWaitsForCompleteStatusLine() = runBlocking {
         val dialogue = Dialogue()
         val service = service { dialogue.debugger }
