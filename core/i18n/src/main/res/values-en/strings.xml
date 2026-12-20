@@ -5302,6 +5302,7 @@ kept=%3$d bytes
   <string name="vcpkg_install_log_title">vcpkg install output</string>
   <string name="vcpkg_install_log_open">View install output</string>
   <string name="vcpkg_install_log_running">Installation is running; output updates live.</string>
+  <string name="vcpkg_install_log_empty">No installation output yet</string>
   <string name="vcpkg_remove_confirm_title">Remove from dependency manifest?</string>
   <string name="vcpkg_remove_confirm_message">%1$s will be removed from the project vcpkg.json. Library files stay in the private workspace and can be added again.</string>
   <string name="vcpkg_remove_confirm_action">Remove from manifest</string>

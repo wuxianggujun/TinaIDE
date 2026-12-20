@@ -19,6 +19,7 @@ dependencies {
     implementation(project.dependencies.project(":core:config"))
     implementation(project.dependencies.project(":core:packages"))
     implementation(project.dependencies.project(":core:proot"))
+    implementation(project.dependencies.project(":feature:output"))
     implementation(libs.koin.android)
     implementation(libs.koin.compose)
     implementation(libs.timber)

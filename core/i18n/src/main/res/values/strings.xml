@@ -5441,6 +5441,7 @@ kept=%3$d bytes
   <string name="vcpkg_install_log_title">vcpkg 安装输出</string>
   <string name="vcpkg_install_log_open">查看安装输出</string>
   <string name="vcpkg_install_log_running">安装进行中，输出会实时更新。</string>
+  <string name="vcpkg_install_log_empty">暂无安装输出</string>
   <string name="vcpkg_remove_confirm_title">移出依赖清单？</string>
   <string name="vcpkg_remove_confirm_message">将从项目 vcpkg.json 移除 %1$s。库文件仍保留在私有工作区，需要时可重新添加。</string>
   <string name="vcpkg_remove_confirm_action">移出清单</string>

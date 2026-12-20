@@ -264,6 +264,8 @@ class VcpkgMarketViewModel(application: Application, private val savedState: Sav
 
     fun clearError() { _state.update { it.copy(error = null) } }
 
+    fun clearOutput() { _state.update { it.copy(output = emptyList()) } }
+
     private suspend fun loadCatalog(force: Boolean): VcpkgCatalogSnapshot {
         val current = _state.value.available
         if (!force && current != null) return current

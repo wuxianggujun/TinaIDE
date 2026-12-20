@@ -730,7 +730,26 @@ class NativeCMakeBuildExecutorConfigTest {
         assertThat(summary).contains("timeoutMs=60000")
         assertThat(summary).contains("launchMode=linker64")
         assertThat(summary).contains("outputFirstLine=CMake Error: failed to run ninja")
+        assertThat(summary).contains("outputLastLine=more output")
         assertThat(summary).contains("fullCommand=/system/bin/linker64")
+    }
+
+    @Test
+    fun `vcpkg working directory avoids the shared storage project directory`() {
+        val root = createTempDirectory(prefix = "vcpkg-working-dir-").toFile()
+        try {
+            val project = File(root, "storage/Documents/Project").apply { mkdirs() }
+            val runtime = File(root, "app/files/vcpkg/source").apply { mkdirs() }
+            val workspace = File(root, "app/files/workspace/project").apply { mkdirs() }
+            val installed = File(workspace, "vcpkg_installed")
+
+            val selected = NativeCMakeBuildExecutor.resolveVcpkgWorkingDirectory(installed, runtime, project)
+
+            assertThat(selected).isEqualTo(workspace)
+            assertThat(selected).isNotEqualTo(project)
+        } finally {
+            root.deleteRecursively()
+        }
     }
 
     @Test

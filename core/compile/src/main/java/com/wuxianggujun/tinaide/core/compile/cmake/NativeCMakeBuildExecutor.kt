@@ -70,6 +70,15 @@ class NativeCMakeBuildExecutor(
         private const val MAX_CMAKE_DIAGNOSTIC_CHARS = 12_000
         private const val MAX_CMAKE_SCRATCH_DIAGNOSTIC_CHARS = 4_000
         internal const val ENV_TOOLCHAIN_SHIM_TRACE = "TINAIDE_TOOLCHAIN_SHIM_TRACE"
+
+        internal fun resolveVcpkgWorkingDirectory(
+            installedRoot: File?,
+            runtimeRoot: File,
+            projectDir: File,
+        ): File = installedRoot?.parentFile?.takeIf { it.isDirectory }
+            ?: runtimeRoot.takeIf { it.isDirectory }
+            ?: projectDir
+
         private val SHIM_TOOL_NAMES = setOf(
             "cmake",
             "make",
@@ -653,6 +662,11 @@ class NativeCMakeBuildExecutor(
                 ?.trim()
                 ?.let { clipDiagnosticValue(it, maxValueChars) }
                 ?: "<empty>"
+            val outputLastLine = output.lineSequence()
+                .lastOrNull { it.isNotBlank() }
+                ?.trim()
+                ?.let { clipDiagnosticValue(it, maxValueChars) }
+                ?: "<empty>"
             val commandText = fullCommand.joinToString(" ")
                 .ifBlank { "<empty>" }
                 .let { clipDiagnosticValue(it, maxValueChars) }
@@ -667,6 +681,7 @@ class NativeCMakeBuildExecutor(
                 "cwd" to workingDir.absolutePath,
                 "outputChars" to output.length,
                 "outputFirstLine" to outputFirstLine,
+                "outputLastLine" to outputLastLine,
                 "fullCommand" to commandText
             )
         }
@@ -1131,9 +1146,11 @@ class NativeCMakeBuildExecutor(
             add("-DCMAKE_BUILD_TYPE=${options.buildType.cmakeValue}")
         }
 
+        var managedInstalledRoot: File? = null
         val vcpkg = try {
             val settings = VcpkgProjectSettings.from(combinedExtraCMakeArgs)
             val installed = if (settings.enabled) VcpkgManagedPaths.installed(appContext, projectDir, settings, androidAbi) else null
+            managedInstalledRoot = installed
             val requirements = if (settings.mode == VcpkgProjectSettings.MANIFEST) {
                 VcpkgRepository().installRequirements(projectDir, checkNotNull(installed))
             } else null
@@ -1177,9 +1194,16 @@ class NativeCMakeBuildExecutor(
         }
         if (vcpkg != null && vcpkg.installCommand.isNotEmpty()) {
             options.onProgress?.invoke(Strings.vcpkg_installing.str())
-            val installed = executeNativeCommand(
+            // User projects may live on Android shared storage, but vcpkg launches shell/CMake
+            // children that need an app-private cwd. The manifest path is already explicit.
+            val vcpkgWorkingDir = resolveVcpkgWorkingDirectory(
+                installedRoot = managedInstalledRoot,
+                runtimeRoot = File(vcpkg.environment.getValue("VCPKG_ROOT")),
+                projectDir = projectDir,
+            )
+            val installResult = executeNativeCommand(
                 command = vcpkg.installCommand,
-                workingDir = projectDir,
+                workingDir = vcpkgWorkingDir,
                 timeout = TimeUnit.MINUTES.toMillis(30),
                 toolchainId = options.toolchainId,
                 extraEnvironment = vcpkg.environment,
@@ -1188,8 +1212,10 @@ class NativeCMakeBuildExecutor(
                 useRecommendedTinaExec = true,
                 maxOutputChars = 256 * 1024,
             )
-            if (installed.exitCode != 0) {
-                return ConfigureResult.Error(Strings.vcpkg_install_failed.str(installed.output.takeLast(MAX_CMAKE_DIAGNOSTIC_CHARS)))
+            if (installResult.exitCode != 0) {
+                val diagnostic = installResult.output.takeLast(MAX_CMAKE_DIAGNOSTIC_CHARS)
+                Timber.tag(TAG).w("vcpkg install failed (exitCode=%d):%n%s", installResult.exitCode, diagnostic)
+                return ConfigureResult.Error(Strings.vcpkg_install_failed.str(diagnostic))
             }
         }
         val hadVcpkgIntegration = File(buildDir, "CMakeCache.txt").takeIf { it.isFile }
