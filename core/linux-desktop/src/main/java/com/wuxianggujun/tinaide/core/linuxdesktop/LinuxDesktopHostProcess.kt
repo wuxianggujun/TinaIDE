@@ -107,6 +107,13 @@ internal class HostInteractiveProcess(
     }
 
     override fun destroy() {
-        process.destroyForcibly()
+        // init-proot.sh enables --kill-on-exit; give PRoot's signal handler a chance
+        // to clean up the traced desktop tree before killing the host process.
+        runCatching { process.destroy() }
+        val stopped = runCatching { process.waitFor(300, TimeUnit.MILLISECONDS) }.getOrDefault(false)
+        if (!stopped && process.isAlive) {
+            runCatching { process.destroyForcibly() }
+            runCatching { process.waitFor(300, TimeUnit.MILLISECONDS) }
+        }
     }
 }

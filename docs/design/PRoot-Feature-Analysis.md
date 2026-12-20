@@ -1,6 +1,6 @@
 # PRoot 与自研 Linux 发行版运行时设计说明
 
-> 更新日期：2026-12-09
+> 更新日期：2026-12-20
 
 本文替代旧 PRoot 阶段性分析稿，只记录当前仍有效的运行时边界。
 历史 rootfs 下载器、历史镜像源设置、历史发行版管理器和编译包装均不再作为当前入口。
@@ -39,16 +39,74 @@
 
 ## uProot 是否可以替换 PRoot？
 
-**目前保留 PRoot，不提供切换选项，不给 APK 增加第二份运行时。** [uProot v0.3.3](https://github.com/wahyuzero/uproot/releases/tag/v0.3.3) 是独立的静态 ELF，不能通过给 `libproot.so` 改名或更换 bionic linker 路径接入。它即使能运行也只影响 guest，不改变默认 Android native 构建。
+**目前保留 PRoot，不提供切换选项，不给 APK 增加第二份运行时。** 本轮候选为 [uProot v0.3.4](https://github.com/wahyuzero/uproot/releases/tag/v0.3.4)；它是独立的静态 ELF，不能通过给 `libproot.so` 改名或更换 bionic linker 路径接入。它即使能运行也只影响 guest，不改变默认 Android native 构建。
 
-评估使用[随包清单](../../core/linux-distro/src/main/assets/linux-distro/manifest.json)中校验过 SHA-256 的 Ubuntu Base 24.04.4 amd64 的 dash、true、动态加载器与 libc。测试 bind 带空格目录，在 guest 工作目录读取标记文件，并运行 16 次 `/bin/true`；不对用户的 rootfs 执行安装脚本。
+以下为此前 v0.3.3 的观察，不能替代新版本实测。评估使用[随包清单](../../core/linux-distro/src/main/assets/linux-distro/manifest.json)中校验过 SHA-256 的 Ubuntu Base 24.04.4 amd64 的 dash、true、动态加载器与 libc。测试 bind 带空格目录，在 guest 工作目录读取标记文件，并运行 16 次 `/bin/true`；不对用户的 rootfs 执行安装脚本。
 
 | x86_64 模拟器 | 实际观察 | 能得出的结论 |
 | --- | --- | --- |
 | Android 14 / 4 KiB，ADB shell UID | uProot 返回 0，读到了标记且 16 个子进程成功。普通应用探针因模拟器可用存储不足未能安装。 | 仅说明该配置的 shell UID 能执行这个最小用例，不能代表应用 UID 或 ARM64。 |
 | Android 15 / 16 KiB，普通应用 UID | 从 APK 的 nativeLibraryDir 直接启动 uProot；guest shell 退出 127：`libc.so.6: ELF load command address/offset not page-aligned`。 | runner 能启动不等于 Ubuntu 用户态可运行。16 KiB 兼容性取决于 guest ELF 及加载路径，不能只检查 runner 对齐。 |
 
-这两个实验用来探测兼容性，**没有得到可比较的性能数据**；对照是预编译 PRoot 夹具，并非当前源码构建的正式包。上游成绩不能用于承诺 TinaIDE 编译提速。
+这两个历史实验用来探测兼容性，**没有得到可比较的性能数据**；当时对照是预编译 PRoot 夹具，并非当前源码构建的正式包。上游成绩不能用于承诺 TinaIDE 编译提速。
+
+### v0.3.4 设备对照（2026-12-20）
+
+候选二进制与上游 Release 的 [`SHA256SUMS`](https://github.com/wahyuzero/uproot/releases/download/v0.3.4/SHA256SUMS) 一致；rootfs 压缩包与随包 manifest 的校验值一致：
+
+| 夹具 | SHA-256 |
+| --- | --- |
+| uProot v0.3.4 AArch64 | `6b6e0f7c1ca8690294880bef8225eac61c0f4adf4da2f306e81c3c2bc942fd88` |
+| uProot v0.3.4 x86_64 | `9d72af2652db44d97e5e32856c86cb177ffe4008d42d0774c3ac8458c145ebe7` |
+| Ubuntu Base 24.04.4 arm64 | `04207713ece899c3740823d33690441ad3a7f0ded1101aca744e2b0f37ac7ff2` |
+| Ubuntu Base 24.04.4 amd64 | `c1e67ef7b17a6300e136118bd1dc04725009cb376c1aad10abcf8cd453628d58` |
+
+使用独立的应用私有探针目录，没有操作用户已安装的发行版或 profile。同一设备上的两个 runner 共用同一份解包目录。Android `toybox tar` 在应用 UID 下创建 `perl5.38.2` 和 `uncompress` 两个硬链接失败；仅在探针 rootfs 中将这两项补成目标文件的副本，不把有报错的解包直接判为成功。
+
+| 环境 | uProot v0.3.4 | 已安装 TinaIDE 随包 PRoot |
+| --- | --- | --- |
+| PMS110 真机，Android 17 / API 37，AArch64，实际页大小 4096 | 退出 0，全部基础探针通过 | 退出 0，全部基础探针通过 |
+| x86_64 模拟器，Android 15，实际页大小 16384 | runner 可启动，但 guest `/bin/sh` 加载 `libc.so.6` 报 `ELF load command address/offset not page-aligned`，退出 127 | guest `/usr/bin/env` 加载同一 `libc.so.6` 报相同错误，退出 127 |
+
+两组测试均通过 `run-as com.wuxianggujun.tinaide` 发起：**UID 相同，但 SELinux 域是 `runas_app`，且 supplementary groups 也不同，不能标为普通应用进程验证通过。** 尝试用该身份经 `am start` 发起普通 App 终端时，ActivityManager 拒绝了 `com.android.shell` 与调用 UID 不匹配的启动请求；这不是 guest 测试失败，也没有因此修改组件导出或权限配置。
+
+基础探针源文件为 [`tools/testing/linux_guest_smoke.sh`](../../tools/testing/linux_guest_smoke.sh)，覆盖：
+
+- 带空格的 bind 目录与 guest 工作目录；文件读取、写入及 host 侧回读。
+- 带空格的参数和环境变量。
+- `/bin/true`、glibc 版本、guest 页大小与架构。
+- 16 个串行子进程、4 个并行子进程。
+- guest 内使用 `script` 创建 PTY，检查 stdin/stdout 均为终端。该项**不是** TinaIDE 终端端到端验证。
+- 只读执行 `apt-get --version` 与 `dpkg-query`，**没有**执行 APT 更新、安装或升级。
+
+复现时在临时 rootfs 之外准备 `probe/work dir/marker.txt`（内容为单独一行 `TINA_BIND_MARKER`），将探针复制为 `probe/smoke.sh`，再在 Android host shell 中执行下面的候选命令。`SMOKE` 必须指向独立探针目录，不能指向用户的发行版 profile；调用方应设置总超时并检查退出码：
+
+```sh
+/system/bin/toybox timeout -k 2 20 "$SMOKE/bin/uproot" \
+  -r "$SMOKE/rootfs" \
+  -b "$SMOKE/probe:/tina-probe" -b /dev -b /proc \
+  -w '/tina-probe/work dir' \
+  -e 'TINA_SMOKE_VALUE=environment with spaces' \
+  --kill-on-exit -- /bin/sh /tina-probe/smoke.sh 'argument with spaces'
+```
+
+只有退出码为 0 且每项都有 `PASS` 才计为基础用例通过；`SKIP guest_pty` 不能计入 PTY 覆盖。日志与下载夹具留在本地 `core/proot/build/uproot-smoke/`，不打包到 APK。
+
+**本轮结论**：AArch64 / 4 KiB 的基础 guest 功能已有正向证据；当前 Ubuntu rootfs 的 x86_64 / 16 KiB 加载失败在两个 runner 上都能复现，直接替换运行时不会自动修复它。没有建立性能优势。普通 App 域、ARM64 / 16 KiB、真实 APT 操作、取消后的子进程回收，以及 X11 仍未完成验证，不开放自动切换或实验开关。
+
+### PRoot 挂起与停止语义（2026-12-20）
+
+代码审查发现三种可能表现为“命令卡住”的生命周期问题：
+
+1. 一次性命令先把 stdin 同步写完、之后才开始排空 stdout/stderr。若 guest 在读取 stdin 前先写满输出 pipe，host writer 与 guest writer 互相等待。
+2. `execute()` 用协程超时包住阻塞式 `Process.waitFor()`。阻塞等待不主动检查协程取消，超时后无法保证走到 kill 分支。
+3. guest 子进程继承 stdout/stderr 时，PRoot 父进程已经退出但 pipe 仍保持打开，裸 `join()` 会一直等读线程。
+
+现在由 [`PRootProcessRunner`](../../core/proot/src/main/java/com/wuxianggujun/tinaide/core/proot/PRootProcessRunner.kt) 统一负责启动、双流并行排空、stdin 并行写入、有限 drain、超时和协程取消。超时/取消先给 PRoot `SIGTERM` 清理 traced guest tree，再在有界宽限后强制结束；直接进程结束但输出 pipe 未关闭时返回 `timedOut=true`，stderr 标明 `Process output drain timed out`。流式命令保存有限尾部，避免子进程输出量随运行时间无限增长；用户终端仍使用自己的交互式流，不由该一次性命令 runner 接管。
+
+`startInteractive()` 不能被任意超时包裹，因为交互终端本来就需要常驻；关闭时改为先 graceful destroy / `SIGTERM`，最多等待 300 ms，再 force kill 并额外有限等待。`:x11` 中的 `HostInteractiveProcess` 也采用相同顺序，避免停止桌面会话时强杀 PRoot 父进程而跳过 guest 子进程清理。此逻辑为静态实现与单元测试覆盖，**不表示 X11 桌面已在真机验证**。
+
+回归测试位于 `core/proot/.../PRootProcessRunnerTest.kt`，覆盖 stdin 与输出反向填满、命令超时、协程取消、子进程延迟关闭 pipe、流式尾部限长，以及交互停止的 graceful→force 顺序。Linux desktop 模块也有 host process graceful stop 测试。APT / distro 下载及桌面 provisioning 继续使用它们自己的 HTTP/操作超时，不会因此重新执行用户命令。
 
 下一步门槛：同一应用 UID、同一 rootfs 和同一发布配置下，对比源码构建的 PRoot 与候选 runner；覆盖 ARM64 / x86_64、4 / 16 KiB，测试目录绑定、子进程、APT、PTY、取消与 X11。仅在功能通过后比较冷启动、热启动和同一项目的 guest 构建中位耗时。若以后开放实验选项，应先在**当前 profile** 成功执行真实探针；失败保留 PRoot，不重装系统、不自动重放用户命令。
 

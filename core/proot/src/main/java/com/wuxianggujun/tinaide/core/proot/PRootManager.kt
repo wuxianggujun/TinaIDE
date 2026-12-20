@@ -14,14 +14,9 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.coroutines.coroutineContext
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import timber.log.Timber
 
 /**
@@ -277,59 +272,25 @@ class PRootManager(
             val envArray = env.map { "${it.key}=${it.value}" }.toTypedArray()
             val cmdLine = arrayOf("/system/bin/sh", initProotScript.absolutePath) + probeCmd.toTypedArray()
 
-            val process = try {
-                startHostProcess(cmdLine, envArray)
+            val result = try {
+                PRootProcessRunner.run(
+                    startProcess = { startHostProcess(cmdLine, envArray) },
+                    timeoutMs = 3_000,
+                    tailLines = OUTPUT_TAIL_MAX_LINES,
+                )
             } catch (e: IOException) {
-                Timber.tag("PRootManager").d(e, "Probe launch failed to start (mode=%s)", candidate.mode)
+                Timber.tag("PRootManager").d(e, "Probe launch failed (mode=%s)", candidate.mode)
                 return@withContext false
             }
-
-            val stdout = StringBuilder()
-            val stderr = StringBuilder()
-            val t1 = Thread {
-                runCatching {
-                    process.inputStream.bufferedReader().useLines { lines ->
-                        lines.forEach { line ->
-                            synchronized(stdout) {
-                                if (stdout.isNotEmpty()) stdout.append('\n')
-                                stdout.append(line)
-                            }
-                        }
-                    }
-                }
-            }
-            val t2 = Thread {
-                runCatching {
-                    process.errorStream.bufferedReader().useLines { lines ->
-                        lines.forEach { line ->
-                            synchronized(stderr) {
-                                if (stderr.isNotEmpty()) stderr.append('\n')
-                                stderr.append(line)
-                            }
-                        }
-                    }
-                }
-            }
-            t1.start()
-            t2.start()
-
-            val finished = process.waitFor(3, TimeUnit.SECONDS)
-            if (!finished) {
-                process.destroyForcibly()
-                process.waitFor(200, TimeUnit.MILLISECONDS)
-            }
-            t1.join(500)
-            t2.join(500)
-
-            val exitCode = if (finished) process.exitValue() else null
-            val output = synchronized(stdout) { stdout.toString() }
+            val exitCode = result.exitCode.takeUnless { result.timedOut }
+            val output = result.stdout
             val ok = isSuccessfulLaunchProbe(exitCode, output)
             if (!ok) {
                 Timber.tag("PRootManager").d(
                     "Probe failed (mode=%s, exit=%d): %s",
                     candidate.mode,
                     exitCode ?: -1,
-                    synchronized(stderr) { stderr.toString().ifBlank { output }.take(200) },
+                    result.stderr.ifBlank { output }.take(200),
                 )
             }
             ok
@@ -410,150 +371,22 @@ class PRootManager(
 
         sessionLogger?.writeInfo("proot=${prootCommand.joinToString(" ")}")
 
-        val process = try {
-            // 使用 Runtime.exec() 直接执行，避免 ProcessBuilder 可能的 shell 包装
-            startHostProcess(prootCommand.toTypedArray(), envArray)
-        } catch (e: IOException) {
-            Timber.tag("PRootManager").e(e, "Failed to start proot process")
-            return@withContext PRootResult(
-                exitCode = -1,
-                stdout = "",
-                stderr = "Failed to start PRoot process: ${e.message}\nproot=${prootBinary.absolutePath}\nLD_LIBRARY_PATH=${envMap["LD_LIBRARY_PATH"]}",
-                durationMs = System.currentTimeMillis() - startTime,
-                timedOut = false
-            )
-        }
-
-        val cancelHandle = coroutineContext[Job]?.invokeOnCompletion { cause ->
-            if (cause is CancellationException) {
-                runCatching { process.destroyForcibly() }
-            }
-        }
-
         try {
-            stdin?.let { input ->
-                process.outputStream.bufferedWriter().use { writer ->
-                    writer.write(input)
-                }
-            } ?: process.outputStream.close()
-
-            val result: PRootResult? = when (timeout) {
-                null -> {
-                    // 并行读取 stdout 和 stderr，避免死锁
-                    val stdoutBuilder = StringBuilder()
-                    val stderrBuilder = StringBuilder()
-
-                    val stdoutThread = Thread {
-                        try {
-                            process.inputStream.bufferedReader().useLines { lines ->
-                                lines.forEach { line ->
-                                    synchronized(stdoutBuilder) {
-                                        if (stdoutBuilder.isNotEmpty()) stdoutBuilder.append('\n')
-                                        stdoutBuilder.append(line)
-                                    }
-                                    sessionLogger?.writeStdout(line)
-                                }
-                            }
-                        } catch (e: Exception) {
-                            Timber.d(e, "PRootManager: stream reader finished")
-                        }
-                    }
-
-                    val stderrThread = Thread {
-                        try {
-                            process.errorStream.bufferedReader().useLines { lines ->
-                                lines.forEach { line ->
-                                    synchronized(stderrBuilder) {
-                                        if (stderrBuilder.isNotEmpty()) stderrBuilder.append('\n')
-                                        stderrBuilder.append(line)
-                                    }
-                                    sessionLogger?.writeStderr(line)
-                                }
-                            }
-                        } catch (e: Exception) {
-                            Timber.d(e, "PRootManager: stream reader finished")
-                        }
-                    }
-
-                    stdoutThread.start()
-                    stderrThread.start()
-
-                    val exitCode = process.waitFor()
-                    stdoutThread.join()
-                    stderrThread.join()
-
-                    PRootResult(
-                        exitCode = exitCode,
-                        stdout = synchronized(stdoutBuilder) { stdoutBuilder.toString() },
-                        stderr = synchronized(stderrBuilder) { stderrBuilder.toString() },
-                        durationMs = System.currentTimeMillis() - startTime,
-                        timedOut = false
-                    )
-                }
-
-                else -> withTimeoutOrNull(timeout) {
-                    // 并行读取 stdout 和 stderr，避免死锁
-                    val stdoutBuilder = StringBuilder()
-                    val stderrBuilder = StringBuilder()
-
-                    val stdoutThread = Thread {
-                        try {
-                            process.inputStream.bufferedReader().useLines { lines ->
-                                lines.forEach { line ->
-                                    synchronized(stdoutBuilder) {
-                                        if (stdoutBuilder.isNotEmpty()) stdoutBuilder.append('\n')
-                                        stdoutBuilder.append(line)
-                                    }
-                                    sessionLogger?.writeStdout(line)
-                                }
-                            }
-                        } catch (e: Exception) {
-                            Timber.d(e, "PRootManager: stream reader finished")
-                        }
-                    }
-
-                    val stderrThread = Thread {
-                        try {
-                            process.errorStream.bufferedReader().useLines { lines ->
-                                lines.forEach { line ->
-                                    synchronized(stderrBuilder) {
-                                        if (stderrBuilder.isNotEmpty()) stderrBuilder.append('\n')
-                                        stderrBuilder.append(line)
-                                    }
-                                    sessionLogger?.writeStderr(line)
-                                }
-                            }
-                        } catch (e: Exception) {
-                            Timber.d(e, "PRootManager: stream reader finished")
-                        }
-                    }
-
-                    stdoutThread.start()
-                    stderrThread.start()
-
-                    val exitCode = process.waitFor()
-                    stdoutThread.join()
-                    stderrThread.join()
-
-                    PRootResult(
-                        exitCode = exitCode,
-                        stdout = synchronized(stdoutBuilder) { stdoutBuilder.toString() },
-                        stderr = synchronized(stderrBuilder) { stderrBuilder.toString() },
-                        durationMs = System.currentTimeMillis() - startTime,
-                        timedOut = false
-                    )
-                }
-            }
-
-            val finalResult = result ?: run {
-                process.destroyForcibly()
-                process.waitFor(1, TimeUnit.SECONDS)
+            val finalResult = try {
+                PRootProcessRunner.run(
+                    startProcess = { startHostProcess(prootCommand.toTypedArray(), envArray) },
+                    timeoutMs = timeout,
+                    stdin = stdin,
+                    onStdout = { sessionLogger?.writeStdout(it) },
+                    onStderr = { sessionLogger?.writeStderr(it) },
+                )
+            } catch (e: IOException) {
+                Timber.tag("PRootManager").e(e, "Failed to execute proot process")
                 PRootResult(
                     exitCode = -1,
                     stdout = "",
-                    stderr = "Process timed out after ${timeout}ms",
+                    stderr = "Failed to execute PRoot process: ${e.message}",
                     durationMs = System.currentTimeMillis() - startTime,
-                    timedOut = true
                 )
             }
 
@@ -592,14 +425,8 @@ class PRootManager(
 
             sessionLogger?.writeExit(finalResult.exitCode, finalResult.timedOut, finalResult.durationMs)
             finalResult
-        } catch (e: CancellationException) {
-            runCatching { process.destroyForcibly() }
-            throw e
         } finally {
             sessionLogger?.close()
-            cancelHandle?.dispose()
-            runCatching { process.inputStream.close() }
-            runCatching { process.errorStream.close() }
         }
     }
 
@@ -660,104 +487,23 @@ class PRootManager(
 
         val envArray = envMap.map { "${it.key}=${it.value}" }.toTypedArray()
 
-        val process = try {
-            startHostProcess(prootCommand.toTypedArray(), envArray)
-        } catch (e: IOException) {
-            Timber.tag("PRootManager").e(e, "Failed to start proot process")
-            return@withContext PRootResult(
-                exitCode = -1,
-                stdout = "",
-                stderr = "Failed to start PRoot process: ${e.message}\nproot=${prootBinary.absolutePath}",
-                durationMs = System.currentTimeMillis() - startTime,
-                timedOut = false
-            )
-        }
-        process.outputStream.close()
-
-        // 通知外部进程已启动
-        onProcessStarted?.invoke(process)
-
-        val cancelHandle = coroutineContext[Job]?.invokeOnCompletion { cause ->
-            if (cause is CancellationException) {
-                runCatching { process.destroyForcibly() }
-            }
-        }
-
         try {
-            val finalResult = coroutineScope {
-                val stdoutTailLines = ArrayDeque<String>(OUTPUT_TAIL_MAX_LINES)
-                val stderrTailLines = ArrayDeque<String>(OUTPUT_TAIL_MAX_LINES)
-
-                val stdoutJob = launch(Dispatchers.IO) {
-                    try {
-                        process.inputStream.bufferedReader().useLines { lines ->
-                            lines.forEach { line ->
-                                if (stdoutTailLines.size >= OUTPUT_TAIL_MAX_LINES) {
-                                    stdoutTailLines.removeFirst()
-                                }
-                                stdoutTailLines.addLast(line)
-                                sessionLogger?.writeStdout(line)
-                                onOutput(line)
-                            }
-                        }
-                    } catch (_: Exception) {
-                        // 进程被强制结束时，流可能抛异常；忽略即可
-                    }
-                }
-
-                val stderrJob = launch(Dispatchers.IO) {
-                    try {
-                        process.errorStream.bufferedReader().useLines { lines ->
-                            lines.forEach { line ->
-                                if (stderrTailLines.size >= OUTPUT_TAIL_MAX_LINES) {
-                                    stderrTailLines.removeFirst()
-                                }
-                                stderrTailLines.addLast(line)
-                                sessionLogger?.writeStderr(line)
-                                onOutput(line)
-                            }
-                        }
-                    } catch (_: Exception) {
-                        // 进程被强制结束时，流可能抛异常；忽略即可
-                    }
-                }
-
-                val (exitCode, timedOut) = when (timeout) {
-                    null -> {
-                        val code = process.waitFor()
-                        stdoutJob.join()
-                        stderrJob.join()
-                        code to false
-                    }
-
-                    else -> {
-                        val finished = waitForExitWithTimeout(process, timeout)
-
-                        if (!finished) {
-                            process.destroyForcibly()
-                            process.waitFor(1, TimeUnit.SECONDS)
-                            runCatching { process.inputStream.close() }
-                            runCatching { process.errorStream.close() }
-                        }
-
-                        stdoutJob.join()
-                        stderrJob.join()
-                        (if (finished) process.exitValue() else -1) to !finished
-                    }
-                }
-
+            val finalResult = try {
+                PRootProcessRunner.run(
+                    startProcess = { startHostProcess(prootCommand.toTypedArray(), envArray) },
+                    timeoutMs = timeout,
+                    tailLines = OUTPUT_TAIL_MAX_LINES,
+                    onProcessStarted = onProcessStarted,
+                    onStdout = { line -> sessionLogger?.writeStdout(line); onOutput(line) },
+                    onStderr = { line -> sessionLogger?.writeStderr(line); onOutput(line) },
+                )
+            } catch (e: IOException) {
+                Timber.tag("PRootManager").e(e, "Failed to execute proot process")
                 PRootResult(
-                    exitCode = exitCode,
-                    stdout = stdoutTailLines.joinToString("\n"),
-                    stderr = buildString {
-                        if (stderrTailLines.isNotEmpty()) append(stderrTailLines.joinToString("\n"))
-                        if (timedOut) {
-                            if (isNotEmpty()) appendLine()
-                            append("Process timed out after ${timeout}ms")
-                        }
-                    },
+                    exitCode = -1,
+                    stdout = "",
+                    stderr = "Failed to execute PRoot process: ${e.message}",
                     durationMs = System.currentTimeMillis() - startTime,
-                    timedOut = timedOut
                 )
             }
 
@@ -799,23 +545,8 @@ class PRootManager(
 
             sessionLogger?.writeExit(finalResult.exitCode, finalResult.timedOut, finalResult.durationMs)
             finalResult
-        } catch (e: CancellationException) {
-            runCatching { process.destroyForcibly() }
-            throw e
         } finally {
             sessionLogger?.close()
-            cancelHandle?.dispose()
-            runCatching { process.inputStream.close() }
-            runCatching { process.errorStream.close() }
-        }
-    }
-
-    private fun waitForExitWithTimeout(process: Process, timeoutMs: Long): Boolean {
-        return try {
-            process.waitFor(timeoutMs, TimeUnit.MILLISECONDS)
-        } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
-            false
         }
     }
 
@@ -1289,7 +1020,14 @@ internal class InteractiveProcessImpl(
     }
 
     override fun destroy() {
-        process.destroyForcibly()
+        // PRoot installs a SIGTERM handler that kills its traced guest processes.
+        // A direct SIGKILL skips that cleanup and can leave guest children running.
+        runCatching { process.destroy() }
+        val stopped = runCatching { process.waitFor(300, TimeUnit.MILLISECONDS) }.getOrDefault(false)
+        if (!stopped && process.isAlive) {
+            runCatching { process.destroyForcibly() }
+            runCatching { process.waitFor(300, TimeUnit.MILLISECONDS) }
+        }
     }
 }
 
