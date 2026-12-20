@@ -281,13 +281,14 @@ private fun TerminalScreen(
     }
     var initialSessionRequested by remember { mutableStateOf(false) }
 
-    // 首次进入页面时创建会话（仅在没有通过 restoreState 恢复的情况下）
-    // restoreState 会自动处理会话创建，所以这里只在没有会话且不是恢复状态时创建
+    // 首次进入页面时创建会话（仅在没有通过 restoreState 恢复的情况下）。
+    // 先消费首次初始化标记，即使已有会话也不能在用户关闭最后一个会话后自动重建。
     LaunchedEffect(sessions, isRestoringState, initialSessionRequested) {
-        if (sessions.isEmpty() && !isRestoringState && !initialSessionRequested) {
+        if (!isRestoringState && !initialSessionRequested) {
+            initialSessionRequested = true
+            if (sessions.isNotEmpty()) return@LaunchedEffect
             // Adapter 的 sessions 映射是异步的。必须先上闩，再创建会话；否则 pendingCommand
             // 先被消费而会话列表尚未刷新时，Compose 可能再次进入这里并创建重复会话。
-            initialSessionRequested = true
             val command = pendingCommand
             val id = viewModel.createSession(
                 workDir = workDir,
@@ -420,7 +421,7 @@ private fun TerminalScreen(
                 sessions = sessions,
                 activeSessionId = activeSessionId,
                 onTabClick = { viewModel.switchSession(it) },
-                onTabClose = { viewModel.closeSession(it, workDir) },
+                onTabClose = { viewModel.closeSession(it, workDir, createReplacement = false) },
                 onTabRename = { sessionId, newTitle -> viewModel.renameSession(sessionId, newTitle) },
                 onNewTab = { viewModel.createSession(workDir = workDir, rows = lastRows, cols = lastCols, backend = TerminalBackend.HOST) },
                 onNewTabLongClick = { showNewTabBackendDialog = true },
@@ -501,24 +502,26 @@ private fun TerminalScreen(
                     }
                 }
 
-                // 快捷键栏
-                TerminalExtraKeys(
-                    ctrlEnabled = ctrlEnabled,
-                    altEnabled = altEnabled,
-                    onCtrlToggle = { ctrlEnabled = !ctrlEnabled },
-                    onAltToggle = { altEnabled = !altEnabled },
-                    onKey = { key ->
-                        if (!runCompleted) {
-                            viewModel.sendText(key)
-                        } else if (
-                            (key.contains('\n') || key.contains('\r')) &&
-                            hasRunTerminalCloseGracePassed(runEndedAtMs, SystemClock.uptimeMillis())
-                        ) {
-                            onBack()
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                )
+                // 没有会话时只保留空白终端区域，不显示没有接收目标的快捷键栏。
+                if (activeSession != null) {
+                    TerminalExtraKeys(
+                        ctrlEnabled = ctrlEnabled,
+                        altEnabled = altEnabled,
+                        onCtrlToggle = { ctrlEnabled = !ctrlEnabled },
+                        onAltToggle = { altEnabled = !altEnabled },
+                        onKey = { key ->
+                            if (!runCompleted) {
+                                viewModel.sendText(key)
+                            } else if (
+                                (key.contains('\n') || key.contains('\r')) &&
+                                hasRunTerminalCloseGracePassed(runEndedAtMs, SystemClock.uptimeMillis())
+                            ) {
+                                onBack()
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             }
 
             // 加载/错误覆盖层
@@ -612,7 +615,8 @@ private fun TerminalScreen(
                 showTabListDialog = false
             },
             onTabClose = { sessionId ->
-                viewModel.closeSession(sessionId, workDir)
+                viewModel.closeSession(sessionId, workDir, createReplacement = false)
+                if (sessions.size <= 1) showTabListDialog = false
             },
             onDismiss = { showTabListDialog = false }
         )
@@ -842,11 +846,7 @@ private fun TerminalTabListDialog(
                         session = session,
                         isActive = session.id == activeSessionId,
                         onClick = { onTabClick(session.id) },
-                        onClose = if (sessions.size > 1) {
-                            { onTabClose(session.id) }
-                        } else {
-                            null
-                        }
+                        onClose = { onTabClose(session.id) }
                     )
                 }
             }

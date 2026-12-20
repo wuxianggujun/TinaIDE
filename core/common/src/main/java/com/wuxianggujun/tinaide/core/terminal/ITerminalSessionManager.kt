@@ -53,7 +53,7 @@ interface ITerminalSessionManager {
      * 关闭会话
      *
      * @param sessionId 要关闭的会话 ID
-     * @param defaultWorkDir 当关闭最后一个会话时，新建默认会话的工作目录
+     * @param defaultWorkDir 当需要替代会话时使用的默认工作目录
      * @param createReplacement 是否在关闭最后一个会话后自动创建默认会话
      */
     fun closeSession(
