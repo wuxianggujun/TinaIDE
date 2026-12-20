@@ -75,6 +75,7 @@ set_target_properties(tina_vcpkg_cmake_launcher PROPERTIES
     PREFIX "lib"
     SUFFIX ".so"
 )
+target_link_libraries(tina_vcpkg_cmake_launcher PRIVATE dl)
 target_link_options(tina_vcpkg_cmake_launcher PRIVATE "-Wl,-z,max-page-size=16384")
 
 # SDL 资源相对路径重定向 hook（依赖 ByteHook，通过 Android prefab 提供）。

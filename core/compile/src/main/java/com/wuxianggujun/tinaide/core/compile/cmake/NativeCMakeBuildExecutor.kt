@@ -1189,7 +1189,9 @@ class NativeCMakeBuildExecutor(
             )?.let { plan ->
                 plan.copy(environment = plan.environment + managed?.environment.orEmpty() + mapOf(
                     "TINA_VCPKG_CMAKE_REAL" to cmakeBinary.absolutePath,
+                    "TINA_VCPKG_NINJA_REAL" to buildToolBinary.absolutePath,
                     "TINA_VCPKG_LINKER64" to linker64,
+                    "TINA_VCPKG_NATIVE_LIB_DIR" to nativeLibDir,
                 ))
             }
         } catch (error: Exception) {

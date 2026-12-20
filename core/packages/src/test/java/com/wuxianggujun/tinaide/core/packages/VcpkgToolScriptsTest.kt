@@ -107,7 +107,7 @@ class VcpkgToolScriptsTest {
         assertThat(environment["X_VCPKG_ASSET_SOURCES"]).doesNotContain("x-block-origin")
     }
 
-    @Test fun packagedCmakeLauncherIsLinkedIntoTheWrapperPath() {
+    @Test fun packagedLauncherIsLinkedIntoTheWrapperPathForCmakeAndNinja() {
         val runtime = temporary.newFolder("runtime")
         val launcher = temporary.newFile(VcpkgToolScripts.CMAKE_LAUNCHER_FILE)
         try {
@@ -116,8 +116,10 @@ class VcpkgToolScriptsTest {
             assumeNoException("Symbolic links are unavailable on this filesystem", error)
         }
 
-        val cmake = File(runtime, "wrappers/cmake").toPath()
-        assertThat(Files.isSymbolicLink(cmake)).isTrue()
-        assertThat(Files.readSymbolicLink(cmake)).isEqualTo(launcher.toPath().toAbsolutePath())
+        listOf("cmake", "ninja").forEach { tool ->
+            val link = File(runtime, "wrappers/$tool").toPath()
+            assertThat(Files.isSymbolicLink(link)).isTrue()
+            assertThat(Files.readSymbolicLink(link)).isEqualTo(launcher.toPath().toAbsolutePath())
+        }
     }
 }

@@ -10,13 +10,14 @@ internal object VcpkgToolScripts {
     const val MIRROR_ENV = "TINA_GITHUB_MIRROR"
     const val CMAKE_LAUNCHER_FILE = "libtina_vcpkg_cmake_launcher.so"
     private const val DOWNLOAD_SCRIPT = "download-mirror.sh"
+    private val LAUNCHER_TOOLS = listOf("cmake", "ninja")
 
     fun write(directory: File, runtime: File, tools: List<String>, cmakeLauncher: File? = null) {
         val wrappers = File(directory, "wrappers")
         check(wrappers.isDirectory || wrappers.mkdirs())
         tools.forEach { name -> writeExecutable(File(wrappers, name), wrapper(runtime, name)) }
         writeExecutable(File(wrappers, DOWNLOAD_SCRIPT), downloadScript(runtime))
-        updateCmakeLauncher(wrappers, cmakeLauncher)
+        updateToolLaunchers(wrappers, cmakeLauncher)
     }
 
     fun environment(runtime: File, settings: GitHubRegistryProxySettings): Map<String, String> {
@@ -86,18 +87,20 @@ internal object VcpkgToolScripts {
         }
     }
 
-    private fun updateCmakeLauncher(wrappers: File, cmakeLauncher: File?) {
-        val link = File(wrappers, "cmake").toPath()
-        if (cmakeLauncher?.isFile == true) {
-            val target = cmakeLauncher.toPath().toAbsolutePath().normalize()
-            val currentTarget = if (Files.isSymbolicLink(link)) {
-                runCatching { Files.readSymbolicLink(link) }.getOrNull()
-            } else null
-            if (currentTarget == target) return
-            if (Files.exists(link, LinkOption.NOFOLLOW_LINKS)) Files.delete(link)
-            Files.createSymbolicLink(link, target)
-        } else if (Files.isSymbolicLink(link)) {
-            Files.deleteIfExists(link)
+    private fun updateToolLaunchers(wrappers: File, launcher: File?) {
+        val target = launcher?.takeIf { it.isFile }?.toPath()?.toAbsolutePath()?.normalize()
+        LAUNCHER_TOOLS.forEach { name ->
+            val link = File(wrappers, name).toPath()
+            if (target != null) {
+                val currentTarget = if (Files.isSymbolicLink(link)) {
+                    runCatching { Files.readSymbolicLink(link) }.getOrNull()
+                } else null
+                if (currentTarget == target) return@forEach
+                if (Files.exists(link, LinkOption.NOFOLLOW_LINKS)) Files.delete(link)
+                Files.createSymbolicLink(link, target)
+            } else if (Files.isSymbolicLink(link)) {
+                Files.deleteIfExists(link)
+            }
         }
     }
 
