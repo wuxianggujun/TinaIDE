@@ -204,7 +204,11 @@ class PRootProcessRunnerTest {
         override fun getErrorStream(): InputStream = stderr
         override fun waitFor(): Int { finished.await(); return if (destroyed) 143 else 0 }
         override fun waitFor(timeout: Long, unit: TimeUnit): Boolean = finished.await(timeout, unit)
-        override fun exitValue(): Int = if (finished.count == 0L) if (destroyed) 143 else 0 else throw IllegalThreadStateException()
+        override fun exitValue(): Int = if (finished.count == 0L) {
+            if (destroyed) 143 else 0
+        } else {
+            throw IllegalThreadStateException()
+        }
         override fun destroy() { destroyed = true; stdinWriter.close(); finished.countDown() }
         override fun destroyForcibly(): Process { destroy(); return this }
         override fun isAlive(): Boolean = finished.count > 0

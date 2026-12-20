@@ -127,7 +127,10 @@ internal object PRootProcessRunner {
                     append(stderr.snapshot())
                     if (timedOut) {
                         if (isNotEmpty()) appendLine()
-                        append(if (!finished) "Process timed out after ${timeoutMs}ms" else "Process output drain timed out")
+                        append(
+                            if (!finished) "Process timed out after ${timeoutMs}ms"
+                            else "Process output drain timed out",
+                        )
                     }
                 },
                 durationMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt),
