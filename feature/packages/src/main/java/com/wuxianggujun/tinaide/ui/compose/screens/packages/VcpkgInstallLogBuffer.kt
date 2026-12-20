@@ -13,7 +13,7 @@ internal class VcpkgInstallLogBuffer(
         fontSizeSp = 12f,
         showLineNumbers = false,
         gutterMode = EditorGutterMode.HIDDEN,
-    ).apply { setWordWrap(true) }
+    )
     private var previous = emptyList<String>()
 
     fun update(lines: List<String>) {

@@ -17,6 +17,7 @@ class VcpkgInstallLogBufferTest {
             val document = buffer.document
             assertThat(document.state.config.showLineNumbers).isFalse()
             assertThat(document.state.config.gutterMode).isEqualTo(EditorGutterMode.HIDDEN)
+            assertThat(document.state.config.wordWrap).isFalse()
             buffer.update(listOf("Detecting compiler", "error: compile failed"))
             document.state.selectRange(0, "Detecting".length)
 
