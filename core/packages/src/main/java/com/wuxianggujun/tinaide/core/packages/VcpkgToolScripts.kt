@@ -2,17 +2,21 @@ package com.wuxianggujun.tinaide.core.packages
 
 import com.wuxianggujun.tinaide.core.network.registry.GitHubRegistryProxySettings
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption
 
 /** Native tools inherit a per-install mirror selection, without modifying the user's Git config. */
 internal object VcpkgToolScripts {
     const val MIRROR_ENV = "TINA_GITHUB_MIRROR"
+    const val CMAKE_LAUNCHER_FILE = "libtina_vcpkg_cmake_launcher.so"
     private const val DOWNLOAD_SCRIPT = "download-mirror.sh"
 
-    fun write(directory: File, runtime: File, tools: List<String>) {
+    fun write(directory: File, runtime: File, tools: List<String>, cmakeLauncher: File? = null) {
         val wrappers = File(directory, "wrappers")
         check(wrappers.isDirectory || wrappers.mkdirs())
         tools.forEach { name -> writeExecutable(File(wrappers, name), wrapper(runtime, name)) }
         writeExecutable(File(wrappers, DOWNLOAD_SCRIPT), downloadScript(runtime))
+        updateCmakeLauncher(wrappers, cmakeLauncher)
     }
 
     fun environment(runtime: File, settings: GitHubRegistryProxySettings): Map<String, String> {
@@ -79,6 +83,21 @@ internal object VcpkgToolScripts {
             VcpkgCatalogStore.atomicReplace(next, file)
         } finally {
             next.delete()
+        }
+    }
+
+    private fun updateCmakeLauncher(wrappers: File, cmakeLauncher: File?) {
+        val link = File(wrappers, "cmake").toPath()
+        if (cmakeLauncher?.isFile == true) {
+            val target = cmakeLauncher.toPath().toAbsolutePath().normalize()
+            val currentTarget = if (Files.isSymbolicLink(link)) {
+                runCatching { Files.readSymbolicLink(link) }.getOrNull()
+            } else null
+            if (currentTarget == target) return
+            if (Files.exists(link, LinkOption.NOFOLLOW_LINKS)) Files.delete(link)
+            Files.createSymbolicLink(link, target)
+        } else if (Files.isSymbolicLink(link)) {
+            Files.deleteIfExists(link)
         }
     }
 

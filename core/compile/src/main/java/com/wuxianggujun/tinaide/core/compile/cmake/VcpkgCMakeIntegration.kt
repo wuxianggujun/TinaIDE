@@ -95,7 +95,9 @@ internal object VcpkgCMakeIntegration {
                 // Per-command TMPDIR and launcher state must not invalidate every cached package ABI.
                 appendLine("set(VCPKG_ENV_PASSTHROUGH_UNTRACKED PATH LD_LIBRARY_PATH LD_PRELOAD TMPDIR HOME " +
                     "GIT_EXEC_PATH GIT_SSL_CAINFO CURL_CA_BUNDLE SSL_CERT_FILE http_proxy https_proxy HTTP_PROXY HTTPS_PROXY " +
-                    "TINA_GITHUB_MIRROR X_VCPKG_ASSET_SOURCES)")
+                    "TINA_GITHUB_MIRROR X_VCPKG_ASSET_SOURCES TINA_VCPKG_CMAKE_REAL TINA_VCPKG_LINKER64 " +
+                    "TINA_EXEC__SYSTEM_LINKER_EXEC__MODE TINA_EXEC__PROC_SELF_EXE TINA_APP__DATA_DIR " +
+                    "TINA_APP__LEGACY_DATA_DIR TINA_ROOTFS COMPILER_PATH TINAIDE_LLVM_WRAP_EXEC_LINKER64)")
             })
             listOf(
                 executable.absolutePath, "install", "--triplet=$triplet", "--host-triplet=$triplet",

@@ -3,7 +3,9 @@ package com.wuxianggujun.tinaide.core.packages
 import com.google.common.truth.Truth.assertThat
 import com.wuxianggujun.tinaide.core.network.registry.GitHubRegistryProxySettings
 import java.io.File
+import java.nio.file.Files
 import java.util.concurrent.TimeUnit
+import org.junit.Assume.assumeNoException
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -103,5 +105,19 @@ class VcpkgToolScriptsTest {
         assertThat(environment["X_VCPKG_ASSET_SOURCES"]).startsWith("x-script,/system/bin/sh ")
         assertThat(environment["X_VCPKG_ASSET_SOURCES"]).endsWith(" {url} {dst}")
         assertThat(environment["X_VCPKG_ASSET_SOURCES"]).doesNotContain("x-block-origin")
+    }
+
+    @Test fun packagedCmakeLauncherIsLinkedIntoTheWrapperPath() {
+        val runtime = temporary.newFolder("runtime")
+        val launcher = temporary.newFile(VcpkgToolScripts.CMAKE_LAUNCHER_FILE)
+        try {
+            VcpkgToolScripts.write(runtime, runtime, listOf("git"), launcher)
+        } catch (error: java.nio.file.FileSystemException) {
+            assumeNoException("Symbolic links are unavailable on this filesystem", error)
+        }
+
+        val cmake = File(runtime, "wrappers/cmake").toPath()
+        assertThat(Files.isSymbolicLink(cmake)).isTrue()
+        assertThat(Files.readSymbolicLink(cmake)).isEqualTo(launcher.toPath().toAbsolutePath())
     }
 }

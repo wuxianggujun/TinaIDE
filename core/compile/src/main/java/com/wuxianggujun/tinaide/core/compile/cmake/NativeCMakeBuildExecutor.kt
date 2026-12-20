@@ -1186,7 +1186,12 @@ class NativeCMakeBuildExecutor(
                 managedInstallationRoot = installed,
                 installDependencies = requirements?.needsInstall ?: true,
                 runtimeRoot = managed?.root,
-            )?.let { plan -> plan.copy(environment = plan.environment + managed?.environment.orEmpty()) }
+            )?.let { plan ->
+                plan.copy(environment = plan.environment + managed?.environment.orEmpty() + mapOf(
+                    "TINA_VCPKG_CMAKE_REAL" to cmakeBinary.absolutePath,
+                    "TINA_VCPKG_LINKER64" to linker64,
+                ))
+            }
         } catch (error: Exception) {
             if (error is CancellationException) throw error
             Timber.tag(TAG).w(error, "Invalid project vcpkg configuration")

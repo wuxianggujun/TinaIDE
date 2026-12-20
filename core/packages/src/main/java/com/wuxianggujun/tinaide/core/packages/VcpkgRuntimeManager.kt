@@ -32,6 +32,7 @@ class VcpkgRuntimeManager(private val context: Context) {
         mutex.withLock {
             val operation = currentCoroutineContext()
             val base = ProjectPaths.getVcpkgRoot(context)
+            val cmakeLauncher = File(context.applicationInfo.nativeLibraryDir, VcpkgToolScripts.CMAKE_LAUNCHER_FILE)
             val manifestBytes = context.assets.open("vcpkg/runtime.json").use { it.readBytesBounded(128 * 1024) }
             val manifest = JSONObject(PackageMetadataFiles.decodeUtf8(manifestBytes))
             if (manifest.getString("abi") != abi) throw VcpkgException(Strings.vcpkg_invalid_cli)
@@ -89,7 +90,7 @@ class VcpkgRuntimeManager(private val context: Context) {
                     require(sha256(executable.readBytes()) == manifest.getString("cliSha256"))
                     requireExecutable(executable, abi)
                     REQUIRED.forEach { requireExecutable(File(prepared, "bin/$it"), abi) }
-                    VcpkgToolScripts.write(prepared, runtime, REQUIRED)
+                    VcpkgToolScripts.write(prepared, runtime, REQUIRED, cmakeLauncher)
                     File(prepared, ".complete").writeText(revision, Charsets.UTF_8)
                     operation.ensureActive()
                     Files.move(prepared.toPath(), runtime.toPath())
@@ -98,7 +99,7 @@ class VcpkgRuntimeManager(private val context: Context) {
                 }
             }
             // Upgrade scripts in existing verified runtimes without downloading the tools again.
-            VcpkgToolScripts.write(runtime, runtime, REQUIRED)
+            VcpkgToolScripts.write(runtime, runtime, REQUIRED, cmakeLauncher)
             val root = VcpkgCatalogStore(context).ensureSources()
             val cli = File(root, "vcpkg")
             val expectedHash = manifest.getString("cliSha256")
