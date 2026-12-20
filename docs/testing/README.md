@@ -7,6 +7,10 @@
 - [0.19.18 发布记录](release-0.19.18-2026-12-13.md) · [0.19.17 发布记录](release-0.19.17-2026-12-13.md)
 - [12 月 12 日内置 LLDB 验证](native-debugger-2026-12-12.md)记录独立调试器的运行条件和结果。
 
+## 2026-12-20 PRoot 物理真机验收
+
+[PMS110 物理真机验收](2026-12-20_proot-physical-device.md)记录 APK 内 `libproot.so`/`init-proot.sh`、真实应用 UID、普通与兼容模式、基础 guest 子进程及超时回收的通过结果，并明确测试 APK 被厂商安装器阻塞、尚无 `PRootRuntimeSmokeTest` 结果以及未覆盖 APT 安装、X11 和性能对比。
+
 ## 横屏内嵌聊天面板
 
 [实际面板约束与布局回归](2026-12-10_embedded-chat-landscape.md)记录横屏大窗口中 300dp 嵌入聊天区被历史栏挤成 0dp 的复现、修复前后四项 Compose 回归、远端完整 CI、x86_64 Debug APK 构建与模拟器安装，以及尚未完成的聊天页面／真机交互验收；本修复位于 `Unreleased`。
