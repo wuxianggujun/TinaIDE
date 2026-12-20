@@ -108,6 +108,18 @@
 
 回归测试位于 `core/proot/.../PRootProcessRunnerTest.kt`，覆盖 stdin 与输出反向填满、命令超时、协程取消、子进程延迟关闭 pipe、流式尾部限长，以及交互停止的 graceful→force 顺序。Linux desktop 模块也有 host process graceful stop 测试。APT / distro 下载及桌面 provisioning 继续使用它们自己的 HTTP/操作超时，不会因此重新执行用户命令。
 
+### 失败命令不自动重放（2026-12-20）
+
+`execute()` 与 `executeWithOutput()` 原先在启动模式缓存失效、`SIGSEGV/139` 或 `ENOSYS` 后递归重试。失败不代表命令没有执行：安装脚本、构建或用户程序可能已经修改了文件，自动重放会重复副作用，流式回调也可能被触发两轮。
+
+现在两个入口共用失败策略处理，**每次调用只启动一次用户命令，返回本次的退出码、输出和超时状态**：
+
+- 疑似启动模式失效时只清除缓存，下次调用再用无副作用的探针重新选择模式。
+- 符合兼容性错误特征且没有显式兼容开关、没有传入 `PROOT_NO_SECCOMP` 时，只为同一 manager 的后续调用开启兼容模式。
+- 超时、成功或普通业务错误不会自动修改兼容策略。流式输出不插入重试提示，也不会重发进程启动通知。
+
+`PRootManagerTest` 通过注入 host 进程启动函数统计真实执行路径，覆盖普通/流式入口的启动次数、原始失败输出、回调次数、下一次调用的探针与兼容环境、超时及显式配置边界。本轮 `:core:proot:testDebugUnitTest` 共 84 项通过（含 manager 15 项）；这属于 JVM/Robolectric 回归，不代替 Android App 域下的真实 APT、进程回收或 X11 验收。
+
 下一步门槛：同一应用 UID、同一 rootfs 和同一发布配置下，对比源码构建的 PRoot 与候选 runner；覆盖 ARM64 / x86_64、4 / 16 KiB，测试目录绑定、子进程、APT、PTY、取消与 X11。仅在功能通过后比较冷启动、热启动和同一项目的 guest 构建中位耗时。若以后开放实验选项，应先在**当前 profile** 成功执行真实探针；失败保留 PRoot，不重装系统、不自动重放用户命令。
 
 ## 已删除边界

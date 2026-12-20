@@ -27,17 +27,26 @@ import timber.log.Timber
  * 注意：proot 必须在 nativeLibraryDir 中才能被执行，因为 Android 允许执行 APK 中的 native library。
  * 如果从可写目录执行，会因为 W^X 保护而失败。
  */
-class PRootManager(
+class PRootManager internal constructor(
     private val context: Context,
-    private val rootfsPath: String
+    private val rootfsPath: String,
+    private val processStarter: (Array<String>, Array<String>, File) -> Process,
 ) {
+    constructor(context: Context, rootfsPath: String) : this(
+        context,
+        rootfsPath,
+        { command, environment, workingDirectory ->
+            Runtime.getRuntime().exec(command, environment, workingDirectory)
+        },
+    )
+
     private val compatLoggedOnce = AtomicBoolean(false)
     private val launchConfigLock = Any()
     private val pathValidator by lazy { PathValidator(context) }
 
     /**
      * PRoot 兼容模式开关：
-     * - `null`：自动（仅在老旧内核上可能开启）
+     * - `null`：自动（老旧内核默认开启，运行失败后可为下一次命令开启）
      * - `true/false`：强制开/关（用于调试与回归对比）
      */
     @Volatile
@@ -316,6 +325,7 @@ class PRootManager(
         return probed
     }
 
+    /** Executes the user command once; runtime recovery only changes subsequent launches. */
     suspend fun execute(
         command: List<String>,
         workDir: String = "/",
@@ -390,39 +400,7 @@ class PRootManager(
                 )
             }
 
-            if (env[ENV_TINA_PROOT_LAUNCH_CONFIG_RETRY] != "1" &&
-                invalidateLaunchConfigIfNeeded(finalResult, launchConfig)
-            ) {
-                sessionLogger?.writeInfo("auto-retry: cleared stale proot launch config")
-                val retryEnv = env + (ENV_TINA_PROOT_LAUNCH_CONFIG_RETRY to "1")
-                return@withContext execute(
-                    command = command,
-                    workDir = workDir,
-                    env = retryEnv,
-                    timeout = timeout,
-                    stdin = stdin
-                )
-            }
-
-            if (shouldAutoRetryWithCompat(finalResult, env)) {
-                sessionLogger?.writeInfo("auto-retry: detected proot runtime crash, retry with PROOT_NO_SECCOMP=1")
-                Timber.tag("PRootManager").w("Detected proot runtime crash; retrying with compat mode (PROOT_NO_SECCOMP=1)")
-
-                // 若用户未强制关闭 compat，则在本实例内记忆为“需要 compat”，避免后续反复崩溃。
-                if (forceCompatMode == null) {
-                    forceCompatMode = true
-                }
-
-                val retryEnv = env + buildCompatOverrideEnv()
-                return@withContext execute(
-                    command = command,
-                    workDir = workDir,
-                    env = retryEnv,
-                    timeout = timeout,
-                    stdin = stdin
-                )
-            }
-
+            updateLaunchPolicyAfterExecution(finalResult, launchConfig, env, sessionLogger)
             sessionLogger?.writeExit(finalResult.exitCode, finalResult.timedOut, finalResult.durationMs)
             finalResult
         } finally {
@@ -435,6 +413,7 @@ class PRootManager(
      *
      * 用于运行用户程序，支持无限循环、长时间运行的程序
      * 程序会一直运行直到自然结束或被手动停止
+     * 失败时不会自动重放命令，也不会因恢复启动策略重复触发回调。
      *
      * @param timeout 可选超时（毫秒）；为 null 时不限制
      * @param onProcessStarted 进程启动后的回调，传递 Process 对象用于外部管理（如停止）
@@ -507,42 +486,7 @@ class PRootManager(
                 )
             }
 
-            if (env[ENV_TINA_PROOT_LAUNCH_CONFIG_RETRY] != "1" &&
-                invalidateLaunchConfigIfNeeded(finalResult, launchConfig)
-            ) {
-                sessionLogger?.writeInfo("auto-retry: cleared stale proot launch config")
-                onOutput("[TinaIDE] PRoot launch mode changed; retrying...")
-                val retryEnv = env + (ENV_TINA_PROOT_LAUNCH_CONFIG_RETRY to "1")
-                return@withContext executeWithOutput(
-                    command = command,
-                    workDir = workDir,
-                    env = retryEnv,
-                    timeout = timeout,
-                    onProcessStarted = onProcessStarted,
-                    onOutput = onOutput
-                )
-            }
-
-            if (shouldAutoRetryWithCompat(finalResult, env)) {
-                sessionLogger?.writeInfo("auto-retry: detected proot runtime crash, retry with PROOT_NO_SECCOMP=1")
-                Timber.tag("PRootManager").w("Detected proot runtime crash; retrying with compat mode (PROOT_NO_SECCOMP=1)")
-                onOutput("[TinaIDE] Detected PRoot runtime compatibility issue; retrying with compat mode...")
-
-                if (forceCompatMode == null) {
-                    forceCompatMode = true
-                }
-
-                val retryEnv = env + buildCompatOverrideEnv()
-                return@withContext executeWithOutput(
-                    command = command,
-                    workDir = workDir,
-                    env = retryEnv,
-                    timeout = timeout,
-                    onProcessStarted = onProcessStarted,
-                    onOutput = onOutput
-                )
-            }
-
+            updateLaunchPolicyAfterExecution(finalResult, launchConfig, env, sessionLogger)
             sessionLogger?.writeExit(finalResult.exitCode, finalResult.timedOut, finalResult.durationMs)
             finalResult
         } finally {
@@ -550,9 +494,27 @@ class PRootManager(
         }
     }
 
-    private fun shouldAutoRetryWithCompat(result: PRootResult, extraEnv: Map<String, String>): Boolean {
+    private fun updateLaunchPolicyAfterExecution(
+        result: PRootResult,
+        launchConfig: LaunchConfig?,
+        extraEnv: Map<String, String>,
+        sessionLogger: PRootSessionLogger?,
+    ) {
+        // A failing command may already have changed files or packages. Never replay it:
+        // cache invalidation and compatibility changes apply only to future launches.
+        if (invalidateLaunchConfigIfNeeded(result, launchConfig)) {
+            sessionLogger?.writeInfo("Cleared stale proot launch config; next command will probe again")
+        }
+        if (shouldEnableCompatForNextCommand(result, extraEnv)) {
+            forceCompatMode = true
+            sessionLogger?.writeInfo("Detected proot compatibility failure; compat mode enabled for next command")
+            Timber.tag("PRootManager").w("PRoot compatibility failure; enabling compat mode for next command without replaying current command")
+        }
+    }
+
+    private fun shouldEnableCompatForNextCommand(result: PRootResult, extraEnv: Map<String, String>): Boolean {
         if (result.exitCode == 0 || result.timedOut) return false
-        if (forceCompatMode == false) return false
+        if (forceCompatMode != null) return false
         if (extraEnv.containsKey("PROOT_NO_SECCOMP")) return false
 
         val lower = result.combinedOutput.lowercase()
@@ -571,11 +533,6 @@ class PRootManager(
 
         return false
     }
-
-    private fun buildCompatOverrideEnv(): Map<String, String> = mapOf(
-        "PROOT_NO_SECCOMP" to "1",
-        "KERNEL_RELEASE" to getEffectiveKernelRelease(compatModeEnabled = true),
-    )
 
     fun startInteractive(
         command: List<String>,
@@ -630,7 +587,7 @@ class PRootManager(
         environment: Array<String>,
     ): Process {
         val hostWorkingDirectory = context.filesDir.apply { mkdirs() }
-        return Runtime.getRuntime().exec(command, environment, hostWorkingDirectory)
+        return processStarter(command, environment, hostWorkingDirectory)
     }
 
     fun buildPRootCommandLine(
@@ -873,8 +830,6 @@ class PRootManager(
         return env
     }
 
-    private fun getEffectiveKernelRelease(): String = getEffectiveKernelRelease(isCompatModeEnabled())
-
     private fun getEffectiveKernelRelease(compatModeEnabled: Boolean): String {
         // KISS：只做两档收敛：
         // - normal：最多伪装到 5.4（常见稳定基线）
@@ -954,7 +909,6 @@ class PRootManager(
         private const val ENV_TINA_PROOT_LD_PRELOAD_DIRECT = "TINA_PROOT__LD_PRELOAD_DIRECT"
         private const val ENV_TINA_PROOT_LD_PRELOAD_LINKER = "TINA_PROOT__LD_PRELOAD_LINKER"
         private const val ENV_TINA_PROOT_ENABLE_TINA_EXEC = "TINA_PROOT_ENABLE_TINA_EXEC"
-        private const val ENV_TINA_PROOT_LAUNCH_CONFIG_RETRY = "TINA_PROOT_LAUNCH_CONFIG_RETRY"
         private val initScriptLock = Any()
         internal const val LAUNCH_CONFIG_VERSION = "guest-child-probe-v3"
         private const val LAUNCH_PROBE_MARKER = "__TINA_PROOT_OK__"
