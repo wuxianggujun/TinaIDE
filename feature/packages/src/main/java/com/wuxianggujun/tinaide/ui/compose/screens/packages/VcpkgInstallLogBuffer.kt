@@ -1,5 +1,6 @@
 package com.wuxianggujun.tinaide.ui.compose.screens.packages
 
+import com.wuxianggujun.tinaide.core.editorview.EditorGutterMode
 import com.wuxianggujun.tinaide.ui.runtime.LogDocument
 import com.wuxianggujun.tinaide.ui.runtime.LogEntry
 
@@ -7,7 +8,12 @@ import com.wuxianggujun.tinaide.ui.runtime.LogEntry
 internal class VcpkgInstallLogBuffer(
     private val maxLines: Int = MAX_INSTALL_LOG_LINES,
 ) : AutoCloseable {
-    val document = LogDocument(maxLines = maxLines, fontSizeSp = 13f).apply { setWordWrap(true) }
+    val document = LogDocument(
+        maxLines = maxLines,
+        fontSizeSp = 12f,
+        showLineNumbers = false,
+        gutterMode = EditorGutterMode.HIDDEN,
+    ).apply { setWordWrap(true) }
     private var previous = emptyList<String>()
 
     fun update(lines: List<String>) {

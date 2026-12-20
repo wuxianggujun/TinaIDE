@@ -29,6 +29,8 @@ class LogDocument(
     private val maxLines: Int = GRAPHICAL_LOG_MAX_LINES,
     private val maxCharacters: Int = GRAPHICAL_LOG_MAX_CHARACTERS,
     fontSizeSp: Float = 11f,
+    showLineNumbers: Boolean = true,
+    gutterMode: EditorGutterMode = EditorGutterMode.LABELS,
 ) : AutoCloseable {
     init {
         require(maxLines > 0 && maxCharacters > 0)
@@ -36,14 +38,14 @@ class LogDocument(
 
     private val buffer = RopeTextBuffer(history = DefaultEditHistory(maxHistorySize = 0, maxHistoryCharacters = 0))
     val state = EditorState(buffer, config = EditorConfig(
-        showLineNumbers = true,
+        showLineNumbers = showLineNumbers,
         pinLineNumber = true,
         fontSizeSp = fontSizeSp,
         wordWrap = false,
         codeFolding = false,
         rainbowBrackets = false,
         bracketPairGuides = false,
-        gutterMode = EditorGutterMode.LABELS,
+        gutterMode = gutterMode,
     )).apply {
         colorScheme = EditorColorScheme.builtinDark().let {
             it.copy(currentLineBackground = Color.Transparent, lineNumberForegroundActive = it.lineNumberForeground)

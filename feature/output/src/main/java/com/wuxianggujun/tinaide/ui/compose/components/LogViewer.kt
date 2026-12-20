@@ -94,6 +94,7 @@ fun OutputLogPanel(
     onClear: () -> Unit,
     modifier: Modifier = Modifier,
     onLineTap: ((String) -> Unit)? = null,
+    compact: Boolean = false,
 ) {
     if (document.lineCount == 0) {
         EmptyStateContent(message = stringResource(emptyMessage), modifier = modifier.fillMaxSize())
@@ -119,6 +120,9 @@ fun OutputLogPanel(
     SideEffect { document.applyTheme(scheme, palette) }
     val context = LocalContext.current
     val search = document.search
+    val controlSize = if (compact) 32.dp else 36.dp
+    val iconSize = if (compact) 18.dp else 19.dp
+    val toolbarPadding = if (compact) 2.dp else 4.dp
     Column(modifier.fillMaxSize()) {
         if (search.active) {
             GraphicalRuntimeLogSearchBar(search) {
@@ -126,33 +130,33 @@ fun OutputLogPanel(
                 document.onUserScroll()
             }
         } else {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { search.open(); document.onUserScroll() }, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Default.Search, stringResource(Strings.floating_overlay_log_search), Modifier.size(19.dp))
+            Row(Modifier.fillMaxWidth().padding(horizontal = toolbarPadding), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { search.open(); document.onUserScroll() }, modifier = Modifier.size(controlSize)) {
+                    Icon(Icons.Default.Search, stringResource(Strings.floating_overlay_log_search), Modifier.size(iconSize))
                 }
                 IconToggleButton(
                     checked = document.state.config.wordWrap,
                     onCheckedChange = document::setWordWrap,
-                    modifier = Modifier.size(36.dp),
+                    modifier = Modifier.size(controlSize),
                 ) {
-                    Icon(Icons.AutoMirrored.Filled.WrapText, stringResource(Strings.settings_word_wrap), Modifier.size(19.dp))
+                    Icon(Icons.AutoMirrored.Filled.WrapText, stringResource(Strings.settings_word_wrap), Modifier.size(iconSize))
                 }
-                IconButton(onClick = document.state::selectAll, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Default.SelectAll, stringResource(Strings.action_select_all), Modifier.size(19.dp))
+                IconButton(onClick = document.state::selectAll, modifier = Modifier.size(controlSize)) {
+                    Icon(Icons.Default.SelectAll, stringResource(Strings.action_select_all), Modifier.size(iconSize))
                 }
-                IconButton(onClick = { copyLog(context, document, clipboardLabel) }, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Default.ContentCopy, stringResource(Strings.action_copy), Modifier.size(19.dp))
+                IconButton(onClick = { copyLog(context, document, clipboardLabel) }, modifier = Modifier.size(controlSize)) {
+                    Icon(Icons.Default.ContentCopy, stringResource(Strings.action_copy), Modifier.size(iconSize))
                 }
                 Box(Modifier.weight(1f))
                 IconButton(onClick = {
                     document.state.clearSelection()
                     document.scrollToEnd()
                     document.onUserScroll()
-                }, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Default.ArrowDownward, stringResource(Strings.action_scroll_to_bottom), Modifier.size(19.dp))
+                }, modifier = Modifier.size(controlSize)) {
+                    Icon(Icons.Default.ArrowDownward, stringResource(Strings.action_scroll_to_bottom), Modifier.size(iconSize))
                 }
-                IconButton(onClick = onClear, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Default.Delete, stringResource(Strings.action_clear), Modifier.size(19.dp))
+                IconButton(onClick = onClear, modifier = Modifier.size(controlSize)) {
+                    Icon(Icons.Default.Delete, stringResource(Strings.action_clear), Modifier.size(iconSize))
                 }
             }
         }

@@ -2,6 +2,7 @@ package com.wuxianggujun.tinaide.ui.compose.screens.packages
 
 import android.app.Application
 import com.google.common.truth.Truth.assertThat
+import com.wuxianggujun.tinaide.core.editorview.EditorGutterMode
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -14,6 +15,8 @@ class VcpkgInstallLogBufferTest {
     fun appendPreservesSelectionAndErrorDecoration() {
         VcpkgInstallLogBuffer().use { buffer ->
             val document = buffer.document
+            assertThat(document.state.config.showLineNumbers).isFalse()
+            assertThat(document.state.config.gutterMode).isEqualTo(EditorGutterMode.HIDDEN)
             buffer.update(listOf("Detecting compiler", "error: compile failed"))
             document.state.selectRange(0, "Detecting".length)
 

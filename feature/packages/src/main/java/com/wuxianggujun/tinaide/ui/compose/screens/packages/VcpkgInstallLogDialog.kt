@@ -1,6 +1,7 @@
 package com.wuxianggujun.tinaide.ui.compose.screens.packages
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.LinearProgressIndicator
@@ -11,6 +12,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.wuxianggujun.tinaide.core.i18n.Strings
@@ -35,7 +37,13 @@ internal fun VcpkgInstallLogDialog(
     val buffer = remember { VcpkgInstallLogBuffer() }
     DisposableEffect(buffer) { onDispose(buffer::close) }
     LaunchedEffect(buffer, output) { buffer.update(output) }
-    TinaCustomDialog(onDismissRequest = onDismiss) {
+    val maxLogHeight = (LocalConfiguration.current.screenHeightDp * 0.62f)
+        .coerceIn(180f, 520f)
+        .dp
+    TinaCustomDialog(
+        onDismissRequest = onDismiss,
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+    ) {
         TinaDialogContentColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             TinaDialogTitleText(stringResource(Strings.vcpkg_install_log_title))
             if (running) {
@@ -51,7 +59,8 @@ internal fun VcpkgInstallLogDialog(
                 emptyMessage = Strings.vcpkg_install_log_empty,
                 clipboardLabel = Strings.vcpkg_install_log_title,
                 onClear = onClear,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 180.dp, max = 420.dp),
+                compact = true,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 180.dp, max = maxLogHeight),
             )
             TinaDialogActionRow {
                 TinaTextButton(text = stringResource(Strings.btn_close), onClick = onDismiss)
