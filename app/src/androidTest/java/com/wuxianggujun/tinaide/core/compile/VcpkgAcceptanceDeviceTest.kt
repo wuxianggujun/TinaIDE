@@ -23,6 +23,7 @@ class VcpkgAcceptanceDeviceTest {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val args = InstrumentationRegistry.getArguments()
         val phase = args.getString("vcpkgPhase", "configure")
+        val timeoutMs = args.getString("vcpkgTimeoutMs")?.toLongOrNull() ?: 50_000L
         val fixture = File(context.filesDir, "device-acceptance")
         val project = File(fixture, "project")
         assertTrue("Prepare CMake project first", File(project, "CMakeLists.txt").isFile)
@@ -41,7 +42,7 @@ class VcpkgAcceptanceDeviceTest {
         val evidence = regressionEvidenceDirectory(context)
         val report = JSONObject().put("phase", phase)
         try {
-            withTimeout(50_000) {
+            withTimeout(timeoutMs) {
                 when (phase) {
                     "configure", "repeat" -> {
                         val result = executor.configure(project, build, options)

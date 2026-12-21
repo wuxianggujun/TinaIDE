@@ -107,19 +107,37 @@ class VcpkgToolScriptsTest {
         assertThat(environment["X_VCPKG_ASSET_SOURCES"]).doesNotContain("x-block-origin")
     }
 
-    @Test fun packagedLauncherIsLinkedIntoTheWrapperPathForCmakeAndNinja() {
+    @Test fun packagedLauncherTakesOverToolchainAndRuntimeHelpers() {
         val runtime = temporary.newFolder("runtime")
         val launcher = temporary.newFile(VcpkgToolScripts.CMAKE_LAUNCHER_FILE)
+        val helpers = listOf("git", "curl", "zip", "unzip", "pkg-config")
         try {
-            VcpkgToolScripts.write(runtime, runtime, listOf("git"), launcher)
+            VcpkgToolScripts.write(runtime, runtime, helpers, launcher)
         } catch (error: java.nio.file.FileSystemException) {
             assumeNoException("Symbolic links are unavailable on this filesystem", error)
         }
 
-        listOf("cmake", "ninja").forEach { tool ->
+        (listOf("cmake", "ninja") + helpers).forEach { tool ->
             val link = File(runtime, "wrappers/$tool").toPath()
             assertThat(Files.isSymbolicLink(link)).isTrue()
             assertThat(Files.readSymbolicLink(link)).isEqualTo(launcher.toPath().toAbsolutePath())
+        }
+        helpers.forEach { tool ->
+            val script = File(runtime, "wrappers.d/$tool")
+            assertThat(script.isFile).isTrue()
+            assertThat(script.readText(Charsets.UTF_8)).isEqualTo(VcpkgToolScripts.wrapper(runtime, tool))
+        }
+        assertThat(File(runtime, "wrappers/download-mirror.sh").isFile).isTrue()
+    }
+
+    @Test fun withoutPackagedLauncherHelpersRemainPlainShellWrappers() {
+        val runtime = temporary.newFolder("runtime")
+        VcpkgToolScripts.write(runtime, runtime, listOf("git", "zip"))
+
+        listOf("git", "zip").forEach { tool ->
+            val wrapper = File(runtime, "wrappers/$tool")
+            assertThat(Files.isSymbolicLink(wrapper.toPath())).isFalse()
+            assertThat(wrapper.readText(Charsets.UTF_8)).isEqualTo(VcpkgToolScripts.wrapper(runtime, tool))
         }
     }
 }

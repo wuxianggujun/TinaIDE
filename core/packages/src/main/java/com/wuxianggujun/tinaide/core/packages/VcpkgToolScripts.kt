@@ -9,15 +9,30 @@ import java.nio.file.LinkOption
 internal object VcpkgToolScripts {
     const val MIRROR_ENV = "TINA_GITHUB_MIRROR"
     const val CMAKE_LAUNCHER_FILE = "libtina_vcpkg_cmake_launcher.so"
+    const val RUNTIME_DIR_ENV = "TINA_VCPKG_RUNTIME_DIR"
     private const val DOWNLOAD_SCRIPT = "download-mirror.sh"
-    private val LAUNCHER_TOOLS = listOf("cmake", "ninja")
+    private const val WRAPPER_SCRIPTS_DIR = "wrappers.d"
+    private val TOOLCHAIN_LAUNCHER_TOOLS = listOf("cmake", "ninja")
 
     fun write(directory: File, runtime: File, tools: List<String>, cmakeLauncher: File? = null) {
         val wrappers = File(directory, "wrappers")
         check(wrappers.isDirectory || wrappers.mkdirs())
-        tools.forEach { name -> writeExecutable(File(wrappers, name), wrapper(runtime, name)) }
         writeExecutable(File(wrappers, DOWNLOAD_SCRIPT), downloadScript(runtime))
-        updateToolLaunchers(wrappers, cmakeLauncher)
+        val launcher = cmakeLauncher?.takeIf { it.isFile }
+        if (launcher == null) {
+            tools.forEach { name -> writeExecutable(File(wrappers, name), wrapper(runtime, name)) }
+            updateToolLaunchers(wrappers, listOf("cmake", "ninja"), null)
+            return
+        }
+        // vcpkg also runs its runtime helpers from its own process (zip/unzip for binary
+        // caching, git for port fetches, ...), where a preload stripped by the process-group
+        // wrapper cannot make app-private scripts executable. Those wrappers therefore go
+        // through the packaged launcher as well; it restores tina-exec and hands the script
+        // to /system/bin/sh. The scripts stay outside the launcher symlinks.
+        val scripts = File(directory, WRAPPER_SCRIPTS_DIR)
+        check(scripts.isDirectory || scripts.mkdirs())
+        tools.forEach { name -> writeExecutable(File(scripts, name), wrapper(runtime, name)) }
+        updateToolLaunchers(wrappers, TOOLCHAIN_LAUNCHER_TOOLS + tools, launcher)
     }
 
     fun environment(runtime: File, settings: GitHubRegistryProxySettings): Map<String, String> {
@@ -87,9 +102,9 @@ internal object VcpkgToolScripts {
         }
     }
 
-    private fun updateToolLaunchers(wrappers: File, launcher: File?) {
-        val target = launcher?.takeIf { it.isFile }?.toPath()?.toAbsolutePath()?.normalize()
-        LAUNCHER_TOOLS.forEach { name ->
+    private fun updateToolLaunchers(wrappers: File, names: List<String>, launcher: File?) {
+        val target = launcher?.toPath()?.toAbsolutePath()?.normalize()
+        names.forEach { name ->
             val link = File(wrappers, name).toPath()
             if (target != null) {
                 val currentTarget = if (Files.isSymbolicLink(link)) {

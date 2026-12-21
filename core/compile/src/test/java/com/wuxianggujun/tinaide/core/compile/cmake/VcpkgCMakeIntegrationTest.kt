@@ -60,7 +60,7 @@ class VcpkgCMakeIntegrationTest {
         assertThat(triplet).contains("TINA_GITHUB_MIRROR X_VCPKG_ASSET_SOURCES")
         assertThat(triplet).contains("http_proxy https_proxy HTTP_PROXY HTTPS_PROXY")
         assertThat(triplet).contains("TINA_VCPKG_CMAKE_REAL TINA_VCPKG_NINJA_REAL")
-        assertThat(triplet).contains("TINA_VCPKG_LINKER64 TINA_VCPKG_NATIVE_LIB_DIR")
+        assertThat(triplet).contains("TINA_VCPKG_LINKER64 TINA_VCPKG_NATIVE_LIB_DIR TINA_VCPKG_RUNTIME_DIR")
         assertThat(triplet).contains("VCPKG_ENV_PASSTHROUGH_UNTRACKED")
     }
 

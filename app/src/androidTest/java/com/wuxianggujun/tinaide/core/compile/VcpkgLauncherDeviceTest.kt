@@ -39,6 +39,13 @@ class VcpkgLauncherDeviceTest {
         listOf("cmake", "ninja").forEach { tool ->
             Files.createSymbolicLink(File(wrappers, tool).toPath(), launcher.toPath())
         }
+        val runtimeDir = File(scratch, "runtime").apply { mkdirs() }
+        File(runtimeDir, "wrappers.d").mkdirs()
+        File(runtimeDir, "wrappers.d/zip").apply {
+            writeText("#!/system/bin/sh\nprintf 'zip-helper:%s:%s\\n' \"\$1\" \"\${LD_PRELOAD:-}\"\n")
+            setExecutable(true)
+        }
+        Files.createSymbolicLink(File(wrappers, "zip").toPath(), launcher.toPath())
         val shimProbe = File(scratch, "shim-probe.sh").apply {
             writeText("#!/system/bin/sh\necho shim-ok\n")
             setExecutable(true)
@@ -63,24 +70,28 @@ class VcpkgLauncherDeviceTest {
             val probeOutput = probe.inputStream.bufferedReader().use { it.readText() }
             probe.waitFor(10, TimeUnit.SECONDS) && probe.exitValue() == 0 && probeOutput.trim().startsWith("1.")
         }.getOrDefault(false)
+        val launcherEnvironment = mapOf(
+            "TINA_APP__DATA_DIR" to context.dataDir.absolutePath,
+            "TINA_APP__LEGACY_DATA_DIR" to "/data/data/${context.packageName}",
+            "TINA_ROOTFS" to context.filesDir.absolutePath,
+            "TINA_PREFIX" to "/system",
+            "TINA_EXEC__SYSTEM_LINKER_EXEC__MODE" to "enable",
+            "TINA_VCPKG_LINKER64" to linker,
+            "TINA_VCPKG_CMAKE_REAL" to File(binDir, "cmake").absolutePath,
+            "TINA_VCPKG_NINJA_REAL" to File(binDir, "ninja").absolutePath,
+            "TINA_VCPKG_NATIVE_LIB_DIR" to nativeLibDir.absolutePath,
+            "TINA_VCPKG_RUNTIME_DIR" to runtimeDir.absolutePath,
+            "HOME" to context.filesDir.absolutePath,
+            "TMPDIR" to context.cacheDir.absolutePath,
+            "PATH" to "${wrappers.absolutePath}:${binDir.absolutePath}:/system/bin:/system/xbin",
+        )
         val processBuilder = ProcessBuilder(linker, File(wrappers, "cmake").absolutePath, "-P", script.absolutePath)
             .redirectErrorStream(true)
             .directory(scratch)
         processBuilder.environment().apply {
             remove("LD_PRELOAD")
             remove("LD_LIBRARY_PATH")
-            put("TINA_APP__DATA_DIR", context.dataDir.absolutePath)
-            put("TINA_APP__LEGACY_DATA_DIR", "/data/data/${context.packageName}")
-            put("TINA_ROOTFS", context.filesDir.absolutePath)
-            put("TINA_PREFIX", "/system")
-            put("TINA_EXEC__SYSTEM_LINKER_EXEC__MODE", "enable")
-            put("TINA_VCPKG_LINKER64", linker)
-            put("TINA_VCPKG_CMAKE_REAL", File(binDir, "cmake").absolutePath)
-            put("TINA_VCPKG_NINJA_REAL", File(binDir, "ninja").absolutePath)
-            put("TINA_VCPKG_NATIVE_LIB_DIR", nativeLibDir.absolutePath)
-            put("HOME", context.filesDir.absolutePath)
-            put("TMPDIR", context.cacheDir.absolutePath)
-            put("PATH", "${wrappers.absolutePath}:${binDir.absolutePath}:/system/bin:/system/xbin")
+            putAll(launcherEnvironment)
         }
 
         val process = processBuilder.start()
@@ -94,5 +105,24 @@ class VcpkgLauncherDeviceTest {
         } else {
             assertTrue(output, output.contains("ninja_res=1") && output.contains("CANNOT LINK EXECUTABLE"))
         }
+
+        // vcpkg's own child processes (zip, unzip, git, ...) do not inherit tina-exec after
+        // the toybox setsid hop; runtime helpers must still resolve through the launcher.
+        val helper = ProcessBuilder(linker, File(wrappers, "zip").absolutePath, "probe-arg")
+            .redirectErrorStream(true)
+            .directory(scratch)
+            .apply {
+                environment().apply {
+                    remove("LD_PRELOAD")
+                    remove("LD_LIBRARY_PATH")
+                    putAll(launcherEnvironment)
+                }
+            }
+            .start()
+        val helperOutput = helper.inputStream.bufferedReader().use { it.readText() }
+        assertTrue("zip helper launcher timed out", helper.waitFor(30, TimeUnit.SECONDS))
+        assertEquals(helperOutput, 0, helper.exitValue())
+        assertTrue(helperOutput, helperOutput.contains("zip-helper:probe-arg:"))
+        assertTrue(helperOutput, helperOutput.contains("libtina_exec_linker_ld_preload.so"))
     }
 }
