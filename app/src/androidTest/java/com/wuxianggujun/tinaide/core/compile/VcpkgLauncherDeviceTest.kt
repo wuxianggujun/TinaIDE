@@ -23,10 +23,9 @@ class VcpkgLauncherDeviceTest {
     fun packagedLauncherRestoresTinaExecInsideAppDomain() = runBlocking<Unit> {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val toolchain = AndroidNativeToolchainManager(context)
-        if (!File(toolchain.getBinDir(), "cmake").isFile || !File(toolchain.getBinDir(), "ninja").isFile) {
-            val installed = toolchain.install()
-            assertTrue("Toolchain install failed: ${installed.exceptionOrNull()}", installed.isSuccess)
-        }
+        // Fingerprint-checked and idempotent: refreshes toolchains that predate the current assets.
+        val installed = toolchain.install()
+        assertTrue("Toolchain install failed: ${installed.exceptionOrNull()}", installed.isSuccess)
         val binDir = toolchain.getBinDir()
         val nativeLibDir = File(context.applicationInfo.nativeLibraryDir)
         val launcher = File(nativeLibDir, "libtina_vcpkg_cmake_launcher.so")
