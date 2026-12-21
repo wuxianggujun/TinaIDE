@@ -66,6 +66,18 @@ add_library(tina_native_activity_host SHARED
     native_activity/native_activity_host.c
 )
 
+# vcpkg internally execs cmake from PATH. Android rejects executing app-data
+# scripts from that child shell, so expose a packaged read-only ELF launcher.
+add_executable(tina_vcpkg_cmake_launcher
+    vcpkg_launcher/vcpkg_cmake_launcher.c
+)
+set_target_properties(tina_vcpkg_cmake_launcher PROPERTIES
+    PREFIX "lib"
+    SUFFIX ".so"
+)
+target_link_libraries(tina_vcpkg_cmake_launcher PRIVATE dl)
+target_link_options(tina_vcpkg_cmake_launcher PRIVATE "-Wl,-z,max-page-size=16384")
+
 # SDL 资源相对路径重定向 hook（依赖 ByteHook，通过 Android prefab 提供）。
 add_library(tina_sdl_asset_redirect SHARED
     sdl_asset_redirect/sdl_asset_redirect.cpp

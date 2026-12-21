@@ -95,6 +95,17 @@ class BottomPanelTabResolutionTest {
     }
 
     @Test
+    fun `breakpoints tab is reachable in normal editing mode`() {
+        val normalTabs = resolveNormalModeBottomTabs(showEditorPerformanceTab = false)
+        assertThat(
+            resolveSelectedBottomPanelTab(BottomPanelTab.BREAKPOINTS, normalTabs)
+        ).isEqualTo(BottomPanelTab.BREAKPOINTS)
+        assertThat(resolveVisibleBottomPanelTabs(normalTabs, BottomPanelTab.BREAKPOINTS))
+            .contains(BottomPanelTab.BREAKPOINTS)
+        assertThat(resolveOverflowBottomPanelTabs(normalTabs)).contains(BottomPanelTab.BREAKPOINTS)
+    }
+
+    @Test
     fun `resolveOverflowBottomPanelTabs exposes secondary tabs not already visible`() {
         val visibleTabs = resolveNormalModeBottomTabs(showEditorPerformanceTab = false) + BottomPanelTab.OUTLINE
 
@@ -102,6 +113,7 @@ class BottomPanelTabResolutionTest {
             BottomPanelTab.SYMBOLS,
             BottomPanelTab.BOOKMARKS,
             BottomPanelTab.GIT,
+            BottomPanelTab.BREAKPOINTS,
         ).inOrder()
     }
 

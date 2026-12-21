@@ -7,7 +7,7 @@
 | `CompactSearchInteractionTest` | 项目顶栏在 240 dp、两倍字号下不增加一行；清除保留搜索、返回收起；全局筛选、替换和 IME 提交可用 | 不等于已在所有厂商输入法和横屏布局上手测 |
 | `PrivateProjectFallbackDialogTest`、`StoragePermissionRequesterTest` | 切换私有目录须明确确认；旧系统部分授权不等于可写；厂商缺少专用授权页时回退 | 不给应用或其他插件授权 |
 | `ProjectImporterSafTest` | 私有项目读取不透明文档 ID；权限撤销、取消及公有目标权限分别处理，不留下半成品 | 系统选择器的源读取权不等于目标目录可写 |
-| `PRootManagerTest`、`init-proot-argv.sh` | 引导脚本更新、真实成功标记和 Android mksh 参数边界 | 不代表 ARM64 上的 APT、X11 或编译耗时已验收 |
+| `PRootManagerTest`、`init-proot-argv.sh` | 引导脚本更新、真实成功标记、失败不重放和 Android mksh 参数边界 | 不代表 ARM64 上的 APT、X11 或编译耗时已验收 |
 | `EditorLanguageIdResolverTest`、`test-plugins/test_fixture_packages.py` | CMake 特殊文件名与后缀匹配；示例包内容、权限和片段前缀一致 | 本地包不等于市场已发布或所有插件运行功能已验收 |
 
 在仓库根目录按模块运行（Windows 可用 `gradlew.bat`）：

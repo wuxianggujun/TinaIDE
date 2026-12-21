@@ -270,7 +270,12 @@ fun VcpkgMarketContent(projects: List<ProjectListItem>, onOpenGuide: () -> Unit,
         )
     }
     if (showLog) {
-        VcpkgInstallLogDialog(output = state.output, running = state.installing, onDismiss = { showLog = false })
+        VcpkgInstallLogDialog(
+            output = state.output,
+            running = state.installing,
+            onClear = viewModel::clearOutput,
+            onDismiss = { showLog = false },
+        )
     }
 }
 

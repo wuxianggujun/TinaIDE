@@ -14,14 +14,9 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.coroutines.coroutineContext
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import timber.log.Timber
 
 /**
@@ -32,17 +27,26 @@ import timber.log.Timber
  * 注意：proot 必须在 nativeLibraryDir 中才能被执行，因为 Android 允许执行 APK 中的 native library。
  * 如果从可写目录执行，会因为 W^X 保护而失败。
  */
-class PRootManager(
+class PRootManager internal constructor(
     private val context: Context,
-    private val rootfsPath: String
+    private val rootfsPath: String,
+    private val processStarter: (Array<String>, Array<String>, File) -> Process,
 ) {
+    constructor(context: Context, rootfsPath: String) : this(
+        context,
+        rootfsPath,
+        { command, environment, workingDirectory ->
+            Runtime.getRuntime().exec(command, environment, workingDirectory)
+        },
+    )
+
     private val compatLoggedOnce = AtomicBoolean(false)
     private val launchConfigLock = Any()
     private val pathValidator by lazy { PathValidator(context) }
 
     /**
      * PRoot 兼容模式开关：
-     * - `null`：自动（仅在老旧内核上可能开启）
+     * - `null`：自动（老旧内核默认开启，运行失败后可为下一次命令开启）
      * - `true/false`：强制开/关（用于调试与回归对比）
      */
     @Volatile
@@ -277,59 +281,25 @@ class PRootManager(
             val envArray = env.map { "${it.key}=${it.value}" }.toTypedArray()
             val cmdLine = arrayOf("/system/bin/sh", initProotScript.absolutePath) + probeCmd.toTypedArray()
 
-            val process = try {
-                startHostProcess(cmdLine, envArray)
+            val result = try {
+                PRootProcessRunner.run(
+                    startProcess = { startHostProcess(cmdLine, envArray) },
+                    timeoutMs = 3_000,
+                    tailLines = OUTPUT_TAIL_MAX_LINES,
+                )
             } catch (e: IOException) {
-                Timber.tag("PRootManager").d(e, "Probe launch failed to start (mode=%s)", candidate.mode)
+                Timber.tag("PRootManager").d(e, "Probe launch failed (mode=%s)", candidate.mode)
                 return@withContext false
             }
-
-            val stdout = StringBuilder()
-            val stderr = StringBuilder()
-            val t1 = Thread {
-                runCatching {
-                    process.inputStream.bufferedReader().useLines { lines ->
-                        lines.forEach { line ->
-                            synchronized(stdout) {
-                                if (stdout.isNotEmpty()) stdout.append('\n')
-                                stdout.append(line)
-                            }
-                        }
-                    }
-                }
-            }
-            val t2 = Thread {
-                runCatching {
-                    process.errorStream.bufferedReader().useLines { lines ->
-                        lines.forEach { line ->
-                            synchronized(stderr) {
-                                if (stderr.isNotEmpty()) stderr.append('\n')
-                                stderr.append(line)
-                            }
-                        }
-                    }
-                }
-            }
-            t1.start()
-            t2.start()
-
-            val finished = process.waitFor(3, TimeUnit.SECONDS)
-            if (!finished) {
-                process.destroyForcibly()
-                process.waitFor(200, TimeUnit.MILLISECONDS)
-            }
-            t1.join(500)
-            t2.join(500)
-
-            val exitCode = if (finished) process.exitValue() else null
-            val output = synchronized(stdout) { stdout.toString() }
+            val exitCode = result.exitCode.takeUnless { result.timedOut }
+            val output = result.stdout
             val ok = isSuccessfulLaunchProbe(exitCode, output)
             if (!ok) {
                 Timber.tag("PRootManager").d(
                     "Probe failed (mode=%s, exit=%d): %s",
                     candidate.mode,
                     exitCode ?: -1,
-                    synchronized(stderr) { stderr.toString().ifBlank { output }.take(200) },
+                    result.stderr.ifBlank { output }.take(200),
                 )
             }
             ok
@@ -355,6 +325,7 @@ class PRootManager(
         return probed
     }
 
+    /** Executes the user command once; runtime recovery only changes subsequent launches. */
     suspend fun execute(
         command: List<String>,
         workDir: String = "/",
@@ -410,196 +381,30 @@ class PRootManager(
 
         sessionLogger?.writeInfo("proot=${prootCommand.joinToString(" ")}")
 
-        val process = try {
-            // 使用 Runtime.exec() 直接执行，避免 ProcessBuilder 可能的 shell 包装
-            startHostProcess(prootCommand.toTypedArray(), envArray)
-        } catch (e: IOException) {
-            Timber.tag("PRootManager").e(e, "Failed to start proot process")
-            return@withContext PRootResult(
-                exitCode = -1,
-                stdout = "",
-                stderr = "Failed to start PRoot process: ${e.message}\nproot=${prootBinary.absolutePath}\nLD_LIBRARY_PATH=${envMap["LD_LIBRARY_PATH"]}",
-                durationMs = System.currentTimeMillis() - startTime,
-                timedOut = false
-            )
-        }
-
-        val cancelHandle = coroutineContext[Job]?.invokeOnCompletion { cause ->
-            if (cause is CancellationException) {
-                runCatching { process.destroyForcibly() }
-            }
-        }
-
         try {
-            stdin?.let { input ->
-                process.outputStream.bufferedWriter().use { writer ->
-                    writer.write(input)
-                }
-            } ?: process.outputStream.close()
-
-            val result: PRootResult? = when (timeout) {
-                null -> {
-                    // 并行读取 stdout 和 stderr，避免死锁
-                    val stdoutBuilder = StringBuilder()
-                    val stderrBuilder = StringBuilder()
-
-                    val stdoutThread = Thread {
-                        try {
-                            process.inputStream.bufferedReader().useLines { lines ->
-                                lines.forEach { line ->
-                                    synchronized(stdoutBuilder) {
-                                        if (stdoutBuilder.isNotEmpty()) stdoutBuilder.append('\n')
-                                        stdoutBuilder.append(line)
-                                    }
-                                    sessionLogger?.writeStdout(line)
-                                }
-                            }
-                        } catch (e: Exception) {
-                            Timber.d(e, "PRootManager: stream reader finished")
-                        }
-                    }
-
-                    val stderrThread = Thread {
-                        try {
-                            process.errorStream.bufferedReader().useLines { lines ->
-                                lines.forEach { line ->
-                                    synchronized(stderrBuilder) {
-                                        if (stderrBuilder.isNotEmpty()) stderrBuilder.append('\n')
-                                        stderrBuilder.append(line)
-                                    }
-                                    sessionLogger?.writeStderr(line)
-                                }
-                            }
-                        } catch (e: Exception) {
-                            Timber.d(e, "PRootManager: stream reader finished")
-                        }
-                    }
-
-                    stdoutThread.start()
-                    stderrThread.start()
-
-                    val exitCode = process.waitFor()
-                    stdoutThread.join()
-                    stderrThread.join()
-
-                    PRootResult(
-                        exitCode = exitCode,
-                        stdout = synchronized(stdoutBuilder) { stdoutBuilder.toString() },
-                        stderr = synchronized(stderrBuilder) { stderrBuilder.toString() },
-                        durationMs = System.currentTimeMillis() - startTime,
-                        timedOut = false
-                    )
-                }
-
-                else -> withTimeoutOrNull(timeout) {
-                    // 并行读取 stdout 和 stderr，避免死锁
-                    val stdoutBuilder = StringBuilder()
-                    val stderrBuilder = StringBuilder()
-
-                    val stdoutThread = Thread {
-                        try {
-                            process.inputStream.bufferedReader().useLines { lines ->
-                                lines.forEach { line ->
-                                    synchronized(stdoutBuilder) {
-                                        if (stdoutBuilder.isNotEmpty()) stdoutBuilder.append('\n')
-                                        stdoutBuilder.append(line)
-                                    }
-                                    sessionLogger?.writeStdout(line)
-                                }
-                            }
-                        } catch (e: Exception) {
-                            Timber.d(e, "PRootManager: stream reader finished")
-                        }
-                    }
-
-                    val stderrThread = Thread {
-                        try {
-                            process.errorStream.bufferedReader().useLines { lines ->
-                                lines.forEach { line ->
-                                    synchronized(stderrBuilder) {
-                                        if (stderrBuilder.isNotEmpty()) stderrBuilder.append('\n')
-                                        stderrBuilder.append(line)
-                                    }
-                                    sessionLogger?.writeStderr(line)
-                                }
-                            }
-                        } catch (e: Exception) {
-                            Timber.d(e, "PRootManager: stream reader finished")
-                        }
-                    }
-
-                    stdoutThread.start()
-                    stderrThread.start()
-
-                    val exitCode = process.waitFor()
-                    stdoutThread.join()
-                    stderrThread.join()
-
-                    PRootResult(
-                        exitCode = exitCode,
-                        stdout = synchronized(stdoutBuilder) { stdoutBuilder.toString() },
-                        stderr = synchronized(stderrBuilder) { stderrBuilder.toString() },
-                        durationMs = System.currentTimeMillis() - startTime,
-                        timedOut = false
-                    )
-                }
-            }
-
-            val finalResult = result ?: run {
-                process.destroyForcibly()
-                process.waitFor(1, TimeUnit.SECONDS)
+            val finalResult = try {
+                PRootProcessRunner.run(
+                    startProcess = { startHostProcess(prootCommand.toTypedArray(), envArray) },
+                    timeoutMs = timeout,
+                    stdin = stdin,
+                    onStdout = { sessionLogger?.writeStdout(it) },
+                    onStderr = { sessionLogger?.writeStderr(it) },
+                )
+            } catch (e: IOException) {
+                Timber.tag("PRootManager").e(e, "Failed to execute proot process")
                 PRootResult(
                     exitCode = -1,
                     stdout = "",
-                    stderr = "Process timed out after ${timeout}ms",
+                    stderr = "Failed to execute PRoot process: ${e.message}",
                     durationMs = System.currentTimeMillis() - startTime,
-                    timedOut = true
                 )
             }
 
-            if (env[ENV_TINA_PROOT_LAUNCH_CONFIG_RETRY] != "1" &&
-                invalidateLaunchConfigIfNeeded(finalResult, launchConfig)
-            ) {
-                sessionLogger?.writeInfo("auto-retry: cleared stale proot launch config")
-                val retryEnv = env + (ENV_TINA_PROOT_LAUNCH_CONFIG_RETRY to "1")
-                return@withContext execute(
-                    command = command,
-                    workDir = workDir,
-                    env = retryEnv,
-                    timeout = timeout,
-                    stdin = stdin
-                )
-            }
-
-            if (shouldAutoRetryWithCompat(finalResult, env)) {
-                sessionLogger?.writeInfo("auto-retry: detected proot runtime crash, retry with PROOT_NO_SECCOMP=1")
-                Timber.tag("PRootManager").w("Detected proot runtime crash; retrying with compat mode (PROOT_NO_SECCOMP=1)")
-
-                // 若用户未强制关闭 compat，则在本实例内记忆为“需要 compat”，避免后续反复崩溃。
-                if (forceCompatMode == null) {
-                    forceCompatMode = true
-                }
-
-                val retryEnv = env + buildCompatOverrideEnv()
-                return@withContext execute(
-                    command = command,
-                    workDir = workDir,
-                    env = retryEnv,
-                    timeout = timeout,
-                    stdin = stdin
-                )
-            }
-
+            updateLaunchPolicyAfterExecution(finalResult, launchConfig, env, sessionLogger)
             sessionLogger?.writeExit(finalResult.exitCode, finalResult.timedOut, finalResult.durationMs)
             finalResult
-        } catch (e: CancellationException) {
-            runCatching { process.destroyForcibly() }
-            throw e
         } finally {
             sessionLogger?.close()
-            cancelHandle?.dispose()
-            runCatching { process.inputStream.close() }
-            runCatching { process.errorStream.close() }
         }
     }
 
@@ -608,6 +413,7 @@ class PRootManager(
      *
      * 用于运行用户程序，支持无限循环、长时间运行的程序
      * 程序会一直运行直到自然结束或被手动停止
+     * 失败时不会自动重放命令，也不会因恢复启动策略重复触发回调。
      *
      * @param timeout 可选超时（毫秒）；为 null 时不限制
      * @param onProcessStarted 进程启动后的回调，传递 Process 对象用于外部管理（如停止）
@@ -660,168 +466,55 @@ class PRootManager(
 
         val envArray = envMap.map { "${it.key}=${it.value}" }.toTypedArray()
 
-        val process = try {
-            startHostProcess(prootCommand.toTypedArray(), envArray)
-        } catch (e: IOException) {
-            Timber.tag("PRootManager").e(e, "Failed to start proot process")
-            return@withContext PRootResult(
-                exitCode = -1,
-                stdout = "",
-                stderr = "Failed to start PRoot process: ${e.message}\nproot=${prootBinary.absolutePath}",
-                durationMs = System.currentTimeMillis() - startTime,
-                timedOut = false
-            )
-        }
-        process.outputStream.close()
-
-        // 通知外部进程已启动
-        onProcessStarted?.invoke(process)
-
-        val cancelHandle = coroutineContext[Job]?.invokeOnCompletion { cause ->
-            if (cause is CancellationException) {
-                runCatching { process.destroyForcibly() }
-            }
-        }
-
         try {
-            val finalResult = coroutineScope {
-                val stdoutTailLines = ArrayDeque<String>(OUTPUT_TAIL_MAX_LINES)
-                val stderrTailLines = ArrayDeque<String>(OUTPUT_TAIL_MAX_LINES)
-
-                val stdoutJob = launch(Dispatchers.IO) {
-                    try {
-                        process.inputStream.bufferedReader().useLines { lines ->
-                            lines.forEach { line ->
-                                if (stdoutTailLines.size >= OUTPUT_TAIL_MAX_LINES) {
-                                    stdoutTailLines.removeFirst()
-                                }
-                                stdoutTailLines.addLast(line)
-                                sessionLogger?.writeStdout(line)
-                                onOutput(line)
-                            }
-                        }
-                    } catch (_: Exception) {
-                        // 进程被强制结束时，流可能抛异常；忽略即可
-                    }
-                }
-
-                val stderrJob = launch(Dispatchers.IO) {
-                    try {
-                        process.errorStream.bufferedReader().useLines { lines ->
-                            lines.forEach { line ->
-                                if (stderrTailLines.size >= OUTPUT_TAIL_MAX_LINES) {
-                                    stderrTailLines.removeFirst()
-                                }
-                                stderrTailLines.addLast(line)
-                                sessionLogger?.writeStderr(line)
-                                onOutput(line)
-                            }
-                        }
-                    } catch (_: Exception) {
-                        // 进程被强制结束时，流可能抛异常；忽略即可
-                    }
-                }
-
-                val (exitCode, timedOut) = when (timeout) {
-                    null -> {
-                        val code = process.waitFor()
-                        stdoutJob.join()
-                        stderrJob.join()
-                        code to false
-                    }
-
-                    else -> {
-                        val finished = waitForExitWithTimeout(process, timeout)
-
-                        if (!finished) {
-                            process.destroyForcibly()
-                            process.waitFor(1, TimeUnit.SECONDS)
-                            runCatching { process.inputStream.close() }
-                            runCatching { process.errorStream.close() }
-                        }
-
-                        stdoutJob.join()
-                        stderrJob.join()
-                        (if (finished) process.exitValue() else -1) to !finished
-                    }
-                }
-
+            val finalResult = try {
+                PRootProcessRunner.run(
+                    startProcess = { startHostProcess(prootCommand.toTypedArray(), envArray) },
+                    timeoutMs = timeout,
+                    tailLines = OUTPUT_TAIL_MAX_LINES,
+                    onProcessStarted = onProcessStarted,
+                    onStdout = { line -> sessionLogger?.writeStdout(line); onOutput(line) },
+                    onStderr = { line -> sessionLogger?.writeStderr(line); onOutput(line) },
+                )
+            } catch (e: IOException) {
+                Timber.tag("PRootManager").e(e, "Failed to execute proot process")
                 PRootResult(
-                    exitCode = exitCode,
-                    stdout = stdoutTailLines.joinToString("\n"),
-                    stderr = buildString {
-                        if (stderrTailLines.isNotEmpty()) append(stderrTailLines.joinToString("\n"))
-                        if (timedOut) {
-                            if (isNotEmpty()) appendLine()
-                            append("Process timed out after ${timeout}ms")
-                        }
-                    },
+                    exitCode = -1,
+                    stdout = "",
+                    stderr = "Failed to execute PRoot process: ${e.message}",
                     durationMs = System.currentTimeMillis() - startTime,
-                    timedOut = timedOut
                 )
             }
 
-            if (env[ENV_TINA_PROOT_LAUNCH_CONFIG_RETRY] != "1" &&
-                invalidateLaunchConfigIfNeeded(finalResult, launchConfig)
-            ) {
-                sessionLogger?.writeInfo("auto-retry: cleared stale proot launch config")
-                onOutput("[TinaIDE] PRoot launch mode changed; retrying...")
-                val retryEnv = env + (ENV_TINA_PROOT_LAUNCH_CONFIG_RETRY to "1")
-                return@withContext executeWithOutput(
-                    command = command,
-                    workDir = workDir,
-                    env = retryEnv,
-                    timeout = timeout,
-                    onProcessStarted = onProcessStarted,
-                    onOutput = onOutput
-                )
-            }
-
-            if (shouldAutoRetryWithCompat(finalResult, env)) {
-                sessionLogger?.writeInfo("auto-retry: detected proot runtime crash, retry with PROOT_NO_SECCOMP=1")
-                Timber.tag("PRootManager").w("Detected proot runtime crash; retrying with compat mode (PROOT_NO_SECCOMP=1)")
-                onOutput("[TinaIDE] Detected PRoot runtime compatibility issue; retrying with compat mode...")
-
-                if (forceCompatMode == null) {
-                    forceCompatMode = true
-                }
-
-                val retryEnv = env + buildCompatOverrideEnv()
-                return@withContext executeWithOutput(
-                    command = command,
-                    workDir = workDir,
-                    env = retryEnv,
-                    timeout = timeout,
-                    onProcessStarted = onProcessStarted,
-                    onOutput = onOutput
-                )
-            }
-
+            updateLaunchPolicyAfterExecution(finalResult, launchConfig, env, sessionLogger)
             sessionLogger?.writeExit(finalResult.exitCode, finalResult.timedOut, finalResult.durationMs)
             finalResult
-        } catch (e: CancellationException) {
-            runCatching { process.destroyForcibly() }
-            throw e
         } finally {
             sessionLogger?.close()
-            cancelHandle?.dispose()
-            runCatching { process.inputStream.close() }
-            runCatching { process.errorStream.close() }
         }
     }
 
-    private fun waitForExitWithTimeout(process: Process, timeoutMs: Long): Boolean {
-        return try {
-            process.waitFor(timeoutMs, TimeUnit.MILLISECONDS)
-        } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
-            false
+    private fun updateLaunchPolicyAfterExecution(
+        result: PRootResult,
+        launchConfig: LaunchConfig?,
+        extraEnv: Map<String, String>,
+        sessionLogger: PRootSessionLogger?,
+    ) {
+        // A failing command may already have changed files or packages. Never replay it:
+        // cache invalidation and compatibility changes apply only to future launches.
+        if (invalidateLaunchConfigIfNeeded(result, launchConfig)) {
+            sessionLogger?.writeInfo("Cleared stale proot launch config; next command will probe again")
+        }
+        if (shouldEnableCompatForNextCommand(result, extraEnv)) {
+            forceCompatMode = true
+            sessionLogger?.writeInfo("Detected proot compatibility failure; compat mode enabled for next command")
+            Timber.tag("PRootManager").w("PRoot compatibility failure; enabling compat mode for next command without replaying current command")
         }
     }
 
-    private fun shouldAutoRetryWithCompat(result: PRootResult, extraEnv: Map<String, String>): Boolean {
+    private fun shouldEnableCompatForNextCommand(result: PRootResult, extraEnv: Map<String, String>): Boolean {
         if (result.exitCode == 0 || result.timedOut) return false
-        if (forceCompatMode == false) return false
+        if (forceCompatMode != null) return false
         if (extraEnv.containsKey("PROOT_NO_SECCOMP")) return false
 
         val lower = result.combinedOutput.lowercase()
@@ -840,11 +533,6 @@ class PRootManager(
 
         return false
     }
-
-    private fun buildCompatOverrideEnv(): Map<String, String> = mapOf(
-        "PROOT_NO_SECCOMP" to "1",
-        "KERNEL_RELEASE" to getEffectiveKernelRelease(compatModeEnabled = true),
-    )
 
     fun startInteractive(
         command: List<String>,
@@ -899,7 +587,7 @@ class PRootManager(
         environment: Array<String>,
     ): Process {
         val hostWorkingDirectory = context.filesDir.apply { mkdirs() }
-        return Runtime.getRuntime().exec(command, environment, hostWorkingDirectory)
+        return processStarter(command, environment, hostWorkingDirectory)
     }
 
     fun buildPRootCommandLine(
@@ -1142,8 +830,6 @@ class PRootManager(
         return env
     }
 
-    private fun getEffectiveKernelRelease(): String = getEffectiveKernelRelease(isCompatModeEnabled())
-
     private fun getEffectiveKernelRelease(compatModeEnabled: Boolean): String {
         // KISS：只做两档收敛：
         // - normal：最多伪装到 5.4（常见稳定基线）
@@ -1223,7 +909,6 @@ class PRootManager(
         private const val ENV_TINA_PROOT_LD_PRELOAD_DIRECT = "TINA_PROOT__LD_PRELOAD_DIRECT"
         private const val ENV_TINA_PROOT_LD_PRELOAD_LINKER = "TINA_PROOT__LD_PRELOAD_LINKER"
         private const val ENV_TINA_PROOT_ENABLE_TINA_EXEC = "TINA_PROOT_ENABLE_TINA_EXEC"
-        private const val ENV_TINA_PROOT_LAUNCH_CONFIG_RETRY = "TINA_PROOT_LAUNCH_CONFIG_RETRY"
         private val initScriptLock = Any()
         internal const val LAUNCH_CONFIG_VERSION = "guest-child-probe-v3"
         private const val LAUNCH_PROBE_MARKER = "__TINA_PROOT_OK__"
@@ -1289,7 +974,14 @@ internal class InteractiveProcessImpl(
     }
 
     override fun destroy() {
-        process.destroyForcibly()
+        // PRoot installs a SIGTERM handler that kills its traced guest processes.
+        // A direct SIGKILL skips that cleanup and can leave guest children running.
+        runCatching { process.destroy() }
+        val stopped = runCatching { process.waitFor(300, TimeUnit.MILLISECONDS) }.getOrDefault(false)
+        if (!stopped && process.isAlive) {
+            runCatching { process.destroyForcibly() }
+            runCatching { process.waitFor(300, TimeUnit.MILLISECONDS) }
+        }
     }
 }
 

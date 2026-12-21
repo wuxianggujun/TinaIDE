@@ -2,17 +2,38 @@ package com.wuxianggujun.tinaide.core.packages
 
 import com.wuxianggujun.tinaide.core.network.registry.GitHubRegistryProxySettings
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption
 
 /** Native tools inherit a per-install mirror selection, without modifying the user's Git config. */
 internal object VcpkgToolScripts {
     const val MIRROR_ENV = "TINA_GITHUB_MIRROR"
+    const val CMAKE_LAUNCHER_FILE = "libtina_vcpkg_cmake_launcher.so"
+    const val RUNTIME_DIR_ENV = "TINA_VCPKG_RUNTIME_DIR"
+    const val NATIVE_LIB_DIR_ENV = "TINA_VCPKG_NATIVE_LIB_DIR"
     private const val DOWNLOAD_SCRIPT = "download-mirror.sh"
+    private const val WRAPPER_SCRIPTS_DIR = "wrappers.d"
+    private val TOOLCHAIN_LAUNCHER_TOOLS = listOf("cmake", "ninja")
 
-    fun write(directory: File, runtime: File, tools: List<String>) {
+    fun write(directory: File, runtime: File, tools: List<String>, cmakeLauncher: File? = null) {
         val wrappers = File(directory, "wrappers")
         check(wrappers.isDirectory || wrappers.mkdirs())
-        tools.forEach { name -> writeExecutable(File(wrappers, name), wrapper(runtime, name)) }
         writeExecutable(File(wrappers, DOWNLOAD_SCRIPT), downloadScript(runtime))
+        val launcher = cmakeLauncher?.takeIf { it.isFile }
+        if (launcher == null) {
+            tools.forEach { name -> writeExecutable(File(wrappers, name), wrapper(runtime, name)) }
+            updateToolLaunchers(wrappers, listOf("cmake", "ninja"), null)
+            return
+        }
+        // vcpkg also runs its runtime helpers from its own process (zip/unzip for binary
+        // caching, git for port fetches, ...), where a preload stripped by the process-group
+        // wrapper cannot make app-private scripts executable. Those wrappers therefore go
+        // through the packaged launcher as well; it restores tina-exec and hands the script
+        // to /system/bin/sh. The scripts stay outside the launcher symlinks.
+        val scripts = File(directory, WRAPPER_SCRIPTS_DIR)
+        check(scripts.isDirectory || scripts.mkdirs())
+        tools.forEach { name -> writeExecutable(File(scripts, name), wrapper(runtime, name)) }
+        updateToolLaunchers(wrappers, TOOLCHAIN_LAUNCHER_TOOLS + tools, launcher)
     }
 
     fun environment(runtime: File, settings: GitHubRegistryProxySettings): Map<String, String> {
@@ -64,7 +85,7 @@ internal object VcpkgToolScripts {
         |  https://github.com/*|https://api.github.com/*|https://raw.githubusercontent.com/*|https://codeload.github.com/*|https://objects.githubusercontent.com/*|https://release-assets.githubusercontent.com/*) ;;
         |  *) exit 1 ;;
         |esac
-        |exec /system/bin/sh ${shellQuote(File(runtime, "wrappers/curl").absolutePath)} \
+        |exec ${shellQuote(File(runtime, "wrappers/curl").absolutePath)} \
         |  --fail --location --proto '=https' --proto-redir '=https' \
         |  --connect-timeout 15 --max-time 300 --output "${'$'}2" -- "${'$'}{$MIRROR_ENV}${'$'}1"
         |
@@ -79,6 +100,23 @@ internal object VcpkgToolScripts {
             VcpkgCatalogStore.atomicReplace(next, file)
         } finally {
             next.delete()
+        }
+    }
+
+    private fun updateToolLaunchers(wrappers: File, names: List<String>, launcher: File?) {
+        val target = launcher?.toPath()?.toAbsolutePath()?.normalize()
+        names.forEach { name ->
+            val link = File(wrappers, name).toPath()
+            if (target != null) {
+                val currentTarget = if (Files.isSymbolicLink(link)) {
+                    runCatching { Files.readSymbolicLink(link) }.getOrNull()
+                } else null
+                if (currentTarget == target) return@forEach
+                if (Files.exists(link, LinkOption.NOFOLLOW_LINKS)) Files.delete(link)
+                Files.createSymbolicLink(link, target)
+            } else if (Files.isSymbolicLink(link)) {
+                Files.deleteIfExists(link)
+            }
         }
     }
 

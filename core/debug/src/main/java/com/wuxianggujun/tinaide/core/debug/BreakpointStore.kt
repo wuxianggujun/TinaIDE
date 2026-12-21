@@ -24,8 +24,73 @@ class BreakpointStore {
     /** Publish one project snapshot without carrying over runtime IDs, addresses or verification. */
     fun restore(saved: List<Breakpoint>) {
         _breakpoints.value = saved.distinctBy { it.file to it.line }.map {
-            Breakpoint(id = nextId.getAndIncrement(), file = it.file, line = it.line, enabled = it.enabled)
+            Breakpoint(
+                id = nextId.getAndIncrement(),
+                file = it.file,
+                line = it.line,
+                enabled = it.enabled,
+                condition = it.condition?.takeIf(::isValidDebugExpression),
+                ignoreCount = it.ignoreCount.coerceAtLeast(0),
+            )
         }
+    }
+
+    /**
+     * Keep line breakpoints attached to source when an edit changes the line layout.
+     * Breakpoints in removed middle lines are discarded; the final affected line follows
+     * its surviving suffix, and a newline inserted at column zero moves the original line.
+     */
+    fun onSourceEdited(
+        file: String,
+        startLine: Int,
+        startColumn: Int,
+        endLine: Int,
+        lineDelta: Int,
+        newLineBreakCount: Int,
+        pureInsertion: Boolean,
+    ): Boolean {
+        if (lineDelta == 0 || startLine < 0 || endLine < startLine) return false
+        var changed = false
+        _breakpoints.update { points ->
+            val transformed = points.mapNotNull { point ->
+                if (point.file != file) return@mapNotNull (point to point.line)
+                val newLine = when {
+                    point.line < startLine -> point.line
+                    point.line > endLine -> point.line + lineDelta
+                    point.line == endLine && endLine > startLine -> startLine + newLineBreakCount
+                    point.line == startLine && pureInsertion && startColumn == 0 && lineDelta > 0 ->
+                        point.line + lineDelta
+                    point.line == startLine -> startLine
+                    else -> null
+                }
+                if (newLine == null) {
+                    changed = true
+                    null
+                } else if (newLine != point.line) {
+                    changed = true
+                    point.configuration().copy(line = newLine) to point.line
+                } else {
+                    point to point.line
+                }
+            }
+            val uniqueByLocation = linkedMapOf<Pair<String, Int>, Pair<Breakpoint, Int>>()
+            transformed.forEach { (point, originalLine) ->
+                val location = point.file to point.line
+                val existing = uniqueByLocation[location]
+                if (existing == null) {
+                    uniqueByLocation[location] = point to originalLine
+                } else {
+                    changed = true
+                    if (point.file == file && originalLine == startLine && existing.second != startLine) {
+                        uniqueByLocation[location] = point to originalLine
+                    }
+                }
+            }
+            val unique = uniqueByLocation.values.map { it.first }
+            if (unique.size != transformed.size) changed = true
+            unique
+        }
+        return changed
     }
 
     /**
@@ -69,18 +134,15 @@ class BreakpointStore {
         return found
     }
 
-    /**
-     * 切换指定位置的断点
-     * 如果存在则删除，不存在则添加
-     */
+    /** 行号只显示已启用的断点。点击未显示的禁用断点时恢复配置，不要悄悄删除。 */
     fun toggle(file: String, line: Int): Breakpoint? {
-        val existing = _breakpoints.value.find { it.file == file && it.line == line }
-        return if (existing != null) {
-            remove(existing.id)
-            null
-        } else {
-            add(file, line)
+        val existing = getAt(file, line) ?: return add(file, line)
+        if (!existing.enabled) {
+            toggleEnabled(existing.id)
+            return getAt(file, line)
         }
+        remove(existing.id)
+        return null
     }
 
     /**

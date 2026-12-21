@@ -5,7 +5,9 @@ import com.termux.terminal.TerminalSession
 import com.wuxianggujun.tinaide.core.i18n.Strings
 import com.wuxianggujun.tinaide.core.terminal.ITerminalPreferences
 import com.wuxianggujun.tinaide.terminal.persistence.ProjectTerminalState
+import com.wuxianggujun.tinaide.terminal.persistence.RoomTerminalStateStore
 import com.wuxianggujun.tinaide.terminal.persistence.TerminalSessionSnapshot
+import com.wuxianggujun.tinaide.terminal.persistence.TerminalStatePersistenceCoordinator
 import com.wuxianggujun.tinaide.terminal.persistence.TerminalStateStorage
 import com.wuxianggujun.tinaide.core.linux.LinuxEnvironmentProvider
 import com.wuxianggujun.tinaide.core.linux.UnavailableLinuxEnvironmentProvider
@@ -48,6 +50,10 @@ class TerminalSessionManager(
 ) {
     private val shellResolver by lazy { TerminalShellResolver(application, linuxEnvironmentProvider) }
     private val stateStorage = TerminalStateStorage(application)
+    private val statePersistence = TerminalStatePersistenceCoordinator(
+        store = RoomTerminalStateStore(stateStorage),
+        scope = scope,
+    )
 
     // 会话列表
     private val _sessions = MutableStateFlow<List<TerminalSessionState>>(emptyList())
@@ -285,7 +291,8 @@ class TerminalSessionManager(
      * 关闭会话
      *
      * @param sessionId 要关闭的会话 ID
-     * @param defaultWorkDir 当关闭最后一个会话时，新建默认会话的工作目录
+     * @param defaultWorkDir 当需要替代会话时使用的默认工作目录
+     * @param createReplacement 是否在关闭最后一个会话后自动创建默认会话
      */
     fun closeSession(
         sessionId: String,
@@ -440,6 +447,7 @@ class TerminalSessionManager(
      *
      * 将当前所有终端会话的元数据保存到项目的 .tinaide/state/terminal_state.json
      */
+    @Synchronized
     fun saveState() {
         val projectPath = currentProjectPath
         if (projectPath.isNullOrBlank()) {
@@ -447,27 +455,23 @@ class TerminalSessionManager(
             return
         }
 
-        scope.launch(Dispatchers.Main) {
-            try {
-                val sessionStates = _sessions.value
-                if (sessionStates.isEmpty()) {
-                    stateStorage.clear(projectPath)
-                    return@launch
-                }
-
-                val snapshots = sessionStates.map { session -> createSnapshot(session) }
-                val state = ProjectTerminalState(
-                    activeSessionId = _activeSessionId.value,
-                    sessions = snapshots,
-                    updatedAt = System.currentTimeMillis()
-                )
-
-                stateStorage.save(projectPath, state)
-                Timber.tag(TAG).d("Saved terminal state: %d sessions", snapshots.size)
-            } catch (e: Exception) {
-                Timber.tag(TAG).e(e, "Failed to save terminal state")
-            }
+        // 这个调用发生在 Activity.onPause，必须同步捕获快照；异步协程稍后才读取
+        // _sessions 会在旋转/切后台期间看到空列表，从而误写成“显式空白”。
+        val sessionStates = _sessions.value
+        val state = if (sessionStates.isEmpty()) {
+            ProjectTerminalState(
+                activeSessionId = null,
+                sessions = emptyList(),
+                updatedAt = System.currentTimeMillis()
+            )
+        } else {
+            ProjectTerminalState(
+                activeSessionId = _activeSessionId.value,
+                sessions = sessionStates.map { session -> createSnapshot(session) },
+                updatedAt = System.currentTimeMillis()
+            )
         }
+        statePersistence.save(projectPath, state)
     }
 
     /**
@@ -484,50 +488,53 @@ class TerminalSessionManager(
             return
         }
 
-        scope.launch(Dispatchers.IO) {
-            try {
-                val state = stateStorage.load(projectPath)
-                if (state == null) {
-                    Timber.tag(TAG).d("No terminal state to restore for project: %s", projectPath)
-                    // 如果没有保存的状态，创建一个默认终端
+        statePersistence.restore(
+            projectPath = projectPath,
+            loadAndApply = {
+                try {
+                    val state = stateStorage.load(projectPath)
+                    if (state == null) {
+                        Timber.tag(TAG).d("No terminal state to restore for project: %s", projectPath)
+                        withContext(Dispatchers.Main) {
+                            if (_sessions.value.isEmpty()) {
+                                createSession(workDir = defaultWorkDir)
+                            }
+                        }
+                        return@restore
+                    }
+
+                    withContext(Dispatchers.Main) {
+                        Timber.tag(TAG).d("Restoring terminal state: %d sessions", state.sessions.size)
+                        state.sessions.forEach { snapshot ->
+                            restoreSession(snapshot, defaultWorkDir)
+                        }
+
+                        state.activeSessionId?.let { activeId ->
+                            if (_sessions.value.any { it.id == activeId }) {
+                                switchSession(activeId)
+                            }
+                        }
+                    }
+                } catch (e: Exception) {
+                    Timber.tag(TAG).e(e, "Failed to restore terminal state")
                     withContext(Dispatchers.Main) {
                         if (_sessions.value.isEmpty()) {
                             createSession(workDir = defaultWorkDir)
                         }
                     }
-                    return@launch
                 }
-
-                Timber.tag(TAG).d("Restoring terminal state: %d sessions", state.sessions.size)
-
+            },
+            captureCurrentState = {
                 withContext(Dispatchers.Main) {
-                    // 恢复每个会话
-                    state.sessions.forEach { snapshot ->
-                        restoreSession(snapshot, defaultWorkDir)
-                    }
-
-                    // 切换到之前活动的会话
-                    state.activeSessionId?.let { activeId ->
-                        if (_sessions.value.any { it.id == activeId }) {
-                            switchSession(activeId)
-                        }
-                    }
-
-                    // 如果恢复后没有会话，创建一个默认终端
-                    if (_sessions.value.isEmpty()) {
-                        createSession(workDir = defaultWorkDir)
-                    }
-                }
-            } catch (e: Exception) {
-                Timber.tag(TAG).e(e, "Failed to restore terminal state")
-                // 恢复失败时创建默认终端
-                withContext(Dispatchers.Main) {
-                    if (_sessions.value.isEmpty()) {
-                        createSession(workDir = defaultWorkDir)
-                    }
+                    val sessionStates = _sessions.value
+                    ProjectTerminalState(
+                        activeSessionId = _activeSessionId.value,
+                        sessions = sessionStates.map { session -> createSnapshot(session) },
+                        updatedAt = System.currentTimeMillis()
+                    )
                 }
             }
-        }
+        )
     }
 
     /**
@@ -649,9 +656,7 @@ class TerminalSessionManager(
      */
     fun clearState() {
         val projectPath = currentProjectPath ?: return
-        scope.launch(Dispatchers.IO) {
-            stateStorage.clear(projectPath)
-        }
+        statePersistence.clear(projectPath)
     }
 
     /**

@@ -15,7 +15,10 @@ internal object VcpkgGitBootstrap {
         val revision = runtime.root.name
         require(revision.matches(Regex("[0-9a-f]{40}")))
         val git = File(runtime.environment.getValue("PATH"), "git").absolutePath
-        suspend fun run(vararg arguments: String) = execute(listOf("/system/bin/sh", git, "-C", runtime.root.absolutePath) + arguments)
+        // wrappers/git is either the packaged ELF launcher (symlink) or, without the launcher,
+        // a shebang script. NativeExecutableRunner picks linker64 or /system/bin/sh accordingly;
+        // forcing "sh <git>" would feed the launcher binary to the shell as a script.
+        suspend fun run(vararg arguments: String) = execute(listOf(git, "-C", runtime.root.absolutePath) + arguments)
         val ready = File(runtime.root, ".git/tina-ready")
         if (!ready.isFile) {
             run("init", "--initial-branch=master")

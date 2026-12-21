@@ -4,6 +4,8 @@ import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.animate
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -33,6 +35,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
@@ -346,18 +350,10 @@ fun SwipeableDrawer(
             modifier = Modifier
                 .absolutePadding(left = if (right) 0.dp else reserved, right = if (right) reserved else 0.dp)
                 .fillMaxSize()
-        ) {
-            content()
-
-            // 仅在屏幕边缘区域处理"打开侧滑栏"的手势，避免对 AndroidView（如 CodeEditor）的滚动/惯性造成干扰
-            if (!state.isDocked) {
-                Box(
-                    modifier = Modifier.fillMaxHeight().width(edgeWidth)
-                        .align(AbsoluteAlignment.CenterLeft)
-                        .edgeDragGesture(state, edgeWidthPx),
-                )
-            }
-        }
+                // 边缘手势必须与内容处于同一命中链，透明的兄弟层会挡住行号点击。
+                .then(if (state.isDocked) Modifier else Modifier.edgeDragGesture(state, edgeWidthPx)),
+            content = content,
+        )
 
         // 遮罩层（仅在侧滑栏打开时显示）
         if (!state.isDocked && state.progress > 0f) {
@@ -456,64 +452,52 @@ private fun Modifier.edgeDragGesture(
 ): Modifier {
     return pointerInput(state, edgeWidthPx) {
         val velocityTracker = VelocityTracker()
-        val component = "DrawerEdge"
-        var isEdgeDrag = false
-        var lastLogUptimeMillis = 0L
+        awaitEachGesture {
+            val down = awaitFirstDown(pass = PointerEventPass.Initial)
+            if (down.type != PointerType.Touch || down.position.x !in 0f..edgeWidthPx ||
+                !state.isClosed || state.isDragging
+            ) return@awaitEachGesture
 
-        detectHorizontalDragGestures(
-            onDragStart = { startOffset ->
-                // 只有在边缘区域且侧滑栏关闭时才拦截手势
-                isEdgeDrag = state.isClosed && !state.isDragging && startOffset.x <= edgeWidthPx
-                if (isEdgeDrag) {
-                    if (GestureTrace.isEnabled()) {
-                        GestureTrace.w(
-                            component,
-                            "dragStart x=${"%.1f".format(startOffset.x)} edgeWidthPx=${"%.1f".format(edgeWidthPx)} off=${"%.1f".format(state.offsetX)}"
-                        )
+            val slop = viewConfiguration.touchSlop
+            var dragging = false
+            var velocity = 0f
+            velocityTracker.resetTracking()
+            velocityTracker.addPosition(down.uptimeMillis, down.position)
+            try {
+                while (true) {
+                    val change = awaitPointerEvent(PointerEventPass.Initial).changes.singleOrNull() ?: break
+                    if (change.id != down.id || change.isConsumed) break
+                    if (!change.pressed) {
+                        if (dragging) {
+                            change.consume()
+                            velocity = velocityTracker.calculateVelocity().x
+                        }
+                        break
                     }
-                    velocityTracker.resetTracking()
-                    state.startDrag()
-                }
-                // 不在边缘区域时不拦截，让事件传递给下层（编辑器）
-            },
-            onDragEnd = {
-                if (!isEdgeDrag) return@detectHorizontalDragGestures
-                val velocity = velocityTracker.calculateVelocity().x
-                if (GestureTrace.isEnabled()) {
-                    GestureTrace.w(component, "dragEnd vX=${"%.1f".format(velocity)} off=${"%.1f".format(state.offsetX)}")
-                }
-                state.endDrag(velocity)
-                isEdgeDrag = false
-            },
-            onDragCancel = {
-                if (!isEdgeDrag) return@detectHorizontalDragGestures
-                if (GestureTrace.isEnabled()) {
-                    GestureTrace.w(component, "dragCancel off=${"%.1f".format(state.offsetX)}")
-                }
-                state.endDrag(0f)
-                isEdgeDrag = false
-            },
-            onHorizontalDrag = { change, dragAmount ->
-                // 只有在边缘拖动时才消费事件
-                if (!isEdgeDrag) return@detectHorizontalDragGestures
-                change.consume()
-                velocityTracker.addPosition(change.uptimeMillis, change.position)
-                if (GestureTrace.isEnabled()) {
-                    val now = change.uptimeMillis
-                    if (now - lastLogUptimeMillis >= 120) {
-                        lastLogUptimeMillis = now
-                        GestureTrace.d(
-                            component,
-                            "drag dX=${"%.1f".format(dragAmount)} pos=(${"%.1f".format(change.position.x)},${"%.1f".format(change.position.y)}) off=${"%.1f".format(state.offsetX)}"
-                        )
+                    velocityTracker.addPosition(change.uptimeMillis, change.position)
+                    // 在编辑器的横向滚动处理前判向；轻点、长按、竖滑和双指手势都留给内容。
+                    val delta = if (!dragging) {
+                        if (change.uptimeMillis - down.uptimeMillis >= viewConfiguration.longPressTimeoutMillis) break
+                        val travel = change.position - down.position
+                        if (abs(travel.x) <= slop && abs(travel.y) <= slop) continue
+                        if (travel.x <= abs(travel.y) || !state.isClosed || state.isDragging) break
+                        state.startDrag()
+                        dragging = true
+                        if (GestureTrace.isEnabled()) GestureTrace.w("DrawerEdge", "dragStart x=${down.position.x}")
+                        travel.x - slop
+                    } else {
+                        change.position.x - change.previousPosition.x
                     }
+                    change.consume()
+                    state.drag(delta)
                 }
-                // 只响应向右滑动
-                if (dragAmount > 0 || state.offsetX > 0) {
-                    state.drag(dragAmount)
+            } finally {
+                if (dragging) {
+                    if (GestureTrace.isEnabled()) GestureTrace.w("DrawerEdge", "dragEnd vX=$velocity off=${state.offsetX}")
+                    state.endDrag(velocity)
                 }
             }
-        )
+        }
     }
 }
 

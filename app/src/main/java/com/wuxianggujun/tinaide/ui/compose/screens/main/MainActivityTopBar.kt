@@ -107,6 +107,8 @@ internal fun MainActivityTopBar(
     canRedo: Boolean = false,
     isDebugActive: Boolean,
     debugStatus: DebugStatus,
+    canRunToCursor: Boolean = false,
+    onRunToCursor: () -> Unit = {},
     runConfigManager: RunConfigurationManager,
     isRunConfigLoading: Boolean,
     onRunConfigManagerChange: (RunConfigurationManager) -> Unit,
@@ -142,6 +144,8 @@ internal fun MainActivityTopBar(
                         onStepOut = { debugViewModel.stepOut() },
                         onPause = { debugViewModel.pauseExecution() },
                         onStop = { debugViewModel.stopSession() },
+                        onRunToCursor = onRunToCursor,
+                        canRunToCursor = canRunToCursor,
                         modifier = if (useCompactTitleLayout) Modifier.fillMaxWidth() else Modifier
                     )
                 } else if (!isDebugActive) {

@@ -14,8 +14,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -53,6 +55,12 @@ internal fun DebugContentWithHorizontalTabs(
     onConfigureBreakpoint: (Int, String?, Int) -> Unit,
     onBreakpointToggle: (Int) -> Unit = {},
     onBreakpointRemove: (Int) -> Unit = {},
+    onBreakpointClick: (BreakpointInfo) -> Unit = {},
+    breakpointPersistenceEnabled: Boolean? = null,
+    onBreakpointPersistenceChange: (Boolean) -> Unit = {},
+    breakpointSyncPending: Boolean = false,
+    canPauseForBreakpointSync: Boolean = false,
+    onPauseForBreakpointSync: () -> Unit = {},
     onVariableClick: (DebugVariable) -> Unit = {},
     onStackFrameClick: (StackFrame) -> Unit = {},
     onClearConsole: () -> Unit = {}
@@ -148,7 +156,13 @@ internal fun DebugContentWithHorizontalTabs(
                     breakpoints = breakpoints,
                     onBreakpointToggle = onBreakpointToggle,
                     onConfigureBreakpoint = onConfigureBreakpoint,
-                    onBreakpointRemove = onBreakpointRemove
+                    onBreakpointRemove = onBreakpointRemove,
+                    onBreakpointClick = onBreakpointClick,
+                    persistenceEnabled = breakpointPersistenceEnabled,
+                    onPersistenceChange = onBreakpointPersistenceChange,
+                    syncPending = breakpointSyncPending,
+                    canPauseForSync = canPauseForBreakpointSync,
+                    onPauseForSync = onPauseForBreakpointSync,
                 )
                 1 -> VariablesTabContent(
                     variables = variables,
@@ -171,23 +185,66 @@ internal fun DebugContentWithHorizontalTabs(
  * 断点标签页内容
  */
 @Composable
-private fun BreakpointsTabContent(
+internal fun BreakpointsTabContent(
     breakpoints: List<BreakpointInfo>,
     onBreakpointToggle: (Int) -> Unit,
     onConfigureBreakpoint: (Int, String?, Int) -> Unit,
-    onBreakpointRemove: (Int) -> Unit
+    onBreakpointRemove: (Int) -> Unit,
+    onBreakpointClick: (BreakpointInfo) -> Unit = {},
+    persistenceEnabled: Boolean? = null,
+    onPersistenceChange: (Boolean) -> Unit = {},
+    syncPending: Boolean = false,
+    canPauseForSync: Boolean = false,
+    onPauseForSync: () -> Unit = {},
 ) {
-    if (breakpoints.isEmpty()) {
-        EmptyStateText(stringResource(Strings.debug_empty_breakpoints))
-    } else {
-        LazyColumn(modifier = Modifier.fillMaxSize()) {
-            items(breakpoints, key = { it.id }) { bp ->
-                BreakpointItem(
-                    breakpoint = bp,
-                    onConfigure = { condition, ignored -> onConfigureBreakpoint(bp.id, condition, ignored) },
-                    onToggle = { onBreakpointToggle(bp.id) },
-                    onRemove = { onBreakpointRemove(bp.id) }
+    Column(modifier = Modifier.fillMaxSize()) {
+        if (persistenceEnabled != null) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Checkbox(checked = persistenceEnabled, onCheckedChange = onPersistenceChange)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(stringResource(Strings.debug_breakpoint_persistence), style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        stringResource(Strings.debug_breakpoint_persistence_desc),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+        if (syncPending) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(Strings.debug_breakpoints_sync_pending),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.tertiary,
+                    modifier = Modifier.weight(1f),
                 )
+                if (canPauseForSync) {
+                    TextButton(onClick = onPauseForSync) {
+                        Text(stringResource(Strings.debug_breakpoints_pause_to_apply))
+                    }
+                }
+            }
+        }
+        if (breakpoints.isEmpty()) {
+            EmptyStateText(stringResource(Strings.debug_empty_breakpoints))
+        } else {
+            LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                items(breakpoints, key = { it.id }) { bp ->
+                    BreakpointItem(
+                        breakpoint = bp,
+                        onClick = { onBreakpointClick(bp) },
+                        onConfigure = { condition, ignored -> onConfigureBreakpoint(bp.id, condition, ignored) },
+                        onToggle = { onBreakpointToggle(bp.id) },
+                        onRemove = { onBreakpointRemove(bp.id) }
+                    )
+                }
             }
         }
     }

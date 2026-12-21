@@ -116,7 +116,7 @@ fun TerminalTabBar(
                         } else {
                             null
                         },
-                        showCloseButton = sessions.size > 1
+                        showCloseButton = true
                     )
                 }
             }

@@ -5,6 +5,13 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Test
 
 class LldbBreakpointsTest {
+    @Test fun temporaryBreakpointIsOneShotAndUsesOneBasedLines() {
+        assertThat(temporaryBreakpointCommand("""src/中文 "main".cpp""", 0))
+            .isEqualTo("""breakpoint set --file "src/中文 \"main\".cpp" --line 1 --one-shot true""")
+        assertThat(parseCreatedBreakpointId("Breakpoint 12: where = app, address = 0xab")).isEqualTo(12L)
+        assertThat(isBreakpointResolved("Breakpoint 12: no locations (pending).")).isFalse()
+    }
+
     @Test fun unchangedPointsKeepTheirIdsAndCounters() = runBlocking {
         val store = BreakpointStore()
         val first = store.add("src/中文 main.cpp", 4)
@@ -41,5 +48,18 @@ class LldbBreakpointsTest {
         for (invalid in listOf("", "  ", "x\nnext", "x\r", "x\u0000", "x".repeat(513), "\u0060x\u0060")) {
             assertThat(isValidDebugExpression(invalid)).isFalse()
         }
+    }
+
+    @Test fun failedBreakpointCreationIsReportedAsSyncFailure() = runBlocking {
+        val store = BreakpointStore().apply { add("main.cpp", 0) }
+        val points = LldbBreakpoints()
+        val result = runCatching {
+            points.sync(store) { command ->
+                if (command == "breakpoint list") "No breakpoints currently set." else "error: invalid source location"
+            }
+        }
+
+        assertThat(result.isFailure).isTrue()
+        assertThat(result.exceptionOrNull()?.message).contains("invalid source location")
     }
 }

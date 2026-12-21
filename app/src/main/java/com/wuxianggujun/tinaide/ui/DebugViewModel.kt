@@ -11,6 +11,7 @@ import com.wuxianggujun.tinaide.core.debug.DebugState
 import com.wuxianggujun.tinaide.core.i18n.Strings
 import com.wuxianggujun.tinaide.core.i18n.str
 import com.wuxianggujun.tinaide.core.proot.PRootEnvironment
+import com.wuxianggujun.tinaide.core.textengine.TextChange
 import com.wuxianggujun.tinaide.file.IProjectContext
 import com.wuxianggujun.tinaide.ui.compose.components.BreakpointInfo
 import com.wuxianggujun.tinaide.ui.compose.components.DebugStatus
@@ -97,6 +98,8 @@ class DebugViewModel(
         .map { (it as? DebugState.Running)?.canPause == true }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
+    val breakpointSyncPending = debugSessionService.breakpointSyncPending
+
     val endedSession = debugSessionService.state
         .map { (it as? DebugState.Terminated)?.sessionId }
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
@@ -164,6 +167,8 @@ class DebugViewModel(
     private var projectJob: Job? = null
     private var startJob: Job? = null
     private var projectStorage: ProjectBreakpointStorage? = null
+    private val _breakpointPersistenceEnabled = MutableStateFlow(true)
+    val breakpointPersistenceEnabled: StateFlow<Boolean> = _breakpointPersistenceEnabled.asStateFlow()
 
     init {
         viewModelScope.launch {
@@ -186,13 +191,16 @@ class DebugViewModel(
                 clearConsole()
                 breakpointStore.restore(emptyList())
                 projectStorage = null
+                _breakpointPersistenceEnabled.value = true
                 if (path.isNullOrBlank()) return@collect
                 projectJob = viewModelScope.launch {
                     val (storage, saved) = withContext(Dispatchers.IO) {
                         val storage = ProjectBreakpointStorage(application, File(path))
                         storage to storage.read()
                     }
+                    if (path != projectContext.getCurrentProject()?.rootPath) return@launch
                     projectStorage = storage
+                    _breakpointPersistenceEnabled.value = storage.isPersistenceEnabled()
                     breakpointStore.restore(saved)
                 }
             }
@@ -251,6 +259,20 @@ class DebugViewModel(
         debugSessionService.continueExecution()
     }
 
+    fun runToCursor(file: File, line: Int) {
+        if (line < 0) return
+        val project = projectContext.getCurrentProject()?.rootPath ?: return
+        viewModelScope.launch {
+            projectJob?.join()
+            val storage = projectStorage ?: return@launch
+            if (storage.root.absolutePath != File(project).absolutePath) return@launch
+            val accepted = withContext(Dispatchers.IO) { storage.accepts(file) }
+            if (accepted && storage === projectStorage) {
+                debugSessionService.runToCursor(file.absolutePath, line)
+            }
+        }
+    }
+
     /**
      * 单步跳过
      */
@@ -277,6 +299,10 @@ class DebugViewModel(
      */
     fun pauseExecution() {
         debugSessionService.pauseExecution()
+    }
+
+    fun pauseAndSyncBreakpoints() {
+        if (debugSessionService.breakpointSyncPending.value) debugSessionService.pauseExecution()
     }
 
     /**
@@ -309,7 +335,36 @@ class DebugViewModel(
     fun removeWatch(expression: String) = debugSessionService.removeWatch(expression)
 
     fun configureBreakpoint(id: Int, condition: String?, ignoreCount: Int) =
-        breakpointStore.configure(id, condition, ignoreCount)
+        breakpointStore.configure(id, condition, ignoreCount).also {
+            projectStorage?.save(breakpointStore.breakpoints.value)
+        }
+
+    fun onSourceEdited(file: File, change: TextChange) {
+        if (change.lineDelta == 0) return
+        val project = projectContext.getCurrentProject()?.rootPath ?: return
+        val storage = projectStorage ?: return
+        if (storage.root.absolutePath != File(project).absolutePath) return
+
+        val changed = breakpointStore.onSourceEdited(
+            file = file.absolutePath,
+            startLine = change.startLine,
+            startColumn = change.startColumn,
+            endLine = change.endLine,
+            lineDelta = change.lineDelta,
+            newLineBreakCount = change.newLineBreakCount,
+            pureInsertion = change.oldTextLength == 0 && change.startOffset == change.endOffset,
+        )
+        if (changed) storage.save(breakpointStore.breakpoints.value)
+    }
+
+    fun setBreakpointPersistenceEnabled(enabled: Boolean) {
+        val storage = projectStorage ?: return
+        val project = projectContext.getCurrentProject()?.rootPath ?: return
+        if (storage.root.absolutePath != File(project).absolutePath) return
+        storage.setPersistenceEnabled(enabled)
+        _breakpointPersistenceEnabled.value = enabled
+        if (enabled) storage.save(breakpointStore.breakpoints.value)
+    }
 
     fun toggleBreakpointAt(file: File, line: Int) {
         if (line < 0) return

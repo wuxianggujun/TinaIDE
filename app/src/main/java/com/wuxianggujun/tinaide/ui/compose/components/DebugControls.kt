@@ -11,6 +11,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
@@ -36,6 +37,8 @@ fun DebugBar(
     onStepOut: () -> Unit,
     onPause: () -> Unit,
     onStop: () -> Unit,
+    onRunToCursor: () -> Unit = {},
+    canRunToCursor: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val isPaused = debugStatus == DebugStatus.PAUSED
@@ -45,7 +48,7 @@ fun DebugBar(
     val scrollState = rememberScrollState()
 
     TinaOverlayPanelSurface(
-        modifier = modifier.height(44.dp),
+        modifier = modifier.height(48.dp),
         shape = RectangleShape,
         containerColor = MaterialTheme.colorScheme.surfaceVariant,
         tonalElevation = 1.dp,
@@ -54,7 +57,7 @@ fun DebugBar(
         Row(
             modifier = Modifier
                 .horizontalScroll(scrollState)
-                .padding(horizontal = 8.dp, vertical = 4.dp),
+                .padding(horizontal = 8.dp, vertical = 2.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -106,6 +109,13 @@ fun DebugBar(
             )
 
             DebugIconButton(
+                onClick = onRunToCursor,
+                enabled = canStep && canRunToCursor,
+                imageVector = Icons.Default.GpsFixed,
+                contentDescription = stringResource(Strings.content_desc_run_to_cursor)
+            )
+
+            DebugIconButton(
                 onClick = onStop,
                 enabled = canStop,
                 imageVector = Icons.Default.Stop,
@@ -134,8 +144,8 @@ private fun DebugIconButton(
     TinaPanelSegmentButton(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.size(32.dp),
-        minHeight = 32.dp,
+        modifier = modifier.size(44.dp),
+        minHeight = 44.dp,
         contentPadding = PaddingValues(0.dp)
     ) {
         Icon(

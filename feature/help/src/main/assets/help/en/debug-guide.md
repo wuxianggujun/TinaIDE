@@ -18,6 +18,7 @@ At 600 dp or wider, choose **Settings → Appearance → Tablet sidebar position
 
 - Start and stop an LLDB session
 - Continue and pause
+- Run to cursor from the active source editor with a temporary one-shot breakpoint
 - Step over, into, and out
 - Refresh variables, call stacks, watches, and breakpoint hit counts while paused
 - Show LLDB output in the debugging console
@@ -27,9 +28,11 @@ A command timeout or unexpected stdout closure ends the session. Start debugging
 
 ## Breakpoints, frames and watches
 
-In **Breakpoints**, tap a row to enable or disable it. Use the pencil to set a condition such as `i == 5` or skip the first three hits by setting the ignore count to 3. Editing that breakpoint resets its count. Changes made while running are synchronized at the next pause. A pending breakpoint may have no matching executable line yet.
+In normal editing mode, open **Breakpoints** from the bottom panel's overflow menu. Debug mode also has a dedicated Breakpoints page. Tap a row to open its source, use the checkbox to enable or disable it, and use the pencil to set a condition such as `i == 5` or skip the first three hits by setting the ignore count to 3. Editing that breakpoint resets its count.
 
-The project remembers locations and enabled states. Conditions, ignore counts and watches last until you switch projects or close the workspace. While paused, select a frame under **Call stack** to inspect its source and variables. Tap the pause location to return to the current execution line.
+Breakpoints follow inserted and deleted source lines; breakpoints on deleted middle lines are removed. **Remember breakpoints between project sessions** is enabled by default and saves locations, enabled states, conditions, and ignore counts per project. Turning it off clears persisted breakpoints for that project and keeps them only in the current workspace. Watches are not persisted. Changes made while running show a pending-sync message and apply when the target pauses. Native debugging offers **Pause and apply**; with PRoot, wait for the program to pause or hit a breakpoint. A pending breakpoint may have no matching executable line yet.
+
+While paused, select a frame under **Call stack** to inspect its source and variables. Tap the pause location to return to the current execution line.
 
 Add a single-line expression such as `items[index]` under **Watch**. It is evaluated when you pause or switch frames. Prefer expressions without side effects. Check **Console** for evaluation errors. Swipe across the tabs in narrow windows.
 
@@ -44,7 +47,7 @@ Add a single-line expression such as `items[index]` under **Watch**. It is evalu
 3. Open the `.c` / `.cpp` file and tap a line number to add or remove a breakpoint.
 4. Tap the toolbar's debug icon. In a compact window, long-press Run and choose **Debug**. The action saves and builds the project before starting LLDB; the first session extracts the bundled debugger.
 5. Execution first stops at `main`. Choose **Continue** to reach your breakpoint, then inspect **Variables / Call stack / Console** in the debug panel.
-6. Use **Step over / Step into / Step out** to follow execution, and choose **Stop** when finished.
+6. Or place the caret on a source line and choose **Run to cursor** to stop there temporarily. Use **Step over / Step into / Step out** to follow execution, and choose **Stop** when finished.
 
 Debugging is most useful for unclear crashes, unexpected branches, incorrect state, and call-order problems.
 

@@ -3,7 +3,12 @@ package com.wuxianggujun.tinaide.core.proot
 import android.content.Context
 import com.google.common.truth.Truth.assertThat
 import com.wuxianggujun.tinaide.storage.ProjectPaths
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.runBlocking
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -159,6 +164,232 @@ class PRootManagerTest {
         assertThat(plan.environment).containsEntry("WORK_DIR", "/external-projects/Locat-Industry-v1")
         assertThat(plan.environment).containsEntry("PUBLIC_PROJECTS_HOST_DIR", publicProject.parent)
         assertThat(plan.argv.last()).isEqualTo("/bin/sh")
+    }
+
+    @Test
+    fun failedCommandsAreNotReplayedAndTheirResultsArePreserved() = runBlocking {
+        for (streamOutput in listOf(false, true)) {
+            for ((exitCode, stderr) in listOf(139 to "SIGSEGV", 1 to "fork: Function not implemented (ENOSYS)")) {
+                cacheLaunchMode()
+                val process = CompletedProcess(exitCode, stdout = "user output", stderr = stderr)
+                val launcher = RecordingLauncher(process)
+                val manager = PRootManager(context, rootfsDir.absolutePath, launcher::start)
+                val started = mutableListOf<Process>()
+                val output = ConcurrentLinkedQueue<String>()
+
+                val result = execute(
+                    manager,
+                    streamOutput,
+                    onProcessStarted = { started.add(it) },
+                    onOutput = { output.add(it) },
+                )
+
+                assertThat(launcher.commands).hasSize(1)
+                assertThat(launcher.commands.single().drop(2)).containsExactlyElementsIn(userCommand).inOrder()
+                assertThat(result.exitCode).isEqualTo(exitCode)
+                assertThat(result.stdout).isEqualTo("user output")
+                assertThat(result.stderr).isEqualTo(stderr)
+                assertThat(result.timedOut).isFalse()
+                assertThat(result.isSuccess).isFalse()
+                assertThat(manager.forceCompatMode).isTrue()
+                if (streamOutput) {
+                    assertThat(started).containsExactly(process)
+                    assertThat(output.toList()).containsExactly("user output", stderr)
+                } else {
+                    assertThat(started).isEmpty()
+                    assertThat(output).isEmpty()
+                }
+            }
+        }
+    }
+
+    @Test
+    fun compatibilityAndLaunchModeRecoveryAreDeferredUntilNextCommand() = runBlocking {
+        for (streamOutput in listOf(false, true)) {
+            val cache = cacheLaunchMode("linker")
+            val launcher = RecordingLauncher(
+                CompletedProcess(139, stderr = "SIGSEGV"),
+                CompletedProcess(0, stdout = "__TINA_PROOT_OK__\n"),
+                CompletedProcess(0, stdout = "next command"),
+            )
+            val manager = PRootManager(context, rootfsDir.absolutePath, launcher::start)
+
+            val first = execute(manager, streamOutput)
+
+            assertThat(first.exitCode).isEqualTo(139)
+            assertThat(launcher.commands).hasSize(1)
+            assertThat(launcher.environments.single()).containsEntry("PROOT_LAUNCH_MODE", "linker")
+            assertThat(launcher.environments.single()).doesNotContainKey("PROOT_NO_SECCOMP")
+            assertThat(cache.exists()).isFalse()
+
+            val second = execute(manager, streamOutput)
+
+            assertThat(second.isSuccess).isTrue()
+            assertThat(second.stdout).isEqualTo("next command")
+            assertThat(launcher.commands).hasSize(3) // First command, safe probe, then the next command.
+            assertThat(launcher.commands[1].drop(2)).containsExactly(
+                "/bin/sh", "-c", "/bin/true && echo __TINA_PROOT_OK__",
+            ).inOrder()
+            assertThat(launcher.commands[2].drop(2)).containsExactlyElementsIn(userCommand).inOrder()
+            for (environment in launcher.environments.drop(1)) {
+                assertThat(environment).containsEntry("PROOT_NO_SECCOMP", "1")
+                assertThat(environment).containsEntry("KERNEL_RELEASE", "4.14.0")
+                assertThat(environment).containsEntry("PROOT_LAUNCH_MODE", "direct")
+            }
+            assertThat(cache.readText(Charsets.UTF_8)).isEqualTo("${PRootManager.LAUNCH_CONFIG_VERSION}|direct")
+        }
+    }
+
+    @Test
+    fun launchModeFailureOnlyInvalidatesCacheWithoutReplayingCommand() = runBlocking {
+        for (streamOutput in listOf(false, true)) {
+            val cache = cacheLaunchMode()
+            val launcher = RecordingLauncher(CompletedProcess(126, stderr = "proot: Permission denied"))
+            val manager = PRootManager(context, rootfsDir.absolutePath, launcher::start)
+
+            val result = execute(manager, streamOutput)
+
+            assertThat(launcher.commands).hasSize(1)
+            assertThat(result.exitCode).isEqualTo(126)
+            assertThat(result.stderr).isEqualTo("proot: Permission denied")
+            assertThat(cache.exists()).isFalse()
+            assertThat(manager.forceCompatMode).isNull()
+        }
+    }
+
+    @Test
+    fun timedOutCommandsDoNotInvalidateLaunchConfigOrEnableCompat() = runBlocking {
+        for (streamOutput in listOf(false, true)) {
+            val cache = cacheLaunchMode()
+            val process = CompletedProcess(139, stderr = "SIGSEGV ENOSYS", waitsUntilDestroyed = true)
+            val launcher = RecordingLauncher(process)
+            val manager = PRootManager(context, rootfsDir.absolutePath, launcher::start)
+
+            val result = execute(manager, streamOutput)
+
+            assertThat(result.timedOut).isTrue()
+            assertThat(result.exitCode).isEqualTo(-1)
+            assertThat(result.stderr).contains("SIGSEGV ENOSYS")
+            assertThat(launcher.commands).hasSize(1)
+            assertThat(cache.exists()).isTrue()
+            assertThat(manager.forceCompatMode).isNull()
+        }
+    }
+
+    @Test
+    fun explicitlySelectedCompatModeIsNotOverridden() = runBlocking {
+        for (streamOutput in listOf(false, true)) {
+            for (compatMode in listOf(false, true)) {
+                cacheLaunchMode()
+                val launcher = RecordingLauncher(CompletedProcess(139, stderr = "SIGSEGV"))
+                val manager = PRootManager(context, rootfsDir.absolutePath, launcher::start).apply {
+                    forceCompatMode = compatMode
+                }
+
+                val result = execute(manager, streamOutput)
+
+                assertThat(result.exitCode).isEqualTo(139)
+                assertThat(launcher.commands).hasSize(1)
+                assertThat(manager.forceCompatMode).isEqualTo(compatMode)
+            }
+        }
+    }
+
+    @Test
+    fun explicitSeccompEnvironmentDisablesAutomaticCompatSelection() = runBlocking {
+        for (streamOutput in listOf(false, true)) {
+            for (seccomp in listOf("", "0", "1")) {
+                val cache = cacheLaunchMode()
+                val launcher = RecordingLauncher(CompletedProcess(1, stderr = "clone: ENOSYS"))
+                val manager = PRootManager(context, rootfsDir.absolutePath, launcher::start)
+
+                val result = execute(manager, streamOutput, env = mapOf("PROOT_NO_SECCOMP" to seccomp))
+
+                assertThat(result.exitCode).isEqualTo(1)
+                assertThat(launcher.commands).hasSize(1)
+                assertThat(launcher.environments.single()).containsEntry("PROOT_NO_SECCOMP", seccomp)
+                assertThat(cache.exists()).isTrue()
+                assertThat(manager.forceCompatMode).isNull()
+            }
+        }
+    }
+
+    @Test
+    fun successfulAndUnrelatedFailuresDoNotChangeLaunchPolicy() = runBlocking {
+        for (streamOutput in listOf(false, true)) {
+            for ((exitCode, stderr) in listOf(0 to "SIGSEGV ENOSYS", 1 to "ordinary application error")) {
+                val cache = cacheLaunchMode()
+                val launcher = RecordingLauncher(CompletedProcess(exitCode, stderr = stderr))
+                val manager = PRootManager(context, rootfsDir.absolutePath, launcher::start)
+
+                val result = execute(manager, streamOutput)
+
+                assertThat(result.exitCode).isEqualTo(exitCode)
+                assertThat(launcher.commands).hasSize(1)
+                assertThat(cache.exists()).isTrue()
+                assertThat(manager.forceCompatMode).isNull()
+            }
+        }
+    }
+
+    private val userCommand = listOf("/bin/sh", "-c", "run-user-command")
+
+    private suspend fun execute(
+        manager: PRootManager,
+        streamOutput: Boolean,
+        env: Map<String, String> = emptyMap(),
+        onProcessStarted: ((Process) -> Unit)? = null,
+        onOutput: (String) -> Unit = {},
+    ): PRootResult = if (streamOutput) {
+        manager.executeWithOutput(userCommand, env = env, timeout = 1_000, onProcessStarted = onProcessStarted, onOutput = onOutput)
+    } else {
+        manager.execute(userCommand, env = env, timeout = 1_000)
+    }
+
+    private fun cacheLaunchMode(mode: String = "direct"): File =
+        File(ProjectPaths.getPRootRoot(context), "proot-launch-config.txt").apply {
+            parentFile?.mkdirs()
+            writeText("${PRootManager.LAUNCH_CONFIG_VERSION}|$mode", Charsets.UTF_8)
+        }
+
+    private class RecordingLauncher(vararg processes: Process) {
+        private val remainingProcesses = ArrayDeque(processes.toList())
+        val commands = mutableListOf<List<String>>()
+        val environments = mutableListOf<Map<String, String>>()
+
+        fun start(command: Array<String>, environment: Array<String>, workingDirectory: File): Process {
+            check(workingDirectory.isDirectory)
+            commands.add(command.toList())
+            environments.add(environment.associate {
+                val (key, value) = it.split('=', limit = 2)
+                key to value
+            })
+            return checkNotNull(remainingProcesses.removeFirstOrNull()) { "Unexpected process launch: ${command.toList()}" }
+        }
+    }
+
+    private class CompletedProcess(
+        private val exitCode: Int,
+        stdout: String = "",
+        stderr: String = "",
+        private val waitsUntilDestroyed: Boolean = false,
+    ) : Process() {
+        private val stdoutStream = ByteArrayInputStream(stdout.toByteArray(Charsets.UTF_8))
+        private val stderrStream = ByteArrayInputStream(stderr.toByteArray(Charsets.UTF_8))
+        private val stdinStream = ByteArrayOutputStream()
+        @Volatile private var destroyed = false
+
+        override fun getOutputStream() = stdinStream
+        override fun getInputStream() = stdoutStream
+        override fun getErrorStream() = stderrStream
+        override fun waitFor(): Int {
+            while (isAlive) Thread.sleep(1)
+            return exitCode
+        }
+        override fun waitFor(timeout: Long, unit: TimeUnit): Boolean = !isAlive
+        override fun exitValue(): Int = exitCode
+        override fun destroy() { destroyed = true }
+        override fun isAlive(): Boolean = waitsUntilDestroyed && !destroyed
     }
 
     private fun File.resetDirectory(): File {

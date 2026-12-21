@@ -5,6 +5,7 @@ import com.wuxianggujun.tinaide.core.proot.PRootEnvironment
 import io.mockk.Called
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.coVerifyOrder
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -162,6 +163,29 @@ class DebugSessionServiceTest {
     }
 
     @Test
+    fun exceptionStopReasonIsNotReportedAsBreakpoint() = runBlocking {
+        val dialogue = Dialogue()
+        val service = service { dialogue.debugger }
+        try {
+            service.startSession("/main").getOrThrow()
+            awaitPaused(service)
+            coEvery { dialogue.debugger.sendCommand("thread backtrace", any()) } returns Result.success(
+                "* thread #1, stop reason = exception\n" +
+                    "  * frame #0: 0x1234 inferior`main at /project/main.cpp:18:3\n"
+            )
+
+            dialogue.output.emit(LldbDebugger.OutputChunk("Process 42 stopped\n", false))
+
+            val paused = withTimeout(5_000) {
+                service.state.first { it is DebugState.Paused && it.reason == PauseReason.EXCEPTION }
+            } as DebugState.Paused
+            assertThat(paused.location?.line).isEqualTo(18)
+        } finally {
+            service.close()
+        }
+    }
+
+    @Test
     fun exitWaitsForCompleteStatusLine() = runBlocking {
         val dialogue = Dialogue()
         val service = service { dialogue.debugger }
@@ -197,6 +221,133 @@ class DebugSessionServiceTest {
             coVerify(atLeast = 1) { dialogue.debugger.sendCommand("breakpoint delete 1", any()) }
             coVerify(atLeast = 1) { dialogue.debugger.sendCommand("breakpoint delete 2", any()) }
             coVerify(exactly = 0) { dialogue.debugger.sendCommand("breakpoint delete 1.1", any()) }
+        } finally {
+            service.close()
+        }
+    }
+
+    @Test
+    fun runningBreakpointEditsWaitForPauseAndThenSynchronize() = runBlocking {
+        val dialogue = Dialogue()
+        val store = BreakpointStore()
+        val service = DebugSessionService(
+            RuntimeEnvironment.getApplication(), mockk<PRootEnvironment>(relaxed = true), store,
+            debuggerFactory = { _, _ -> dialogue.debugger },
+        )
+        coEvery {
+            dialogue.debugger.sendCommand(match { it.startsWith("breakpoint set") }, any())
+        } returns Result.success("Breakpoint 8: where = main, address = 0x100")
+        try {
+            service.startSession("/main").getOrThrow()
+            awaitPaused(service)
+            service.continueExecution()
+            withTimeout(5_000) { service.state.first { it is DebugState.Running } }
+
+            store.add("/project/main.cpp", 12)
+            withTimeout(5_000) { service.breakpointSyncPending.first { it } }
+            coVerify(exactly = 0) {
+                dialogue.debugger.sendCommand(match { it.startsWith("breakpoint set --file") }, any())
+            }
+
+            dialogue.output.emit(LldbDebugger.OutputChunk("Process 42 stopped\n", false))
+            withTimeout(5_000) { service.breakpointSyncPending.first { !it } }
+            coVerify(atLeast = 1) {
+                dialogue.debugger.sendCommand("breakpoint set --file \"/project/main.cpp\" --line 13", any())
+            }
+        } finally {
+            service.close()
+        }
+    }
+
+    @Test
+    fun failedBreakpointSyncKeepsTargetPausedInsteadOfResuming() = runBlocking {
+        val dialogue = Dialogue()
+        val store = BreakpointStore()
+        val service = DebugSessionService(
+            RuntimeEnvironment.getApplication(), mockk<PRootEnvironment>(relaxed = true), store,
+            debuggerFactory = { _, _ -> dialogue.debugger },
+        )
+        coEvery {
+            dialogue.debugger.sendCommand(match { it.startsWith("breakpoint set") }, any())
+        } returns Result.success("error: invalid source location")
+        try {
+            service.startSession("/main").getOrThrow()
+            awaitPaused(service)
+            store.add("/project/main.cpp", 4)
+            withTimeout(5_000) { service.breakpointSyncPending.first { it } }
+
+            service.continueExecution()
+            delay(100)
+
+            assertThat(service.state.value).isInstanceOf(DebugState.Paused::class.java)
+            assertThat(service.breakpointSyncPending.value).isTrue()
+            coVerify(exactly = 0) { dialogue.debugger.sendCommand("continue", any()) }
+        } finally {
+            service.close()
+        }
+    }
+
+    @Test
+    fun runToCursorUsesOneShotBreakpointAndRemovesItAfterTheNextStop() = runBlocking {
+        val dialogue = Dialogue()
+        val continued = CompletableDeferred<Unit>()
+        val service = service { dialogue.debugger }
+        coEvery {
+            dialogue.debugger.sendCommand(match { it.startsWith("breakpoint set --file") }, any())
+        } returns Result.success("Breakpoint 9: where = main, address = 0x200")
+        coEvery { dialogue.debugger.sendCommand("continue", any()) } coAnswers {
+            continued.complete(Unit)
+            Result.success("")
+        }
+        try {
+            service.startSession("/main").getOrThrow()
+            awaitPaused(service)
+
+            service.runToCursor("/project/源 文件.cpp", 4)
+            withTimeout(5_000) { continued.await() }
+            coVerifyOrder {
+                dialogue.debugger.sendCommand(
+                    """breakpoint set --file "/project/源 文件.cpp" --line 5 --one-shot true""",
+                    any(),
+                )
+                dialogue.debugger.sendCommand("continue", any())
+            }
+
+            dialogue.output.emit(LldbDebugger.OutputChunk("Process 42 stopped\n", false))
+            withTimeout(5_000) {
+                service.state.first { it is DebugState.Paused && it.reason == PauseReason.BREAKPOINT }
+            }
+            coVerify(atLeast = 1) { dialogue.debugger.sendCommand("breakpoint delete 9", any()) }
+        } finally {
+            service.close()
+        }
+    }
+
+    @Test
+    fun runToCursorDoesNotContinueWhenTheSourceLineHasNoExecutableLocation() = runBlocking {
+        val dialogue = Dialogue()
+        val temporaryBreakpointRemoved = CompletableDeferred<Unit>()
+        val service = service { dialogue.debugger }
+        coEvery {
+            dialogue.debugger.sendCommand(match { it.startsWith("breakpoint set --file") }, any())
+        } returns Result.success("Breakpoint 9: no locations (pending).")
+        coEvery { dialogue.debugger.sendCommand("breakpoint delete 9", any()) } coAnswers {
+            temporaryBreakpointRemoved.complete(Unit)
+            Result.success("1 breakpoints deleted.")
+        }
+        try {
+            service.startSession("/main").getOrThrow()
+            awaitPaused(service)
+            val paused = service.state.value
+
+            service.runToCursor("/project/main.cpp", 8)
+            withTimeout(5_000) { temporaryBreakpointRemoved.await() }
+            withTimeout(5_000) {
+                service.state.first { it is DebugState.Paused && it === paused }
+            }
+
+            coVerify(exactly = 0) { dialogue.debugger.sendCommand("continue", any()) }
+            coVerify(exactly = 1) { dialogue.debugger.sendCommand("breakpoint delete 9", any()) }
         } finally {
             service.close()
         }
