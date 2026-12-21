@@ -1,5 +1,9 @@
 # TinaIDE 测试文档
 
+## 2026-12-21 0.19.20 正式发布
+
+[0.19.20 发布记录](release-0.19.20-2026-12-21.md)记录 dev→main 合并、Tag、双 ABI Release 产物、CI 结果、验证范围与同步回 dev 的完整链路。
+
 ## 2026-12-21 vcpkg x86_64 模拟器验收
 
 [vcpkg x86_64 模拟器验收](2026-12-21_vcpkg-emulator-acceptance.md)记录 16 KB 页模拟器上的 launcher 分发、二进制缓存提交与恢复、`builtin-baseline` 版本解析和 `VcpkgManagedDeviceTest` 各阶段结果，并注明模拟器 ART 崩溃与未验证边界。
