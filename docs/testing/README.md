@@ -1,5 +1,9 @@
 # TinaIDE 测试文档
 
+## 2026-12-21 vcpkg x86_64 模拟器验收
+
+[vcpkg x86_64 模拟器验收](2026-12-21_vcpkg-emulator-acceptance.md)记录 16 KB 页模拟器上的 launcher 分发、二进制缓存提交与恢复、`builtin-baseline` 版本解析和 `VcpkgManagedDeviceTest` 各阶段结果，并注明模拟器 ART 崩溃与未验证边界。
+
 ## 2026-12-15 工作区实录与近期验收
 
 - [原生 C++ 调试、手机与平板工作区实录](promo-native-debugger-2026-12-14.md)含 Pixel 7 与 Pixel Tablet 独立截图、两份 ZIP 导入后的运行与断点对照、侧栏换边、16 KB 页工具测试、首页冷启动与旋转重建复测。
