@@ -10,6 +10,7 @@ internal object VcpkgToolScripts {
     const val MIRROR_ENV = "TINA_GITHUB_MIRROR"
     const val CMAKE_LAUNCHER_FILE = "libtina_vcpkg_cmake_launcher.so"
     const val RUNTIME_DIR_ENV = "TINA_VCPKG_RUNTIME_DIR"
+    const val NATIVE_LIB_DIR_ENV = "TINA_VCPKG_NATIVE_LIB_DIR"
     private const val DOWNLOAD_SCRIPT = "download-mirror.sh"
     private const val WRAPPER_SCRIPTS_DIR = "wrappers.d"
     private val TOOLCHAIN_LAUNCHER_TOOLS = listOf("cmake", "ninja")
@@ -84,7 +85,7 @@ internal object VcpkgToolScripts {
         |  https://github.com/*|https://api.github.com/*|https://raw.githubusercontent.com/*|https://codeload.github.com/*|https://objects.githubusercontent.com/*|https://release-assets.githubusercontent.com/*) ;;
         |  *) exit 1 ;;
         |esac
-        |exec /system/bin/sh ${shellQuote(File(runtime, "wrappers/curl").absolutePath)} \
+        |exec ${shellQuote(File(runtime, "wrappers/curl").absolutePath)} \
         |  --fail --location --proto '=https' --proto-redir '=https' \
         |  --connect-timeout 15 --max-time 300 --output "${'$'}2" -- "${'$'}{$MIRROR_ENV}${'$'}1"
         |

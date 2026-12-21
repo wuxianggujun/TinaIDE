@@ -115,6 +115,7 @@ class VcpkgRuntimeManager(private val context: Context) {
             VcpkgRuntime(root, mapOf(
                 "PATH" to File(runtime, "wrappers").absolutePath,
                 VcpkgToolScripts.RUNTIME_DIR_ENV to runtime.absolutePath,
+                VcpkgToolScripts.NATIVE_LIB_DIR_ENV to context.applicationInfo.nativeLibraryDir,
                 "GIT_EXEC_PATH" to File(runtime, "libexec/git-core").absolutePath,
                 "GIT_TEMPLATE_DIR" to File(runtime, "share/git-core/templates").absolutePath,
                 "GIT_SSL_CAINFO" to File(runtime, "etc/tls/cert.pem").absolutePath,

@@ -36,4 +36,22 @@ class VcpkgGitBootstrapTest {
         val failure = runCatching { VcpkgGitBootstrap.prepare(runtime, "invalid") { error("Unexpected Git command") } }
         assertThat(failure.exceptionOrNull()).isInstanceOf(IllegalArgumentException::class.java)
     }
+
+    @Test fun gitCommandsRunWrapperDirectlyInsteadOfPassingLauncherToShell() = runTest {
+        val revision = "a".repeat(40)
+        val bin = temporary.newFolder("bin")
+        val runtime = VcpkgRuntime(temporary.newFolder(revision), mapOf("PATH" to bin.path))
+        val commands = mutableListOf<List<String>>()
+        VcpkgGitBootstrap.prepare(runtime, revision) { command ->
+            commands += command
+            if ("init" in command) File(runtime.root, ".git").mkdir()
+        }
+
+        assertThat(commands).isNotEmpty()
+        commands.forEach { command ->
+            assertThat(command.first()).isEqualTo(File(bin, "git").absolutePath)
+            assertThat(command).doesNotContain("/system/bin/sh")
+            assertThat(command.drop(1).take(2)).containsExactly("-C", runtime.root.absolutePath).inOrder()
+        }
+    }
 }

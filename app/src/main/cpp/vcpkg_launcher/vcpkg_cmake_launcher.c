@@ -78,12 +78,19 @@ static void restore_tina_exec_environment(void) {
         info.dli_fname == NULL || info.dli_fname[0] != '/') {
         return;
     }
-    const size_t length = strlen(info.dli_fname);
+    // Wrappers are symlinks into the APK native library directory. dli_fname may keep the
+    // symlink path (wrappers/git), so resolve it before looking for the preload library.
+    char resolved[PATH_MAX];
+    const char *library_path = info.dli_fname;
+    if (realpath(info.dli_fname, resolved) != NULL) {
+        library_path = resolved;
+    }
+    const size_t length = strlen(library_path);
     if (length == 0 || length >= PATH_MAX) {
         return;
     }
     char directory[PATH_MAX];
-    memcpy(directory, info.dli_fname, length + 1);
+    memcpy(directory, library_path, length + 1);
     char *slash = strrchr(directory, '/');
     if (slash == NULL) {
         return;

@@ -43,6 +43,7 @@ class VcpkgToolScriptsTest {
         File(runtime, "wrappers").mkdirs()
         File(runtime, "wrappers/curl").writeText("printf '%s\\n' \"\$@\" > \"\$CAPTURE\"\n", Charsets.UTF_8)
         val script = File(runtime, "download.sh").apply { writeText(portable(VcpkgToolScripts.downloadScript(runtime), runtime)) }
+        assertThat(VcpkgToolScripts.downloadScript(runtime)).doesNotContain("/system/bin/sh '")
         val environment = mapOf("CAPTURE" to capture.absolutePath.replace('\\', '/'), VcpkgToolScripts.MIRROR_ENV to "https://mirror.example/proxy/")
         val url = "https://github.com/org/repo/archive/tag.tar.gz?value=a&other=b"
         val destination = "path with spaces/download.part"
