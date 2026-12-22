@@ -101,6 +101,21 @@ class DebugSessionServiceTest {
     }
 
     @Test
+    fun launchCompletionCannotOverwritePause() = runBlocking {
+        val dialogue = Dialogue()
+        val service = service { dialogue.debugger }
+        try {
+            repeat(64) {
+                service.startSession("/main").getOrThrow()
+                awaitPaused(service)
+                service.stopSession()
+            }
+        } finally {
+            service.close()
+        }
+    }
+
+    @Test
     fun nativeLaunchErrorTerminatesSessionInsteadOfPretendingToRun() = runBlocking {
         val dialogue = Dialogue()
         coEvery { dialogue.debugger.sendCommand("run", any()) } returns

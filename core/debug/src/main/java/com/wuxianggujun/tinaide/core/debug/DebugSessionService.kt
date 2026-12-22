@@ -210,8 +210,10 @@ class DebugSessionService internal constructor(
             }
             // 注意：run 的“stopped/exit”信息往往通过异步 stdout 输出。
             // 这里不要覆盖由 stdout 驱动的状态机（否则会出现“实际已断下但 UI 仍显示 Running”）。
-            if (sessionId == newSessionId && _state.value is DebugState.Starting) {
-                _state.value = runningState(newSessionId)
+            val stateAfterLaunch = _state.value
+            if (sessionId == newSessionId && stateAfterLaunch is DebugState.Starting) {
+                // The stop marker can be processed while `run` is returning. Never overwrite that pause.
+                _state.compareAndSet(stateAfterLaunch, runningState(newSessionId))
             }
             Result.success(newSessionId)
         } catch (t: Throwable) {
