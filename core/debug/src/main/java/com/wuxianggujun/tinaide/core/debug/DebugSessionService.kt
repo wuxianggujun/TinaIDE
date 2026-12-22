@@ -282,7 +282,7 @@ class DebugSessionService internal constructor(
                 if (error is CancellationException) throw error
                 if (sessionId != current.sessionId || debugger !== dbg) return@launch
                 temporaryId?.let { removeTemporaryBreakpoint(current.sessionId, dbg, it) }
-                if (_state.value is DebugState.Running) _state.value = previousState
+                restorePausedState(previousState, current.sessionId)
                 _events.emit(
                     DebugEvent.Error(
                         Strings.debug_error_run_to_cursor_failed.strOr(context, error.message.orEmpty())
@@ -338,7 +338,7 @@ class DebugSessionService internal constructor(
                 .getOrElse { t ->
                     if (t is CancellationException) throw t
                     if (sessionId != current.sessionId || debugger !== dbg) return@launch
-                    _state.value = previousState
+                    restorePausedState(previousState, current.sessionId)
                     _events.emit(DebugEvent.Error(Strings.debug_error_execute_failed.strOr(context, t.message ?: "")))
                     return@launch
                 }
@@ -355,16 +355,18 @@ class DebugSessionService internal constructor(
                     .onFailure { t ->
                         if (t is CancellationException) throw t
                         if (sessionId != current.sessionId || debugger !== dbg) return@launch
-                        _state.value = previousState
+                        restorePausedState(previousState, current.sessionId)
                         _events.emit(DebugEvent.Error(Strings.debug_error_continue_failed.strOr(context, t.message ?: "")))
                     }
                 return@launch
             }
 
             if (error != null) {
-                _state.value = previousState
+                val restored = restorePausedState(previousState, current.sessionId)
                 _events.emit(DebugEvent.Error(error))
-                stateRefreshMutex.withLock { if (_state.value === previousState) refreshPausedState() }
+                if (restored) {
+                    stateRefreshMutex.withLock { if (_state.value === previousState) refreshPausedState() }
+                }
             }
         }
     }
@@ -519,6 +521,12 @@ class DebugSessionService internal constructor(
         return sessionId == stopped.sessionId && _state.value is DebugState.Running
     }
 
+    private fun restorePausedState(previousState: DebugState.Paused, sessionId: String): Boolean {
+        val running = _state.value as? DebugState.Running ?: return false
+        if (running.sessionId != sessionId) return false
+        return _state.compareAndSet(running, previousState)
+    }
+
     private fun runAsyncCommand(
         sessionId: String,
         command: String,
@@ -537,9 +545,11 @@ class DebugSessionService internal constructor(
                 if (this@DebugSessionService.sessionId != sessionId || debugger !== dbg) return@launch
                 val error = parseFirstError(output)
                 if (error != null) {
-                    _state.value = previousState
+                    val restored = restorePausedState(previousState, sessionId)
                     _events.emit(DebugEvent.Error(error))
-                    stateRefreshMutex.withLock { if (_state.value === previousState) refreshPausedState() }
+                    if (restored) {
+                        stateRefreshMutex.withLock { if (_state.value === previousState) refreshPausedState() }
+                    }
                 }
             } catch (t: Throwable) {
                 if (t is CancellationException) throw t

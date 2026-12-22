@@ -116,6 +116,33 @@ class DebugSessionServiceTest {
     }
 
     @Test
+    fun failedContinueCannotOverwriteANewerPause() = runBlocking {
+        val dialogue = Dialogue()
+        val service = service { dialogue.debugger }
+        try {
+            service.startSession("/main").getOrThrow()
+            awaitPaused(service)
+            delay(10)
+            val previous = service.state.value as DebugState.Paused
+            val newer = CompletableDeferred<DebugState.Paused>()
+            coEvery { dialogue.debugger.sendCommand("continue", any()) } coAnswers {
+                dialogue.output.emit(LldbDebugger.OutputChunk("Process 42 stopped\n", false))
+                val pause = withTimeout(5_000) {
+                    service.state.first { it is DebugState.Paused && it !== previous }
+                } as DebugState.Paused
+                newer.complete(pause)
+                Result.success("error: continue failed")
+            }
+            service.continueExecution()
+            val newerPause = withTimeout(5_000) { newer.await() }
+            delay(100)
+            assertThat(service.state.value).isSameInstanceAs(newerPause)
+        } finally {
+            service.close()
+        }
+    }
+
+    @Test
     fun nativeLaunchErrorTerminatesSessionInsteadOfPretendingToRun() = runBlocking {
         val dialogue = Dialogue()
         coEvery { dialogue.debugger.sendCommand("run", any()) } returns
