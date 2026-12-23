@@ -2330,6 +2330,10 @@
 
   <!-- DebugContentWithHorizontalTabs -->
   <string name="debug_tab_breakpoints_label">断点</string>
+  <string name="debug_tab_variables_label">变量</string>
+  <string name="debug_tab_call_stack_label">调用栈</string>
+  <string name="debug_tab_console_label">控制台</string>
+  <string name="debug_tab_watches_label">观察</string>
   <string name="debug_tab_breakpoints">断点 (%1$d)</string>
   <string name="debug_tab_variables">变量 (%1$d)</string>
   <string name="debug_tab_call_stack">调用栈 (%1$d)</string>

@@ -80,7 +80,7 @@ internal fun DebugContentWithHorizontalTabs(
 ) {
     var selectedTabIndex by rememberSaveable { mutableIntStateOf(3) }
 
-    val tabs = rememberDebugTabTitles(
+    val tabs = rememberDebugTabItems(
         breakpoints = breakpoints,
         variables = variables,
         callStack = callStack,
@@ -125,7 +125,7 @@ internal fun DebugContentWithHorizontalTabs(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                tabs.forEachIndexed { index, title ->
+                tabs.forEachIndexed { index, tab ->
                     val selected = selectedTabIndex == index
                     TinaPanelSegmentButton(
                         onClick = { selectedTabIndex = index },
@@ -139,15 +139,43 @@ internal fun DebugContentWithHorizontalTabs(
                         },
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
                     ) {
-                        Text(
-                            text = title,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (selected) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = tab.title,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (selected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .background(
+                                        color = if (selected) {
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.10f)
+                                        },
+                                        shape = CircleShape,
+                                    )
+                                    .padding(horizontal = 5.dp, vertical = 1.dp),
+                            ) {
+                                Text(
+                                    text = debugTabCount(tab.count),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    maxLines = 1,
+                                )
                             }
-                        )
+                        }
                     }
                 }
             }
@@ -495,17 +523,21 @@ private fun EmptyStateText(message: String, modifier: Modifier = Modifier) {
     }
 }
 
+private data class DebugTabItem(val title: String, val count: Int)
+
+private fun debugTabCount(count: Int): String = if (count > 999) "999+" else count.toString()
+
 @Composable
-private fun rememberDebugTabTitles(
+private fun rememberDebugTabItems(
     breakpoints: List<BreakpointInfo>,
     variables: List<DebugVariable>,
     callStack: List<StackFrame>,
     consoleLineCount: Int,
     watchCount: Int,
-): List<String> = listOf(
-    stringResource(Strings.debug_tab_breakpoints, breakpoints.size),
-    stringResource(Strings.debug_tab_variables, variables.size),
-    stringResource(Strings.debug_tab_call_stack, callStack.size),
-    stringResource(Strings.debug_tab_console, consoleLineCount),
-    stringResource(Strings.debug_tab_watches, watchCount),
+): List<DebugTabItem> = listOf(
+    DebugTabItem(stringResource(Strings.debug_tab_breakpoints_label), breakpoints.size),
+    DebugTabItem(stringResource(Strings.debug_tab_variables_label), variables.size),
+    DebugTabItem(stringResource(Strings.debug_tab_call_stack_label), callStack.size),
+    DebugTabItem(stringResource(Strings.debug_tab_console_label), consoleLineCount),
+    DebugTabItem(stringResource(Strings.debug_tab_watches_label), watchCount),
 )
