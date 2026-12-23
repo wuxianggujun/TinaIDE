@@ -68,6 +68,12 @@ enum class TerminateReason {
     ERROR // 内部错误
 }
 
+enum class DebugRefreshStatus {
+    IDLE,
+    REFRESHING,
+    FAILED,
+}
+
 /** 源码位置 */
 data class SourceLocation(
     val file: String,

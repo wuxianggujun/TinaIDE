@@ -98,6 +98,9 @@ class DebugViewModel(
         .map { (it as? DebugState.Running)?.canPause == true }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
+    val refreshStatus = debugSessionService.refreshStatus
+    val pauseRequestTimedOut = debugSessionService.pauseRequestTimedOut
+
     val breakpointSyncPending = debugSessionService.breakpointSyncPending
 
     val endedSession = debugSessionService.state
@@ -318,6 +321,10 @@ class DebugViewModel(
      */
     fun requestVariables(frameId: Int) {
         debugSessionService.requestVariables(frameId)
+    }
+
+    fun retryPausedRefresh() {
+        debugSessionService.retryPausedRefresh()
     }
 
     fun clearConsole() {

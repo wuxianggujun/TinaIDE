@@ -123,7 +123,7 @@ fun BottomPanel(
         diagnosticsEnabled = diagnosticsSettings.diagnosticsEnabled,
         activeTabSupportsEditorPerformancePanel = activeTabHasCodeEditor
     )
-    val debugStatus = debugViewModel.debugStatus.collectAsStateWithLifecycleWhen(showDebugBarInBottom)
+    val debugStatus = debugViewModel.debugStatus.collectAsStateWithLifecycleWhen(isActive)
     val breakpointListVisible = isActive || selectedBottomTab == BottomPanelTab.BREAKPOINTS
     val breakpoints = debugViewModel.breakpoints.collectAsStateWithLifecycleWhen(breakpointListVisible)
     val breakpointPersistenceEnabled = debugViewModel.breakpointPersistenceEnabled
@@ -133,6 +133,8 @@ fun BottomPanel(
     val canPauseForBreakpointSync = debugViewModel.canPause.collectAsStateWithLifecycleWhen(breakpointListVisible)
     val variables = debugViewModel.variables.collectAsStateWithLifecycleWhen(isActive)
     val callStack = debugViewModel.callStack.collectAsStateWithLifecycleWhen(isActive)
+    val refreshStatus = debugViewModel.refreshStatus.collectAsStateWithLifecycleWhen(isActive)
+    val pauseRequestTimedOut = debugViewModel.pauseRequestTimedOut.collectAsStateWithLifecycleWhen(isActive)
     val endedSession by debugViewModel.endedSession.collectAsStateWithLifecycle()
     val pause by debugViewModel.pause.collectAsStateWithLifecycle()
     val executionSource by debugViewModel.executionSource.collectAsStateWithLifecycle()
@@ -281,6 +283,7 @@ fun BottomPanel(
                         // 调试模式：全屏接管，显示水平标签页布局
                         if (isActive) {
                             DebugContentWithHorizontalTabs(
+                                debugStatus = debugStatus,
                                 breakpoints = breakpoints,
                                 variables = if (pause == null) emptyList() else variables,
                                 callStack = if (pause == null) emptyList() else callStack,
@@ -311,6 +314,11 @@ fun BottomPanel(
                                         navigateToSource(SourceLocation(frame.file, frame.line, frame.column), stopped)
                                     }
                                 },
+                                pauseRequestTimedOut = pauseRequestTimedOut,
+                                refreshStatus = refreshStatus,
+                                onRetryPause = debugViewModel::pauseExecution,
+                                onRetryRefresh = debugViewModel::retryPausedRefresh,
+                                onStopSession = debugViewModel::stopSession,
                                 onClearConsole = { debugViewModel.clearConsole() },
                                 modifier = Modifier
                                     .fillMaxWidth()

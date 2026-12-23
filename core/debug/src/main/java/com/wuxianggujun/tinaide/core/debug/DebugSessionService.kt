@@ -15,6 +15,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -43,6 +44,11 @@ class DebugSessionService internal constructor(
     private val prootEnvironment: PRootEnvironment,
     private val breakpointStore: BreakpointStore,
     private val debuggerFactory: (suspend (DebugBackend, String?) -> LldbDebugger)?,
+    private val startWatchdogTimeoutMs: Long = 60_000,
+    private val pauseWatchdogTimeoutMs: Long = 8_000,
+    private val sendPauseSignal: (Int) -> Unit = { pid ->
+        android.system.Os.kill(pid, android.system.OsConstants.SIGINT)
+    },
 ) {
     constructor(context: Context, prootEnvironment: PRootEnvironment, breakpointStore: BreakpointStore) :
         this(context, prootEnvironment, breakpointStore, null)
@@ -68,14 +74,23 @@ class DebugSessionService internal constructor(
     private val _breakpointSyncPending = MutableStateFlow(false)
     val breakpointSyncPending: StateFlow<Boolean> = _breakpointSyncPending.asStateFlow()
 
+    private val _refreshStatus = MutableStateFlow(DebugRefreshStatus.IDLE)
+    val refreshStatus: StateFlow<DebugRefreshStatus> = _refreshStatus.asStateFlow()
+
+    private val _pauseRequestTimedOut = MutableStateFlow(false)
+    val pauseRequestTimedOut: StateFlow<Boolean> = _pauseRequestTimedOut.asStateFlow()
+
     @Volatile private var debugger: PRootDebugger? = null
     private var outputJob: Job? = null
     private var failureJob: Job? = null
+    @Volatile private var startWatchdogJob: Job? = null
+    @Volatile private var pauseWatchdogJob: Job? = null
     private val startMutex = Mutex()
     @Volatile private var sessionId: String? = null
     @Volatile private var targetPid: Int? = null
     private var activeBackend = DebugBackend.NATIVE
     private var isFirstStop: Boolean = true
+    @Volatile private var selectedFrameId: Int = 0
 
     @Volatile private var sessionBreakpoints = LldbBreakpoints()
     @Volatile private var runToCursorBreakpointId: Long? = null
@@ -86,6 +101,7 @@ class DebugSessionService internal constructor(
     private var lastHandledStopMarker = -1L
     private var lastHandledExitMarker = -1L
     private var lastHandledLaunchMarker = -1L
+    private val stateTransitionLock = Any()
 
     private val stopRegex = Regex("""(?im)^\s*Process\s+\d+\s+stopped\b""")
     private val launchRegex = Regex("""(?im)^\s*Process\s+\d+\s+launched\b""")
@@ -109,6 +125,31 @@ class DebugSessionService internal constructor(
                     }
                 }
         }
+    }
+
+    private inline fun transitionState(transform: (DebugState) -> DebugState): DebugState =
+        synchronized(stateTransitionLock) {
+            val current = _state.value
+            val next = transform(current)
+            if (next != current) _state.value = next
+            next
+        }
+
+    private inline fun replaceStateIf(
+        predicate: (DebugState) -> Boolean,
+        next: DebugState,
+    ): Boolean = synchronized(stateTransitionLock) {
+        if (!predicate(_state.value)) return@synchronized false
+        _state.value = next
+        true
+    }
+
+    private fun DebugState.belongsTo(sessionId: String): Boolean = when (this) {
+        is DebugState.Starting -> this.sessionId == sessionId
+        is DebugState.Paused -> this.sessionId == sessionId
+        is DebugState.Running -> this.sessionId == sessionId
+        is DebugState.Terminated -> this.sessionId == sessionId
+        DebugState.Idle -> false
     }
 
     suspend fun startSession(
@@ -146,11 +187,14 @@ class DebugSessionService internal constructor(
         activeBackend = backend
         isFirstStop = true
 
-        _state.value = DebugState.Starting(
-            sessionId = newSessionId,
-            soPath = programPath,
-            entrySymbol = "main"
-        )
+        transitionState {
+            DebugState.Starting(
+                sessionId = newSessionId,
+                soPath = programPath,
+                entrySymbol = "main"
+            )
+        }
+        armStartWatchdog(newSessionId)
         _events.emit(DebugEvent.SessionStarting(newSessionId))
 
         try {
@@ -180,9 +224,19 @@ class DebugSessionService internal constructor(
             }
             failureJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 dbg.failure.collect { failure ->
-                    if (failure != null && sessionId == newSessionId) {
-                        _state.value = DebugState.Terminated(newSessionId, TerminateReason.ERROR, message = failure.message)
-                        _events.tryEmit(DebugEvent.Error(Strings.debug_error_execute_failed.strOr(context, failure.message.orEmpty())))
+                    if (failure == null) return@collect
+                    val failed = replaceStateIf(
+                        predicate = {
+                            it.belongsTo(newSessionId) && it !is DebugState.Terminated
+                        },
+                        next = DebugState.Terminated(newSessionId, TerminateReason.ERROR, message = failure.message),
+                    )
+                    if (failed) {
+                        _events.tryEmit(
+                            DebugEvent.Error(
+                                Strings.debug_error_execute_failed.strOr(context, failure.message.orEmpty())
+                            )
+                        )
                         cleanupSession()
                     }
                 }
@@ -194,7 +248,9 @@ class DebugSessionService internal constructor(
                 workingDirectory = workDir,
                 environment = environment,
             ).getOrThrow()
-            if (sessionId != newSessionId) return@withContext Result.failure(CancellationException("Session stopped"))
+            if (sessionId != newSessionId || _state.value is DebugState.Terminated) {
+                return@withContext Result.failure(CancellationException("Session stopped"))
+            }
 
             breakpointStore.clearVerification()
             val breakpointsSynced = stateRefreshMutex.withLock {
@@ -210,21 +266,37 @@ class DebugSessionService internal constructor(
             }
             // 注意：run 的“stopped/exit”信息往往通过异步 stdout 输出。
             // 这里不要覆盖由 stdout 驱动的状态机（否则会出现“实际已断下但 UI 仍显示 Running”）。
-            val stateAfterLaunch = _state.value
-            if (sessionId == newSessionId && stateAfterLaunch is DebugState.Starting) {
-                // The stop marker can be processed while `run` is returning. Never overwrite that pause.
-                _state.compareAndSet(stateAfterLaunch, runningState(newSessionId))
+            if (sessionId == newSessionId) {
+                val stateAfterLaunch = transitionState { current ->
+                    if (current is DebugState.Starting && current.sessionId == newSessionId) {
+                        runningState(newSessionId)
+                    } else {
+                        current
+                    }
+                }
+                if (stateAfterLaunch is DebugState.Terminated || sessionId != newSessionId) {
+                    return@withContext Result.failure(CancellationException("Session stopped"))
+                }
+                cancelStartWatchdog()
+            }
+            if (sessionId != newSessionId || _state.value is DebugState.Terminated) {
+                return@withContext Result.failure(CancellationException("Session stopped"))
             }
             Result.success(newSessionId)
         } catch (t: Throwable) {
             if (sessionId == newSessionId) {
-                _state.value = DebugState.Terminated(
-                    sessionId = newSessionId,
-                    reason = TerminateReason.ERROR,
-                    message = t.message
+                val failed = replaceStateIf(
+                    predicate = { it.belongsTo(newSessionId) && it !is DebugState.Terminated },
+                    next = DebugState.Terminated(
+                        sessionId = newSessionId,
+                        reason = TerminateReason.ERROR,
+                        message = t.message
+                    ),
                 )
-                _events.tryEmit(DebugEvent.Error(t.message ?: Strings.debug_error_start_failed.strOr(context)))
-                cleanupSession()
+                if (failed) {
+                    _events.tryEmit(DebugEvent.Error(t.message ?: Strings.debug_error_start_failed.strOr(context)))
+                    cleanupSession()
+                }
             }
             if (t is CancellationException) throw t
             Result.failure(t)
@@ -385,7 +457,8 @@ class DebugSessionService internal constructor(
         val pid = targetPid
         if (activeBackend == DebugBackend.NATIVE && pid != null && pid > 0) {
             try {
-                android.system.Os.kill(pid, android.system.OsConstants.SIGINT)
+                sendPauseSignal(pid)
+                armPauseWatchdog(current.sessionId)
             } catch (error: Exception) {
                 _events.tryEmit(DebugEvent.Error(Strings.debug_error_execute_failed.strOr(context, error.message.orEmpty())))
             }
@@ -404,7 +477,7 @@ class DebugSessionService internal constructor(
             else -> sessionId
         } ?: "dbg-unknown"
 
-        _state.value = DebugState.Terminated(sessionId = sid, reason = TerminateReason.USER_STOP)
+        transitionState { DebugState.Terminated(sessionId = sid, reason = TerminateReason.USER_STOP) }
         cleanupSession()
         _events.tryEmit(DebugEvent.SessionEnded(sid, Strings.debug_session_ended_user_stop.strOr(context)))
     }
@@ -416,14 +489,31 @@ class DebugSessionService internal constructor(
         scope.launch {
             stateRefreshMutex.withLock {
                 if (_state.value !== current || sessionId != current.sessionId) return@launch
+                selectedFrameId = frameId
                 selectFrame(current, frameId)
             }
         }
     }
 
+    fun retryPausedRefresh() {
+        val current = _state.value as? DebugState.Paused ?: return
+        scope.launch {
+            stateRefreshMutex.withLock {
+                val latest = _state.value as? DebugState.Paused ?: return@launch
+                if (latest.sessionId != current.sessionId || sessionId != current.sessionId) return@launch
+                val frameId = selectedFrameId
+                if (frameId == 0) refreshPausedState() else selectFrame(latest, frameId)
+            }
+        }
+    }
+
     private suspend fun selectFrame(current: DebugState.Paused, frameId: Int) {
+        _refreshStatus.value = DebugRefreshStatus.REFRESHING
         try {
-            val dbg = debugger ?: return
+            val dbg = debugger ?: run {
+                _refreshStatus.value = DebugRefreshStatus.FAILED
+                return
+            }
             val selected = dbg.sendCommand("frame select $frameId", timeoutMs = 5_000).getOrThrow()
             if (_state.value !== current || debugger !== dbg) return
             parseFirstError(selected)?.let { error(it) }
@@ -433,9 +523,11 @@ class DebugSessionService internal constructor(
             if (_state.value !== current || debugger !== dbg) return
             _variables.value = parseVariables(varsOutput)
             refreshWatches(current)
+            _refreshStatus.value = DebugRefreshStatus.IDLE
         } catch (t: Throwable) {
             if (t is CancellationException) throw t
             if (_state.value !== current) return
+            _refreshStatus.value = DebugRefreshStatus.FAILED
             _events.emit(DebugEvent.Error(Strings.debug_error_get_variables_failed.strOr(context, t.message ?: "")))
         }
     }
@@ -497,7 +589,7 @@ class DebugSessionService internal constructor(
     fun reset() {
         cleanupSession()
         _watches.value = emptyList()
-        _state.value = DebugState.Idle
+        transitionState { DebugState.Idle }
     }
 
     fun close() {
@@ -507,7 +599,8 @@ class DebugSessionService internal constructor(
 
     private suspend fun prepareToResume(stopped: DebugState.Paused): Boolean {
         val resuming = runningState(stopped.sessionId)
-        if (!_state.compareAndSet(stopped, resuming)) return false
+        if (!replaceStateIf({ it === stopped }, resuming)) return false
+        cancelPauseWatchdog()
         clearWatchResults()
         // Flush breakpoint edits before resuming, even if the flow collector hasn't run yet.
         val synchronized = stateRefreshMutex.withLock {
@@ -515,16 +608,59 @@ class DebugSessionService internal constructor(
             syncBreakpoints(stopped.sessionId)
         }
         if (!synchronized) {
-            _state.compareAndSet(resuming, stopped)
+            replaceStateIf({ it === resuming }, stopped)
             return false
         }
         return sessionId == stopped.sessionId && _state.value is DebugState.Running
     }
 
     private fun restorePausedState(previousState: DebugState.Paused, sessionId: String): Boolean {
-        val running = _state.value as? DebugState.Running ?: return false
-        if (running.sessionId != sessionId) return false
-        return _state.compareAndSet(running, previousState)
+        return replaceStateIf(
+            predicate = { it is DebugState.Running && it.sessionId == sessionId },
+            next = previousState,
+        )
+    }
+
+    private fun armStartWatchdog(sessionId: String) {
+        cancelStartWatchdog()
+        startWatchdogJob = scope.launch {
+            delay(startWatchdogTimeoutMs)
+            val timedOut = replaceStateIf(
+                predicate = { it is DebugState.Starting && it.sessionId == sessionId },
+                next = DebugState.Terminated(sessionId, TerminateReason.TIMEOUT),
+            )
+            if (timedOut) {
+                _events.tryEmit(DebugEvent.Error(Strings.debug_error_start_timeout.strOr(context)))
+                cleanupSession()
+            }
+        }
+    }
+
+    private fun cancelStartWatchdog() {
+        startWatchdogJob?.cancel()
+        startWatchdogJob = null
+    }
+
+    private fun armPauseWatchdog(sessionId: String) {
+        cancelPauseWatchdog()
+        pauseWatchdogJob = scope.launch {
+            delay(pauseWatchdogTimeoutMs)
+            val timedOut = synchronized(stateTransitionLock) {
+                val running = _state.value as? DebugState.Running
+                if (running?.sessionId != sessionId) return@synchronized false
+                _pauseRequestTimedOut.value = true
+                true
+            }
+            if (timedOut && this@DebugSessionService.sessionId == sessionId) {
+                _events.emit(DebugEvent.Error(Strings.debug_error_pause_timeout.strOr(context)))
+            }
+        }
+    }
+
+    private fun cancelPauseWatchdog() {
+        pauseWatchdogJob?.cancel()
+        pauseWatchdogJob = null
+        synchronized(stateTransitionLock) { _pauseRequestTimedOut.value = false }
     }
 
     private fun runAsyncCommand(
@@ -554,13 +690,18 @@ class DebugSessionService internal constructor(
             } catch (t: Throwable) {
                 if (t is CancellationException) throw t
                 if (this@DebugSessionService.sessionId != sessionId) return@launch
-                _state.value = DebugState.Terminated(
-                    sessionId = sessionId,
-                    reason = TerminateReason.ERROR,
-                    message = t.message
+                val failed = replaceStateIf(
+                    predicate = { it.belongsTo(sessionId) && it !is DebugState.Terminated },
+                    next = DebugState.Terminated(
+                        sessionId = sessionId,
+                        reason = TerminateReason.ERROR,
+                        message = t.message
+                    ),
                 )
-                _events.emit(DebugEvent.Error(Strings.debug_error_execute_failed.strOr(context, t.message ?: "")))
-                cleanupSession()
+                if (failed) {
+                    _events.emit(DebugEvent.Error(Strings.debug_error_execute_failed.strOr(context, t.message ?: "")))
+                    cleanupSession()
+                }
             }
         }
     }
@@ -569,6 +710,7 @@ class DebugSessionService internal constructor(
         val sid = sessionId ?: return
         val pause = _state.value as? DebugState.Paused ?: return
         val dbg = debugger ?: return
+        _refreshStatus.value = DebugRefreshStatus.REFRESHING
         try {
             val btOutput = dbg.sendCommand("thread backtrace", timeoutMs = 10_000).getOrThrow()
             if (sessionId != sid || debugger !== dbg || _state.value !== pause) return
@@ -578,16 +720,18 @@ class DebugSessionService internal constructor(
                 parsePauseReason(btOutput)
             } else pause.reason
             val stopped = pause.copy(location = first ?: pause.location, reason = reason).takeUnless { it == pause } ?: pause
-            if (stopped !== pause && !_state.compareAndSet(pause, stopped)) return
+            if (stopped !== pause && !replaceStateIf({ it === pause }, stopped)) return
             _callStack.value = frames
 
             val varsOutput = dbg.sendCommand("frame variable", timeoutMs = 10_000).getOrThrow()
             if (sessionId != sid || debugger !== dbg || _state.value !== stopped) return
             _variables.value = parseVariables(varsOutput)
             refreshWatches(stopped)
+            _refreshStatus.value = DebugRefreshStatus.IDLE
         } catch (t: Throwable) {
             if (t is CancellationException) throw t
             if (sessionId != sid || debugger !== dbg) return
+            _refreshStatus.value = DebugRefreshStatus.FAILED
             _events.emit(DebugEvent.Error(Strings.debug_error_refresh_state_failed.strOr(context, t.message ?: "")))
         }
     }
@@ -751,7 +895,7 @@ class DebugSessionService internal constructor(
             val sid = sessionId ?: return
             val current = _state.value
             if (current is DebugState.Starting || current is DebugState.Running) {
-                _state.compareAndSet(current, runningState(sid))
+                replaceStateIf({ it === current }, runningState(sid))
             }
         }
     }
@@ -764,14 +908,19 @@ class DebugSessionService internal constructor(
             if (temporaryId != null && dbg != null) removeTemporaryBreakpoint(sid, dbg, temporaryId)
             val reason = parsePauseReason(outputSnapshot)
             val location = parseLocation(outputSnapshot)
+            if (_state.value is DebugState.Terminated || _state.value is DebugState.Idle) return
+            selectedFrameId = 0
             _callStack.value = emptyList()
             _variables.value = emptyList()
-            _state.value = DebugState.Paused(
+            _refreshStatus.value = DebugRefreshStatus.REFRESHING
+            val paused = DebugState.Paused(
                 sessionId = sid,
                 reason = reason,
                 location = location,
                 stopId = marker,
             )
+            if (!replaceStateIf({ it.belongsTo(sid) && it !is DebugState.Terminated }, paused)) return
+            cancelPauseWatchdog()
             _events.emit(DebugEvent.TargetReady(sid))
             syncBreakpoints(sid, refreshCounts = true)
             refreshPausedState()
@@ -783,22 +932,31 @@ class DebugSessionService internal constructor(
     private suspend fun handleExited(exitCode: Int?, sid: String) {
         stateRefreshMutex.withLock {
             if (sessionId != sid) return
-            _state.value = DebugState.Terminated(
-                sessionId = sid,
-                reason = TerminateReason.NORMAL_EXIT,
-                exitCode = exitCode
+            val terminated = replaceStateIf(
+                predicate = { it.belongsTo(sid) && it !is DebugState.Terminated },
+                next = DebugState.Terminated(
+                    sessionId = sid,
+                    reason = TerminateReason.NORMAL_EXIT,
+                    exitCode = exitCode
+                ),
             )
-            _events.emit(DebugEvent.SessionEnded(sid, Strings.debug_session_ended_exit.strOr(context, exitCode ?: 0)))
-            cleanupSession()
+            if (terminated) {
+                _events.emit(DebugEvent.SessionEnded(sid, Strings.debug_session_ended_exit.strOr(context, exitCode ?: 0)))
+                cleanupSession()
+            }
         }
     }
 
     private fun cleanupSession() {
+        cancelStartWatchdog()
+        cancelPauseWatchdog()
         sessionId = null
         runToCursorBreakpointId = null
         _breakpointSyncPending.value = false
         breakpointStore.clearVerification()
         targetPid = null
+        selectedFrameId = 0
+        _refreshStatus.value = DebugRefreshStatus.IDLE
         val closed = debugger
         debugger = null
         outputJob?.cancel()

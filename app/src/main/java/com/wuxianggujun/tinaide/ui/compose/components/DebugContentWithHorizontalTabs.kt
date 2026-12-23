@@ -1,6 +1,7 @@
 package com.wuxianggujun.tinaide.ui.compose.components
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,10 +12,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -26,9 +30,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.wuxianggujun.tinaide.core.debug.DebugRefreshStatus
 import com.wuxianggujun.tinaide.core.debug.DebugState
 import com.wuxianggujun.tinaide.core.debug.PauseReason
 import com.wuxianggujun.tinaide.core.debug.WatchExpression
@@ -50,6 +57,12 @@ internal fun DebugContentWithHorizontalTabs(
     console: LogDocument,
     pause: DebugState.Paused?,
     watches: List<WatchExpression>,
+    debugStatus: DebugStatus = DebugStatus.IDLE,
+    pauseRequestTimedOut: Boolean = false,
+    refreshStatus: DebugRefreshStatus = DebugRefreshStatus.IDLE,
+    onRetryPause: () -> Unit = {},
+    onRetryRefresh: () -> Unit = {},
+    onStopSession: () -> Unit = {},
     onAddWatch: (String) -> Unit,
     onRemoveWatch: (String) -> Unit,
     onConfigureBreakpoint: (Int, String?, Int) -> Unit,
@@ -76,10 +89,29 @@ internal fun DebugContentWithHorizontalTabs(
     )
 
     Column(modifier = modifier.fillMaxSize()) {
+        val pauseLocation = pause?.location
+        DebugSessionHeader(
+            debugStatus = debugStatus,
+            pause = pause,
+            refreshStatus = refreshStatus,
+            onOpenLocation = pauseLocation?.let { location ->
+                {
+                    onStackFrameClick(
+                        StackFrame(
+                            id = 0,
+                            name = location.function.orEmpty(),
+                            file = location.file,
+                            line = location.line,
+                            column = location.column,
+                        )
+                    )
+                }
+            },
+        )
         TinaOverlayPanelSurface(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 8.dp),
+                .padding(horizontal = 8.dp),
             shape = MaterialTheme.shapes.small,
             containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.36f),
             tonalElevation = 0.dp,
@@ -121,34 +153,26 @@ internal fun DebugContentWithHorizontalTabs(
             }
         }
 
-        if (pause != null) {
-            val location = pause.location
-            val reason = stringResource(when (pause.reason) {
-                PauseReason.ENTRY -> Strings.debug_pause_entry
-                PauseReason.BREAKPOINT -> Strings.debug_pause_breakpoint
-                PauseReason.STEP -> Strings.debug_pause_step
-                PauseReason.EXCEPTION -> Strings.debug_pause_exception
-                PauseReason.SIGNAL -> Strings.debug_pause_signal
-                PauseReason.USER_REQUEST -> Strings.debug_target_paused
-            })
-            Text(
-                text = if (location == null) reason else stringResource(
-                    Strings.debug_pause_location, reason, location.file.substringAfterLast('/'), location.line,
-                ),
-                modifier = Modifier.fillMaxWidth().clickable(enabled = location != null) {
-                    location?.let { onStackFrameClick(StackFrame(0, it.function.orEmpty(), it.file, it.line, it.column)) }
-                }.padding(horizontal = 12.dp, vertical = 4.dp),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+        when {
+            pauseRequestTimedOut -> DebugRecoveryBanner(
+                message = stringResource(Strings.debug_error_pause_timeout),
+                primaryLabel = stringResource(Strings.action_retry),
+                onPrimary = onRetryPause,
+                secondaryLabel = stringResource(Strings.content_desc_stop),
+                onSecondary = onStopSession,
+            )
+            refreshStatus == DebugRefreshStatus.FAILED -> DebugRecoveryBanner(
+                message = stringResource(Strings.debug_refresh_failed),
+                primaryLabel = stringResource(Strings.action_retry),
+                onPrimary = onRetryRefresh,
             )
         }
 
         // 标签页内容
         Box(
             modifier = Modifier
-                .fillMaxSize()
+                .fillMaxWidth()
+                .weight(1f)
                 .padding(8.dp)
         ) {
             when (selectedTabIndex) {
@@ -166,6 +190,7 @@ internal fun DebugContentWithHorizontalTabs(
                 )
                 1 -> VariablesTabContent(
                     variables = variables,
+                    refreshing = refreshStatus == DebugRefreshStatus.REFRESHING,
                     onVariableClick = onVariableClick
                 )
                 2 -> CallStackTabContent(
@@ -179,6 +204,140 @@ internal fun DebugContentWithHorizontalTabs(
             }
         }
     }
+}
+
+@Composable
+private fun DebugSessionHeader(
+    debugStatus: DebugStatus,
+    pause: DebugState.Paused?,
+    refreshStatus: DebugRefreshStatus,
+    onOpenLocation: (() -> Unit)?,
+) {
+    val title = pause?.let { stringResource(pauseReasonResource(it.reason)) }
+        ?: stringResource(
+            when (debugStatus) {
+                DebugStatus.STARTING -> Strings.debug_status_starting
+                DebugStatus.RUNNING -> Strings.debug_status_running
+                DebugStatus.PAUSED -> Strings.debug_target_paused
+                DebugStatus.TERMINATED -> Strings.debug_status_terminated
+                DebugStatus.IDLE -> Strings.debug_status_terminated
+            }
+        )
+    val location = pause?.location
+    val locationText = location?.let {
+        "${it.file.substringAfterLast('/')}:${it.line}" +
+            it.function?.takeIf(String::isNotBlank)?.let { function -> " · $function" }.orEmpty()
+    }
+    val statusColor = when {
+        pause != null -> TinaSemanticColors.Debug.paused
+        debugStatus == DebugStatus.RUNNING -> TinaSemanticColors.Debug.running
+        debugStatus == DebugStatus.STARTING -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
+    TinaOverlayPanelSurface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        shape = MaterialTheme.shapes.small,
+        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f),
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(enabled = onOpenLocation != null) { onOpenLocation?.invoke() }
+                .padding(horizontal = 10.dp, vertical = 7.dp),
+            horizontalArrangement = Arrangement.spacedBy(9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .background(statusColor, CircleShape),
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (locationText != null) {
+                    Text(
+                        text = locationText,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            if (refreshStatus == DebugRefreshStatus.REFRESHING) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(14.dp),
+                    strokeWidth = 1.5.dp,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DebugRecoveryBanner(
+    message: String,
+    primaryLabel: String,
+    onPrimary: () -> Unit,
+    secondaryLabel: String? = null,
+    onSecondary: (() -> Unit)? = null,
+) {
+    TinaOverlayPanelSurface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        shape = MaterialTheme.shapes.small,
+        containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.64f),
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 10.dp, end = 6.dp, top = 6.dp, bottom = 2.dp),
+        ) {
+            Text(
+                text = message,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (secondaryLabel != null && onSecondary != null) {
+                    TextButton(onClick = onSecondary) {
+                        Text(secondaryLabel)
+                    }
+                }
+                TextButton(onClick = onPrimary) {
+                    Text(primaryLabel)
+                }
+            }
+        }
+    }
+}
+
+private fun pauseReasonResource(reason: PauseReason): Int = when (reason) {
+    PauseReason.ENTRY -> Strings.debug_pause_entry
+    PauseReason.BREAKPOINT -> Strings.debug_pause_breakpoint
+    PauseReason.STEP -> Strings.debug_pause_step
+    PauseReason.EXCEPTION -> Strings.debug_pause_exception
+    PauseReason.SIGNAL -> Strings.debug_pause_signal
+    PauseReason.USER_REQUEST -> Strings.debug_target_paused
 }
 
 /**
@@ -233,9 +392,16 @@ internal fun BreakpointsTabContent(
             }
         }
         if (breakpoints.isEmpty()) {
-            EmptyStateText(stringResource(Strings.debug_empty_breakpoints))
+            EmptyStateText(
+                message = stringResource(Strings.debug_empty_breakpoints),
+                modifier = Modifier.fillMaxWidth().weight(1f),
+            )
         } else {
-            LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f)) {
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                contentPadding = PaddingValues(bottom = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
                 items(breakpoints, key = { it.id }) { bp ->
                     BreakpointItem(
                         breakpoint = bp,
@@ -256,12 +422,22 @@ internal fun BreakpointsTabContent(
 @Composable
 private fun VariablesTabContent(
     variables: List<DebugVariable>,
+    refreshing: Boolean,
     onVariableClick: (DebugVariable) -> Unit
 ) {
     if (variables.isEmpty()) {
-        EmptyStateText(stringResource(Strings.debug_empty_variables))
+        EmptyStateText(
+            message = stringResource(
+                if (refreshing) Strings.debug_refreshing else Strings.debug_empty_variables
+            ),
+            modifier = Modifier.fillMaxSize(),
+        )
     } else {
-        LazyColumn(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
             items(variables) { variable ->
                 VariableItem(
                     variable = variable,
@@ -281,9 +457,16 @@ private fun CallStackTabContent(
     onStackFrameClick: (StackFrame) -> Unit
 ) {
     if (callStack.isEmpty()) {
-        EmptyStateText(stringResource(Strings.debug_empty_call_stack))
+        EmptyStateText(
+            message = stringResource(Strings.debug_empty_call_stack),
+            modifier = Modifier.fillMaxSize(),
+        )
     } else {
-        LazyColumn(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
             items(callStack) { frame ->
                 StackFrameItem(
                     frame = frame,
@@ -298,13 +481,18 @@ private fun CallStackTabContent(
  * 空状态文本
  */
 @Composable
-private fun EmptyStateText(message: String) {
-    Text(
-        text = message,
-        fontSize = 12.sp,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(16.dp)
-    )
+private fun EmptyStateText(message: String, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier.padding(horizontal = 24.dp, vertical = 16.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = message,
+            fontSize = 12.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+    }
 }
 
 @Composable

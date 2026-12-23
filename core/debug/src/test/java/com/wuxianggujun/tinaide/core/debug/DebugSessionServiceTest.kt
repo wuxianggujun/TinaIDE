@@ -15,6 +15,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Test
@@ -137,6 +138,135 @@ class DebugSessionServiceTest {
             val newerPause = withTimeout(5_000) { newer.await() }
             delay(100)
             assertThat(service.state.value).isSameInstanceAs(newerPause)
+        } finally {
+            service.close()
+        }
+    }
+
+    @Test
+    fun startWatchdogTerminatesAndCleansUpStalledSession() = runBlocking {
+        val dialogue = Dialogue()
+        val releaseStart = CompletableDeferred<Unit>()
+        coEvery { dialogue.debugger.start(any(), any(), any(), any()) } coAnswers {
+            releaseStart.await()
+            Result.success(Unit)
+        }
+        val service = DebugSessionService(
+            RuntimeEnvironment.getApplication(),
+            mockk<PRootEnvironment>(),
+            BreakpointStore(),
+            debuggerFactory = { _, _ -> dialogue.debugger },
+            startWatchdogTimeoutMs = 50,
+        )
+        val startResult = CompletableDeferred<Result<String>>()
+        try {
+            launch { startResult.complete(service.startSession("/main")) }
+            val terminated = withTimeout(2_000) {
+                service.state.first { it is DebugState.Terminated } as DebugState.Terminated
+            }
+            assertThat(terminated.reason).isEqualTo(TerminateReason.TIMEOUT)
+            releaseStart.complete(Unit)
+            assertThat(withTimeout(2_000) { startResult.await() }.isFailure).isTrue()
+        } finally {
+            releaseStart.complete(Unit)
+            service.close()
+        }
+    }
+
+    @Test
+    fun startWatchdogDoesNotReportSuccessWhenRunReturnsAfterTimeout() = runBlocking {
+        val dialogue = Dialogue()
+        val releaseRun = CompletableDeferred<Unit>()
+        coEvery { dialogue.debugger.sendCommand("run", any()) } coAnswers {
+            releaseRun.await()
+            Result.success("")
+        }
+        val service = DebugSessionService(
+            RuntimeEnvironment.getApplication(),
+            mockk<PRootEnvironment>(),
+            BreakpointStore(),
+            debuggerFactory = { _, _ -> dialogue.debugger },
+            startWatchdogTimeoutMs = 50,
+        )
+        val startResult = CompletableDeferred<Result<String>>()
+        try {
+            launch { startResult.complete(service.startSession("/main")) }
+            val terminated = withTimeout(2_000) {
+                service.state.first { it is DebugState.Terminated } as DebugState.Terminated
+            }
+            assertThat(terminated.reason).isEqualTo(TerminateReason.TIMEOUT)
+            releaseRun.complete(Unit)
+            assertThat(withTimeout(2_000) { startResult.await() }.isFailure).isTrue()
+        } finally {
+            releaseRun.complete(Unit)
+            service.close()
+        }
+    }
+
+    @Test
+    fun pauseWatchdogReportsUnresponsiveRunningSession() = runBlocking {
+        val dialogue = Dialogue()
+        coEvery { dialogue.debugger.sendCommand("run", any()) } coAnswers {
+            dialogue.output.emit(
+                LldbDebugger.OutputChunk("Process 42 launched\nProcess 42 stopped\n", false)
+            )
+            Result.success("")
+        }
+        val service = DebugSessionService(
+            RuntimeEnvironment.getApplication(),
+            mockk<PRootEnvironment>(),
+            BreakpointStore(),
+            debuggerFactory = { _, _ -> dialogue.debugger },
+            pauseWatchdogTimeoutMs = 50,
+            sendPauseSignal = {},
+        )
+        try {
+            service.startSession("/main").getOrThrow()
+            awaitPaused(service)
+            service.continueExecution()
+            withTimeout(2_000) { service.state.first { it is DebugState.Running } }
+            service.pauseExecution()
+            withTimeout(2_000) { service.pauseRequestTimedOut.first { it } }
+            assertThat(service.state.value).isInstanceOf(DebugState.Running::class.java)
+            service.stopSession()
+            assertThat(service.pauseRequestTimedOut.value).isFalse()
+        } finally {
+            service.close()
+        }
+    }
+
+    @Test
+    fun failedVariableRefreshCanRetrySelectedFrame() = runBlocking {
+        val dialogue = Dialogue()
+        var frameSelectAttempts = 0
+        coEvery { dialogue.debugger.sendCommand("frame select 1", any()) } coAnswers {
+            frameSelectAttempts++
+            if (frameSelectAttempts == 1) {
+                Result.failure(IOException("temporary failure"))
+            } else {
+                Result.success("")
+            }
+        }
+        coEvery { dialogue.debugger.sendCommand("frame variable", any()) } returns
+            Result.success("(int) selected = 2")
+        val service = service { dialogue.debugger }
+        try {
+            service.startSession("/main").getOrThrow()
+            awaitPaused(service)
+            service.requestVariables(1)
+            withTimeout(2_000) {
+                service.refreshStatus.first { it == DebugRefreshStatus.FAILED }
+            }
+
+            service.retryPausedRefresh()
+
+            withTimeout(2_000) {
+                service.refreshStatus.first { it == DebugRefreshStatus.IDLE }
+            }
+            withTimeout(2_000) {
+                service.variables.first { variables -> variables.any { it.name == "selected" } }
+            }
+            assertThat(frameSelectAttempts).isEqualTo(2)
         } finally {
             service.close()
         }
