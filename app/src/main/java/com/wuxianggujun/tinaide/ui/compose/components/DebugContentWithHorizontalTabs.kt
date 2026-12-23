@@ -5,14 +5,17 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -197,38 +200,88 @@ internal fun DebugContentWithHorizontalTabs(
         }
 
         // 标签页内容
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
                 .padding(8.dp)
         ) {
-            when (selectedTabIndex) {
-                0 -> BreakpointsTabContent(
-                    breakpoints = breakpoints,
-                    onBreakpointToggle = onBreakpointToggle,
-                    onConfigureBreakpoint = onConfigureBreakpoint,
-                    onBreakpointRemove = onBreakpointRemove,
-                    onBreakpointClick = onBreakpointClick,
-                    persistenceEnabled = breakpointPersistenceEnabled,
-                    onPersistenceChange = onBreakpointPersistenceChange,
-                    syncPending = breakpointSyncPending,
-                    canPauseForSync = canPauseForBreakpointSync,
-                    onPauseForSync = onPauseForBreakpointSync,
-                )
-                1 -> VariablesTabContent(
-                    variables = variables,
-                    refreshing = refreshStatus == DebugRefreshStatus.REFRESHING,
-                    onVariableClick = onVariableClick
-                )
-                2 -> CallStackTabContent(
-                    callStack = callStack,
-                    onStackFrameClick = onStackFrameClick
-                )
-                3 -> OutputLogPanel(
-                    console, Strings.debug_empty_console, Strings.bottom_panel_debug_console, onClearConsole,
-                )
-                4 -> WatchesTab(watches, onAddWatch, onRemoveWatch)
+            val twoPane = shouldUseTwoPaneDebugLayout(
+                availableWidthDp = maxWidth.value.toInt(),
+                selectedTabIndex = selectedTabIndex,
+                hasCallStack = callStack.isNotEmpty(),
+            )
+            if (twoPane) {
+                Row(modifier = Modifier.fillMaxSize()) {
+                    Column(
+                        modifier = Modifier
+                            .weight(0.42f)
+                            .fillMaxHeight(),
+                    ) {
+                        Text(
+                            text = stringResource(Strings.debug_tab_call_stack_label),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 2.dp, bottom = 4.dp),
+                        )
+                        Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                            CallStackTabContent(
+                                callStack = callStack,
+                                onStackFrameClick = onStackFrameClick,
+                            )
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .width(1.dp)
+                            .fillMaxHeight()
+                            .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .weight(0.58f)
+                            .fillMaxHeight()
+                            .padding(start = 8.dp),
+                    ) {
+                        if (selectedTabIndex == 4) {
+                            WatchesTab(watches, onAddWatch, onRemoveWatch)
+                        } else {
+                            VariablesTabContent(
+                                variables = variables,
+                                refreshing = refreshStatus == DebugRefreshStatus.REFRESHING,
+                                onVariableClick = onVariableClick,
+                            )
+                        }
+                    }
+                }
+            } else {
+                when (selectedTabIndex) {
+                    0 -> BreakpointsTabContent(
+                        breakpoints = breakpoints,
+                        onBreakpointToggle = onBreakpointToggle,
+                        onConfigureBreakpoint = onConfigureBreakpoint,
+                        onBreakpointRemove = onBreakpointRemove,
+                        onBreakpointClick = onBreakpointClick,
+                        persistenceEnabled = breakpointPersistenceEnabled,
+                        onPersistenceChange = onBreakpointPersistenceChange,
+                        syncPending = breakpointSyncPending,
+                        canPauseForSync = canPauseForBreakpointSync,
+                        onPauseForSync = onPauseForBreakpointSync,
+                    )
+                    1 -> VariablesTabContent(
+                        variables = variables,
+                        refreshing = refreshStatus == DebugRefreshStatus.REFRESHING,
+                        onVariableClick = onVariableClick
+                    )
+                    2 -> CallStackTabContent(
+                        callStack = callStack,
+                        onStackFrameClick = onStackFrameClick
+                    )
+                    3 -> OutputLogPanel(
+                        console, Strings.debug_empty_console, Strings.bottom_panel_debug_console, onClearConsole,
+                    )
+                    4 -> WatchesTab(watches, onAddWatch, onRemoveWatch)
+                }
             }
         }
     }
@@ -526,6 +579,12 @@ private fun EmptyStateText(message: String, modifier: Modifier = Modifier) {
 private data class DebugTabItem(val title: String, val count: Int)
 
 private fun debugTabCount(count: Int): String = if (count > 999) "999+" else count.toString()
+
+internal fun shouldUseTwoPaneDebugLayout(
+    availableWidthDp: Int,
+    selectedTabIndex: Int,
+    hasCallStack: Boolean,
+): Boolean = availableWidthDp >= 720 && hasCallStack && (selectedTabIndex == 1 || selectedTabIndex == 4)
 
 @Composable
 private fun rememberDebugTabItems(
