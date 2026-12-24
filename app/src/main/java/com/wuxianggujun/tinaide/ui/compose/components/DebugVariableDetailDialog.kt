@@ -34,6 +34,8 @@ import com.wuxianggujun.tinaide.core.i18n.strOr
 @Composable
 fun DebugVariableDetailDialog(
     variable: DebugVariable,
+    onAddWatch: (String) -> Unit,
+    onWatchWrites: (DebugVariable) -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -58,6 +60,12 @@ fun DebugVariableDetailDialog(
         },
         text = {
             TinaDialogContentColumn {
+                if (variable.expression == variable.name) {
+                    TinaTextButton(
+                        text = stringResource(Strings.debug_write_watch_add),
+                        onClick = { onWatchWrites(variable); onDismiss() },
+                    )
+                }
                 TinaDialogCard(
                     contentPadding = PaddingValues(14.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.14f)
@@ -120,6 +128,17 @@ fun DebugVariableDetailDialog(
                         }
                     }
                 }
+            }
+        },
+        dismissButton = {
+            variable.expression?.let { expression ->
+                TinaTextButton(
+                    text = stringResource(Strings.debug_watch_add),
+                    onClick = {
+                        onAddWatch(expression)
+                        onDismiss()
+                    },
+                )
             }
         },
         confirmButton = {

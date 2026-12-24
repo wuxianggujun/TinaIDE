@@ -18,14 +18,15 @@ internal object NativeDebuggerFactory {
         val lldb = File(bin, "lldb")
         val server = File(bin, "lldb-server")
         check(lldb.isFile && server.isFile) { Strings.debug_error_native_lldb_unavailable.strOr(context) }
-        return LldbDebugger(lldb.absolutePath, setupCommands = listOf("settings set target.disable-aslr false")) { command, directory, extraEnv ->
+        return LldbDebugger(lldb.absolutePath) { command, directory ->
             val process = NativeExecutableRunner.createProcessBuilder(
                 executable = command.first(), args = command.drop(1), workingDir = File(directory),
                 nativeLibDir = context.applicationInfo.nativeLibraryDir,
                 toolchainBinDir = toolchainBin.absolutePath, tmpDir = context.cacheDir.absolutePath,
                 homeDir = context.filesDir.absolutePath, tinaExecContext = context,
             ).apply {
-                environment().putAll(extraEnv)
+                // Keep diagnostics ordered with the prompt that completes their command.
+                redirectErrorStream(true)
                 environment()["LLDB_DEBUGSERVER_PATH"] = server.absolutePath
                 environment()["TINAIDE_LLDB_LINKER64"] = if (NativeExecutableRunner.shouldPreferLinker64()) "1" else "0"
                 environment()["TINAIDE_LLDB_PIPE_MODE"] = "1"

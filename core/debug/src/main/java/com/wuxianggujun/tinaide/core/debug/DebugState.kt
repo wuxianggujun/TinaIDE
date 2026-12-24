@@ -21,7 +21,7 @@ sealed class DebugState {
     /** 正在启动调试会话 */
     data class Starting(
         val sessionId: String,
-        val soPath: String,
+        val programPath: String,
         val entrySymbol: String
     ) : DebugState()
 
@@ -32,6 +32,8 @@ sealed class DebugState {
         val location: SourceLocation? = null,
         val threadId: Int = 0,
         val stopId: Long = 0,
+        val stopDetail: String? = null,
+        val threads: List<DebugThread> = emptyList(),
     ) : DebugState()
 
     /** 目标正在执行 */
@@ -56,7 +58,9 @@ enum class PauseReason {
     STEP, // 单步完成
     EXCEPTION, // 异常
     SIGNAL, // 信号
-    USER_REQUEST // 用户请求暂停
+    USER_REQUEST, // 用户请求暂停
+    THREAD_SELECTED,
+    WATCHPOINT,
 }
 
 /** 终止原因 */
@@ -105,6 +109,9 @@ fun isValidDebugExpression(value: String): Boolean = value.isNotBlank() &&
 
 data class WatchExpression(val expression: String, val result: String? = null, val failed: Boolean = false)
 
+/** LLDB thread index (#N), not the system tid. */
+data class DebugThread(val index: Int, val description: String)
+
 /** 调用栈帧 */
 data class StackFrame(
     val id: Int,
@@ -119,6 +126,7 @@ data class StackFrame(
 data class Variable(
     val name: String,
     val value: String,
-    val type: String?,
-    val variablesReference: Int = 0
+    val type: String,
+    val children: List<Variable> = emptyList(),
+    val expression: String? = null,
 )

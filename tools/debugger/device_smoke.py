@@ -33,6 +33,13 @@ int main(int argc, char **argv) {
   int total = add(first, second);
   printf("sum=%d arg=%s env=%s 中文🙂\\n", total, argv[1], getenv("TINAIDE_SMOKE_VALUE"));
   fflush(stdout);
+  if (argc > 2 && __builtin_strcmp(argv[2], "--input") == 0) {
+    int value = 0;
+    if (scanf("%d", &value) != 1) return 8;
+    printf("input=%d\\n", value);
+    fflush(stdout);
+    return scanf("%d", &value) == EOF ? 0 : 9;
+  }
   if (argc > 2) while (1) usleep(10000);
   return 0;
 }

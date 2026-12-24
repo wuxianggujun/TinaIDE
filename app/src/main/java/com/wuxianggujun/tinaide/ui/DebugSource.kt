@@ -28,19 +28,29 @@ internal suspend fun resolveEditorSource(context: Context, root: String?, locati
         if (root.isNullOrBlank() || location.line <= 0 || location.file.isBlank()) return@withContext null
         val validator = PathValidator(context.applicationContext)
         val path = location.file
-        val hostPath = when {
-            path.startsWith("/projects/") || path.startsWith("/workspace/") -> {
-                if (!validator.isGuestPathAllowed(path)) return@withContext null
-                val base = if (path.startsWith("/projects/")) ProjectPaths.getPrivateProjectsRoot(context)
-                    else ProjectPaths.getWorkspaceRoot(context)
-                File(base, path.substringAfter('/', "").substringAfter('/')).path
-            }
-            else -> path
+        val base = when {
+            path.startsWith("/projects/") -> ProjectPaths.getPrivateProjectsRoot(context)
+            path.startsWith("/external-projects/") -> ProjectPaths.getPublicProjectsRoot(context)
+            path.startsWith("/workspace/") -> ProjectPaths.getWorkspaceRoot(context)
+            else -> null
         }
-        val source = resolveProjectFile(File(root), hostPath) ?: return@withContext null
-        if (!validator.isHostPathAllowed(source.path) || !source.isFile) return@withContext null
+        val hostPath = if (base == null) path else {
+            if (!validator.isGuestPathAllowed(path) || ".." in path.split('/')) return@withContext null
+            File(base, path.substringAfter('/').substringAfter('/')).path
+        }
+        val source = resolveProjectSource(context, validator, File(root), hostPath) ?: return@withContext null
         EditorSource(source, location.line - 1, location.column.coerceAtLeast(1) - 1)
     }
+
+/** Keep the public-project exception scoped to existing sources within this open project. */
+internal fun resolveProjectSource(context: Context, validator: PathValidator, project: File, path: String): File? {
+    val file = resolveProjectFile(project, path) ?: return null
+    if (!file.isFile) return null
+    return file.takeIf {
+        validator.isHostPathAllowed(it.path) ||
+            (ProjectPaths.isUnderPublicProjectsRoot(context, project) && ProjectPaths.isUnderPublicProjectsRoot(context, it))
+    }
+}
 
 internal fun resolveProjectFile(project: File, path: String): File? {
     if (path.isBlank() || path.any { it.isISOControl() }) return null

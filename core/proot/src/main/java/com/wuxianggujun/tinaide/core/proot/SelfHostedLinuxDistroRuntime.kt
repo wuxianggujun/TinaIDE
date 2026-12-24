@@ -187,6 +187,8 @@ class SelfHostedLinuxDistroRuntime(
         rootfsDir: File,
         progress: (InstallProgress) -> Unit,
     ) {
+        // Preserve a healthy installation and its marker on an incompatible host.
+        UbuntuElfCompatibility.requireCompatible(appContext, rootfsDir)
         // Invalidate the old marker first. A failed repair must never leave a
         // previously successful rootfs looking usable.
         try {

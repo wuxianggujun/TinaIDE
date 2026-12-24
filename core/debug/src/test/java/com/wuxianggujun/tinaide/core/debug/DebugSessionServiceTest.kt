@@ -27,6 +27,123 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class DebugSessionServiceTest {
+    @Test fun inputAndEofBelongToOneSessionAndNeverEnterTheCommandChannel() = runBlocking {
+        val dialogue = Dialogue()
+        val first = mockk<DebugTargetInput>(relaxed = true)
+        val second = mockk<DebugTargetInput>(relaxed = true)
+        every { first.targetPath } returns "/private dir/first"
+        every { second.targetPath } returns "/private dir/second"
+        val inputs = ArrayDeque(listOf(first, second))
+        val service = DebugSessionService(
+            RuntimeEnvironment.getApplication(), mockk<PRootEnvironment>(), BreakpointStore(),
+            debuggerFactory = { _, _ -> dialogue.debugger }, inputFactory = { inputs.removeFirst() },
+        )
+        try {
+            val sid = service.startSession("/main").getOrThrow()
+            awaitPaused(service)
+            coVerifyOrder {
+                dialogue.debugger.sendCommand("settings set target.input-path \"/private dir/first\"", any())
+                dialogue.debugger.sendCommand("run", any())
+            }
+            assertThat(service.sendInput(sid, "quit")).isTrue()
+            verify { first.sendLine("quit") }
+            coVerify(exactly = 0) { dialogue.debugger.sendCommand("quit", any()) }
+            assertThat(service.sendInput(sid, null)).isTrue()
+            assertThat(service.sendInput(sid, "more")).isFalse()
+            service.stopSession()
+            val newId = service.startSession("/other").getOrThrow()
+            awaitPaused(service)
+            assertThat(service.sendInput(sid, null)).isFalse()
+            assertThat(service.sendInput(newId, "42")).isTrue()
+            service.stopSession()
+            assertThat(service.inputSession.value).isNull()
+            verify(exactly = 1) { first.close() }
+            verify(exactly = 1) { second.close() }
+        } finally { service.close() }
+    }
+
+    @Test fun unresolvedMainPreventsLaunchingEvenIfLldbAllocatedAnId() = runBlocking {
+        val dialogue = Dialogue()
+        coEvery { dialogue.debugger.sendCommand("breakpoint set --name main --one-shot true", any()) } returns
+            Result.success("Breakpoint 4: no locations (pending).")
+        val service = service { dialogue.debugger }
+        try {
+            assertThat(service.startSession("/main").isFailure).isTrue()
+            coVerify(exactly = 0) { dialogue.debugger.sendCommand("run", any()) }
+        } finally { service.close() }
+    }
+
+    @Test fun firstStopBeforeMainPreservesSignalAndCrash() = runBlocking {
+        val dialogue = Dialogue()
+        coEvery { dialogue.debugger.sendCommand("thread backtrace", any()) } returns Result.success(
+            "* thread #2, stop reason = signal SIGSEGV: address not mapped\n" +
+                "  * frame #0: 0x1000 app`init at /projects/init.cpp:4:1\n"
+        )
+        val service = service { dialogue.debugger }
+        try {
+            service.startSession("/main").getOrThrow()
+            awaitPaused(service)
+            val paused = service.state.value as DebugState.Paused
+            assertThat(paused.reason).isEqualTo(PauseReason.SIGNAL)
+            assertThat(paused.threadId).isEqualTo(2)
+            assertThat(paused.stopDetail).isEqualTo("SIGSEGV")
+            dialogue.output.emit(LldbDebugger.OutputChunk("Process 42 exited with status = 11 (0x0000000b) SIGSEGV\n", false))
+            val exit = withTimeout(5_000) { service.state.first { it is DebugState.Terminated } } as DebugState.Terminated
+            assertThat(exit.reason).isEqualTo(TerminateReason.CRASH)
+            assertThat(exit.message).isEqualTo("SIGSEGV")
+        } finally { service.close() }
+    }
+
+    @Test fun selectingThreadRefreshesFramesVariablesAndWatchesAndRejectsUnknownIndices() = runBlocking {
+        val dialogue = Dialogue()
+        var active = 1
+        coEvery { dialogue.debugger.sendCommand("thread list", any()) } returns Result.success(
+            "Process 42 stopped\n* thread #1: tid = 10, main\n  thread #4: tid = 24, worker\n"
+        )
+        coEvery { dialogue.debugger.sendCommand("thread select 4", any()) } coAnswers {
+            active = 4
+            Result.success("")
+        }
+        coEvery { dialogue.debugger.sendCommand("thread backtrace", any()) } coAnswers {
+            Result.success("* thread #$active\n  * frame #0: 0x0010 app`worker at /projects/work.cpp:$active:3\n")
+        }
+        coEvery { dialogue.debugger.sendCommand("frame variable", any()) } coAnswers { Result.success("(int) x = $active") }
+        coEvery { dialogue.debugger.sendCommand("expression -- x", any()) } coAnswers { Result.success(active.toString()) }
+        val service = service { dialogue.debugger }
+        try {
+            service.addWatch("x")
+            service.startSession("/main").getOrThrow()
+            withTimeout(5_000) { service.watches.first { it.single().result == "1" } }
+            service.selectThread(100)
+            service.selectThread(4)
+            withTimeout(5_000) { service.watches.first { it.single().result == "4" } }
+            val pause = service.state.value as DebugState.Paused
+            assertThat(pause.threadId).isEqualTo(4)
+            assertThat(pause.location?.line).isEqualTo(4)
+            assertThat(service.variables.value.single().value).isEqualTo("4")
+            coVerify(exactly = 0) { dialogue.debugger.sendCommand("thread select 100", any()) }
+        } finally { service.close() }
+    }
+
+    @Test fun guestLaunchUsesGuestPathsAndNoNativePause() = runBlocking {
+        val app = RuntimeEnvironment.getApplication()
+        val env = mockk<PRootEnvironment>()
+        val manager = mockk<com.wuxianggujun.tinaide.core.proot.PRootManager>()
+        every { env.getPRootManager() } returns manager
+        every { manager.toGuestProjectFile("/host/build/demo") } returns "/workspace/demo"
+        every { manager.validateAndMapWorkDir("/host/my demo") } returns "/external-projects/my demo"
+        val dialogue = Dialogue()
+        val service = DebugSessionService(app, env, BreakpointStore(), debuggerFactory = { _, _ -> dialogue.debugger })
+        try {
+            service.startSession("/host/build/demo", "/host/my demo", backend = DebugBackend.PROOT).getOrThrow()
+            awaitPaused(service)
+            coVerify { dialogue.debugger.start("/workspace/demo", any(), "/external-projects/my demo", any()) }
+            service.continueExecution()
+            val running = withTimeout(5_000) { service.state.first { it is DebugState.Running } } as DebugState.Running
+            assertThat(running.canPause).isFalse()
+        } finally { service.close() }
+    }
+
     @Test fun watchesRefreshOnFrameSwitchAndClearOnProjectReset() = runBlocking {
         val dialogue = Dialogue()
         var evaluations = 0
@@ -141,6 +258,36 @@ class DebugSessionServiceTest {
         } finally {
             service.close()
         }
+    }
+
+    @Test
+    fun runtimeWatchRemovalSurvivesEquivalentPauseRefresh() = runBlocking {
+        val dialogue = Dialogue()
+        val stateFlow = MutableStateFlow<DebugState>(DebugState.Idle)
+        val service = DebugSessionService(
+            RuntimeEnvironment.getApplication(), mockk<PRootEnvironment>(relaxed = true), BreakpointStore(),
+            debuggerFactory = { _, _ -> dialogue.debugger }, stateFlowForTest = stateFlow,
+        )
+        coEvery {
+            dialogue.debugger.sendCommand(match { it.startsWith("watchpoint set variable") }, any())
+        } returns Result.success("Watchpoint created: Watchpoint 7: addr = 0x1000 size = 4 state = enabled type = w")
+        coEvery { dialogue.debugger.sendCommand("watchpoint delete 7", any()) } returns Result.success("")
+        try {
+            service.startSession("/main").getOrThrow()
+            awaitPaused(service)
+            val old = service.state.value as DebugState.Paused
+            service.watchWrites(service.variables.value.single())
+            withTimeout(5_000) { service.runtimeBreakpoints.first { it.writes.isNotEmpty() } }
+
+            // A refresh can replace the object without changing its content. The edit must
+            // belong to this paused session, not to identity of the captured object.
+            val refreshed = old.copy(threadId = old.threadId + 1)
+            stateFlow.value = refreshed
+            service.removeWriteWatch(7)
+
+            withTimeout(5_000) { service.runtimeBreakpoints.first { it.writes.isEmpty() } }
+            coVerify(exactly = 1) { dialogue.debugger.sendCommand("watchpoint delete 7", any()) }
+        } finally { service.close() }
     }
 
     @Test
@@ -273,6 +420,135 @@ class DebugSessionServiceTest {
     }
 
     @Test
+    fun variableRequestSurvivesEquivalentPauseRefresh() = runBlocking {
+        val dialogue = Dialogue()
+        val stateFlow = MutableStateFlow<DebugState>(DebugState.Idle)
+        val refreshStarted = CompletableDeferred<Unit>()
+        val releaseRefresh = CompletableDeferred<Unit>()
+        val frameSelected = CompletableDeferred<Unit>()
+        var backtraceCalls = 0
+        coEvery { dialogue.debugger.sendCommand("thread backtrace", any()) } coAnswers {
+            backtraceCalls++
+            if (backtraceCalls == 1) {
+                refreshStarted.complete(Unit)
+                releaseRefresh.await()
+            }
+            Result.success(
+                "* thread #1, stop reason = breakpoint 1.1\n" +
+                    "  * frame #0: 0x1234 inferior`main at /project/main.c:7:2\n"
+            )
+        }
+        coEvery { dialogue.debugger.sendCommand("frame select 0", any()) } coAnswers {
+            frameSelected.complete(Unit)
+            Result.success("")
+        }
+        val service = DebugSessionService(
+            RuntimeEnvironment.getApplication(),
+            mockk<PRootEnvironment>(relaxed = true),
+            BreakpointStore(),
+            debuggerFactory = { _, _ -> dialogue.debugger },
+            stateFlowForTest = stateFlow,
+        )
+        try {
+            service.startSession("/main").getOrThrow()
+            val before = withTimeout(5_000) {
+                stateFlow.first { it is DebugState.Paused }
+            } as DebugState.Paused
+            withTimeout(5_000) { refreshStarted.await() }
+
+            service.requestVariables(0)
+            releaseRefresh.complete(Unit)
+
+            withTimeout(5_000) { frameSelected.await() }
+            assertThat((stateFlow.value as DebugState.Paused).stopId).isEqualTo(before.stopId)
+        } finally {
+            if (!releaseRefresh.isCompleted) releaseRefresh.complete(Unit)
+            service.close()
+        }
+    }
+
+    @Test
+    fun expressionEvaluationSurvivesEquivalentPauseRefresh() = runBlocking {
+        val dialogue = Dialogue()
+        val stateFlow = MutableStateFlow<DebugState>(DebugState.Idle)
+        val expressionStarted = CompletableDeferred<Unit>()
+        val releaseExpression = CompletableDeferred<Unit>()
+        coEvery { dialogue.debugger.sendCommand("expression -- answer", any()) } coAnswers {
+            expressionStarted.complete(Unit)
+            releaseExpression.await()
+            Result.success("(int) 42")
+        }
+        val service = DebugSessionService(
+            RuntimeEnvironment.getApplication(),
+            mockk<PRootEnvironment>(relaxed = true),
+            BreakpointStore(),
+            debuggerFactory = { _, _ -> dialogue.debugger },
+            stateFlowForTest = stateFlow,
+        )
+        try {
+            service.startSession("/main").getOrThrow()
+            awaitPaused(service)
+            val before = stateFlow.value as DebugState.Paused
+            val result = CompletableDeferred<Result<String>>()
+            val evaluation = launch { result.complete(service.evaluate("answer")) }
+            withTimeout(5_000) { expressionStarted.await() }
+
+            stateFlow.value = before.copy(stopDetail = "refreshed without a new stop")
+            releaseExpression.complete(Unit)
+
+            assertThat(withTimeout(5_000) { result.await() }.getOrThrow()).isEqualTo("(int) 42")
+            evaluation.join()
+        } finally {
+            if (!releaseExpression.isCompleted) releaseExpression.complete(Unit)
+            service.close()
+        }
+    }
+
+    @Test
+    fun queuedThreadSelectionSurvivesEquivalentPauseRefresh() = runBlocking {
+        val dialogue = Dialogue()
+        val stateFlow = MutableStateFlow<DebugState>(DebugState.Idle)
+        val frameSelectEntered = CompletableDeferred<Unit>()
+        val releaseFrameSelect = CompletableDeferred<Unit>()
+        val threadSelectEntered = CompletableDeferred<Unit>()
+        coEvery { dialogue.debugger.sendCommand("thread list", any()) } returns Result.success(
+            "Process 42 stopped\n* thread #1: tid = 10, main\n  thread #4: tid = 24, worker\n"
+        )
+        coEvery { dialogue.debugger.sendCommand("frame select 1", any()) } coAnswers {
+            frameSelectEntered.complete(Unit)
+            releaseFrameSelect.await()
+            Result.success("")
+        }
+        coEvery { dialogue.debugger.sendCommand("thread select 4", any()) } coAnswers {
+            threadSelectEntered.complete(Unit)
+            Result.success("")
+        }
+        val service = DebugSessionService(
+            RuntimeEnvironment.getApplication(),
+            mockk<PRootEnvironment>(relaxed = true),
+            BreakpointStore(),
+            debuggerFactory = { _, _ -> dialogue.debugger },
+            stateFlowForTest = stateFlow,
+        )
+        try {
+            service.startSession("/main").getOrThrow()
+            awaitPaused(service)
+            val before = stateFlow.value as DebugState.Paused
+
+            service.requestVariables(1)
+            withTimeout(5_000) { frameSelectEntered.await() }
+            service.selectThread(4)
+            stateFlow.value = before.copy(stopDetail = "refreshed without a new stop")
+            releaseFrameSelect.complete(Unit)
+
+            withTimeout(5_000) { threadSelectEntered.await() }
+        } finally {
+            if (!releaseFrameSelect.isCompleted) releaseFrameSelect.complete(Unit)
+            service.close()
+        }
+    }
+
+    @Test
     fun nativeLaunchErrorTerminatesSessionInsteadOfPretendingToRun() = runBlocking {
         val dialogue = Dialogue()
         coEvery { dialogue.debugger.sendCommand("run", any()) } returns
@@ -372,6 +648,7 @@ class DebugSessionServiceTest {
                 service.state.first { it is DebugState.Terminated }
             } as DebugState.Terminated
             assertThat(terminated.exitCode).isEqualTo(127)
+            assertThat(terminated.reason).isEqualTo(TerminateReason.NORMAL_EXIT)
         } finally {
             service.close()
         }
@@ -432,6 +709,38 @@ class DebugSessionServiceTest {
     }
 
     @Test
+    fun failedEntryBreakpointClosesSessionBeforeRun() = runBlocking {
+        val dialogue = Dialogue()
+        coEvery { dialogue.debugger.sendCommand("breakpoint set --name main --one-shot true", any()) } returns
+            Result.success("error: could not set entry breakpoint")
+        val service = service { dialogue.debugger }
+        try {
+            assertThat(service.startSession("/main").isFailure).isTrue()
+            val end = service.state.value as DebugState.Terminated
+            assertThat(end.reason).isEqualTo(TerminateReason.ERROR)
+            assertThat(end.message).contains("entry breakpoint")
+            coVerify(exactly = 0) { dialogue.debugger.sendCommand("run", any()) }
+            verify(exactly = 1) { dialogue.debugger.close() }
+        } finally { service.close() }
+    }
+
+    @Test
+    fun missingBacktraceThreadFallsBackToTheSelectedThreadInTheList() = runBlocking {
+        val dialogue = Dialogue()
+        coEvery { dialogue.debugger.sendCommand("thread list", any()) } returns Result.success(
+            "Process 42 stopped\n  thread #1: main\n* thread #5: worker, stop reason = signal SIGBUS\n"
+        )
+        val service = service { dialogue.debugger }
+        try {
+            service.startSession("/main").getOrThrow()
+            awaitPaused(service)
+            val pause = service.state.value as DebugState.Paused
+            assertThat(pause.threadId).isEqualTo(5)
+            assertThat(pause.stopDetail).isEqualTo("SIGBUS")
+        } finally { service.close() }
+    }
+
+    @Test
     fun failedBreakpointSyncKeepsTargetPausedInsteadOfResuming() = runBlocking {
         val dialogue = Dialogue()
         val store = BreakpointStore()
@@ -440,7 +749,7 @@ class DebugSessionServiceTest {
             debuggerFactory = { _, _ -> dialogue.debugger },
         )
         coEvery {
-            dialogue.debugger.sendCommand(match { it.startsWith("breakpoint set") }, any())
+            dialogue.debugger.sendCommand(match { it.startsWith("breakpoint set --file") }, any())
         } returns Result.success("error: invalid source location")
         try {
             service.startSession("/main").getOrThrow()

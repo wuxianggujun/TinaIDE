@@ -1,5 +1,9 @@
 # TinaIDE 测试文档
 
+## 2026-12-24 PRoot 设备 smoke 冷启动 ANR 修复
+
+[原生 instrumentation 启动隔离](2026-12-24_proot-smoke-startup-anr.md)记录 Android 15 x86_64 16 KiB 模拟器上的冷启动 ANR、轻量 runner、连续重启结果与无 rootfs 验证边界。
+
 ## 2026-12-21 0.19.20 正式发布
 
 [0.19.20 发布记录](release-0.19.20-2026-12-21.md)记录 dev→main 合并、Tag、双 ABI Release 产物、CI 结果、验证范围与同步回 dev 的完整链路。

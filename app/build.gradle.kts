@@ -57,7 +57,7 @@ android {
         applicationId = "com.wuxianggujun.tinaide"
         minSdk = 28
         targetSdk = 36
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        testInstrumentationRunner = "com.wuxianggujun.tinaide.testing.TinaAndroidJUnitRunner"
         if (testBuildType == "release") {
             testApplicationId = "com.wuxianggujun.tinaide.release.test"
         }

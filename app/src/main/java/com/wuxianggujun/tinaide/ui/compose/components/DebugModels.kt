@@ -25,14 +25,7 @@ enum class DebugStatus {
     TERMINATED // 已终止
 }
 
-/**
- * 调试变量数据
- */
-data class DebugVariable(
-    val name: String,
-    val value: String,
-    val type: String
-)
+typealias DebugVariable = com.wuxianggujun.tinaide.core.debug.Variable
 
 /**
  * 栈帧数据

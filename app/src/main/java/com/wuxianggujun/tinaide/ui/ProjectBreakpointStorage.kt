@@ -10,14 +10,13 @@ import java.security.MessageDigest
 /** Private, per-project editor preferences. Only stable source locations are persisted. */
 internal class ProjectBreakpointStorage(context: Context, val root: File) {
     private val prefs = context.getSharedPreferences("tinaide_project_breakpoints", Context.MODE_PRIVATE)
-    private val validator = PathValidator(context.applicationContext)
+    private val appContext = context.applicationContext
+    private val validator = PathValidator(appContext)
     private val key = MessageDigest.getInstance("SHA-256").digest(root.absolutePath.toByteArray(Charsets.UTF_8))
         .joinToString("") { "%02x".format(it) }
 
     fun accepts(file: File): Boolean {
-        if (!file.startsWith(root) || !file.isFile) return false
-        val resolved = resolveProjectFile(root, file.absolutePath) ?: return false
-        return validator.isHostPathAllowed(resolved.path)
+        return file.startsWith(root) && resolveProjectSource(appContext, validator, root, file.absolutePath) != null
     }
 
     fun isPersistenceEnabled(): Boolean = prefs.getBoolean(persistenceKey, true)

@@ -49,6 +49,8 @@ class VcpkgToolScriptsTest {
         val destination = "path with spaces/download.part"
         assertThat(run(script, listOf(url, destination), environment)).isEqualTo(0)
         val args = capture.readLines()
+        assertThat(args).containsAtLeast("--fail", "--no-progress-meter")
+        assertThat(args).doesNotContain("--silent")
         assertThat(args.takeLast(4)).containsExactly("--output", destination, "--", environment.getValue(VcpkgToolScripts.MIRROR_ENV) + url).inOrder()
         capture.writeText("")
         assertThat(run(script, listOf("https://github.com.evil.example/file", destination), environment)).isEqualTo(1)

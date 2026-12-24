@@ -955,6 +955,14 @@ fun TinaCodeEditorPage(
 
     val executionSource by debugViewModel.executionSource.collectAsStateWithLifecycle()
     val executionLine = executionSource?.takeIf { it.file == tab.file }?.line
+    if (executionLine != null) {
+        val locals by debugViewModel.variables.collectAsStateWithLifecycle()
+        val topFrame by debugViewModel.topFrame.collectAsStateWithLifecycle()
+        val refresh by debugViewModel.refreshStatus.collectAsStateWithLifecycle()
+        if (topFrame && refresh == com.wuxianggujun.tinaide.core.debug.DebugRefreshStatus.IDLE) {
+            DebugLineValues(editorState, executionLine, locals)
+        }
+    }
     Box(modifier = modifier.fillMaxSize()) {
         TinaEditor(
             state = editorState,

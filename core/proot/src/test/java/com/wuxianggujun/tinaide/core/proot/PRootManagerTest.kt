@@ -152,6 +152,17 @@ class PRootManagerTest {
     }
 
     @Test
+    fun debuggerMapsMountedFilesAndRejectsUnmappedTargets() {
+        val manager = PRootManager(context, rootfsDir.absolutePath)
+        val source = File(ProjectPaths.getPublicProjectsRoot(context), "my project/主程序.cpp")
+        assertThat(manager.toGuestProjectFile(source.absolutePath)).isEqualTo("/external-projects/my project/主程序.cpp")
+        assertThat(manager.toGuestProjectFile("/workspace/demo/out")).isEqualTo("/workspace/demo/out")
+        for (path in listOf("/tmp/main", "/projects/../home/prog", "/projects2/p/main.c", "/etc/passwd")) {
+            assertThat(runCatching { manager.toGuestProjectFile(path) }.isFailure).isTrue()
+        }
+    }
+
+    @Test
     fun buildHostLaunchPlan_shouldMapPublicProjectWorkingDirectory() {
         val manager = PRootManager(context, rootfsDir.absolutePath)
         val publicProject = File(ProjectPaths.getPublicProjectsRoot(context), "Locat-Industry-v1")

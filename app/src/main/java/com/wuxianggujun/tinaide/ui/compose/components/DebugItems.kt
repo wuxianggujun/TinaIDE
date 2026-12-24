@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -36,6 +38,8 @@ import com.wuxianggujun.tinaide.core.i18n.Strings
 internal fun VariableItem(
     variable: DebugVariable,
     onClick: () -> Unit,
+    expanded: Boolean,
+    onToggle: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     DebugListItemCard(
@@ -50,6 +54,14 @@ internal fun VariableItem(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                if (variable.children.isNotEmpty()) {
+                    IconButton(onClick = onToggle, modifier = Modifier.size(36.dp)) {
+                        Icon(
+                            if (expanded) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowRight,
+                            stringResource(if (expanded) Strings.debug_variable_collapse else Strings.debug_variable_expand),
+                        )
+                    }
+                }
                 Text(
                     text = variable.name,
                     color = MaterialTheme.colorScheme.primary,

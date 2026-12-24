@@ -1222,7 +1222,9 @@ class NativeCMakeBuildExecutor(
             if (installResult.exitCode != 0) {
                 val diagnostic = installResult.output.takeLast(MAX_CMAKE_DIAGNOSTIC_CHARS)
                 Timber.tag(TAG).w("vcpkg install failed (exitCode=%d):%n%s", installResult.exitCode, diagnostic)
-                return ConfigureResult.Error(Strings.vcpkg_install_failed.str(diagnostic))
+                val summary = VcpkgCMakeIntegration.failureSummary(installResult.output)
+                    .ifBlank { Strings.debug_session_ended_exit.str(installResult.exitCode) }
+                return ConfigureResult.Error(Strings.vcpkg_install_failed.str(summary))
             }
         }
         val hadVcpkgIntegration = File(buildDir, "CMakeCache.txt").takeIf { it.isFile }

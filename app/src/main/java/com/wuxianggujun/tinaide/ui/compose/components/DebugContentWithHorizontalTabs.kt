@@ -22,12 +22,17 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -41,6 +46,7 @@ import androidx.compose.ui.unit.sp
 import com.wuxianggujun.tinaide.core.debug.DebugRefreshStatus
 import com.wuxianggujun.tinaide.core.debug.DebugState
 import com.wuxianggujun.tinaide.core.debug.PauseReason
+import com.wuxianggujun.tinaide.core.debug.RuntimeBreakpoints
 import com.wuxianggujun.tinaide.core.debug.WatchExpression
 import com.wuxianggujun.tinaide.core.i18n.Strings
 import com.wuxianggujun.tinaide.ui.runtime.LogDocument
@@ -58,6 +64,12 @@ internal fun DebugContentWithHorizontalTabs(
     variables: List<DebugVariable> = emptyList(),
     callStack: List<StackFrame> = emptyList(),
     console: LogDocument,
+    inputSession: String?,
+    onInput: (String, String?) -> Boolean,
+    onRestart: () -> Unit,
+    runtimeBreakpoints: RuntimeBreakpoints,
+    onCppThrow: (Boolean) -> Unit,
+    onRemoveWriteWatch: (Long) -> Unit,
     pause: DebugState.Paused?,
     watches: List<WatchExpression>,
     debugStatus: DebugStatus = DebugStatus.IDLE,
@@ -78,6 +90,7 @@ internal fun DebugContentWithHorizontalTabs(
     canPauseForBreakpointSync: Boolean = false,
     onPauseForBreakpointSync: () -> Unit = {},
     onVariableClick: (DebugVariable) -> Unit = {},
+    onSelectThread: (Int) -> Unit = {},
     onStackFrameClick: (StackFrame) -> Unit = {},
     onClearConsole: () -> Unit = {}
 ) {
@@ -97,6 +110,7 @@ internal fun DebugContentWithHorizontalTabs(
             debugStatus = debugStatus,
             pause = pause,
             refreshStatus = refreshStatus,
+            onSelectThread = onSelectThread,
             onOpenLocation = pauseLocation?.let { location ->
                 {
                     onStackFrameClick(
@@ -267,6 +281,12 @@ internal fun DebugContentWithHorizontalTabs(
                         syncPending = breakpointSyncPending,
                         canPauseForSync = canPauseForBreakpointSync,
                         onPauseForSync = onPauseForBreakpointSync,
+                        runtimeControls = {
+                            RuntimeBreakpointControls(
+                                runtimeBreakpoints, pause != null && refreshStatus == DebugRefreshStatus.IDLE,
+                                onCppThrow, onRemoveWriteWatch,
+                            )
+                        },
                     )
                     1 -> VariablesTabContent(
                         variables = variables,
@@ -277,8 +297,9 @@ internal fun DebugContentWithHorizontalTabs(
                         callStack = callStack,
                         onStackFrameClick = onStackFrameClick
                     )
-                    3 -> OutputLogPanel(
-                        console, Strings.debug_empty_console, Strings.bottom_panel_debug_console, onClearConsole,
+                    3 -> DebugConsole(
+                        console, onClearConsole, onRestart.takeUnless { debugStatus == DebugStatus.STARTING },
+                        inputSession, onInput,
                     )
                     4 -> WatchesTab(watches, onAddWatch, onRemoveWatch)
                 }
@@ -292,9 +313,12 @@ private fun DebugSessionHeader(
     debugStatus: DebugStatus,
     pause: DebugState.Paused?,
     refreshStatus: DebugRefreshStatus,
+    onSelectThread: (Int) -> Unit,
     onOpenLocation: (() -> Unit)?,
 ) {
-    val title = pause?.let { stringResource(pauseReasonResource(it.reason)) }
+    val title = pause?.let {
+        listOfNotNull(stringResource(pauseReasonResource(it.reason)), it.stopDetail).joinToString(" · ")
+    }
         ?: stringResource(
             when (debugStatus) {
                 DebugStatus.STARTING -> Strings.debug_status_starting
@@ -310,6 +334,7 @@ private fun DebugSessionHeader(
             it.function?.takeIf(String::isNotBlank)?.let { function -> " · $function" }.orEmpty()
     }
     val statusColor = when {
+        pause?.reason == PauseReason.SIGNAL || pause?.reason == PauseReason.EXCEPTION -> MaterialTheme.colorScheme.error
         pause != null -> TinaSemanticColors.Debug.paused
         debugStatus == DebugStatus.RUNNING -> TinaSemanticColors.Debug.running
         debugStatus == DebugStatus.STARTING -> MaterialTheme.colorScheme.primary
@@ -355,6 +380,40 @@ private fun DebugSessionHeader(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                }
+            }
+            if (pause != null && pause.threads.size > 1) {
+                var expanded by remember(pause) { mutableStateOf(false) }
+                Box {
+                    TextButton(
+                        enabled = refreshStatus != DebugRefreshStatus.REFRESHING,
+                        onClick = { expanded = true },
+                    ) {
+                        Text(
+                            if (pause.threadId > 0) stringResource(Strings.debug_thread_index, pause.threadId)
+                            else stringResource(Strings.debug_threads),
+                            maxLines = 1,
+                        )
+                    }
+                    DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                        pause.threads.forEach { thread ->
+                            DropdownMenuItem(
+                                text = {
+                                    Column {
+                                        Text(stringResource(Strings.debug_thread_index, thread.index))
+                                        Text(
+                                            text = thread.description,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                },
+                                enabled = thread.index != pause.threadId,
+                                onClick = { expanded = false; onSelectThread(thread.index) },
+                            )
+                        }
+                    }
                 }
             }
             if (refreshStatus == DebugRefreshStatus.REFRESHING) {
@@ -419,6 +478,29 @@ private fun pauseReasonResource(reason: PauseReason): Int = when (reason) {
     PauseReason.EXCEPTION -> Strings.debug_pause_exception
     PauseReason.SIGNAL -> Strings.debug_pause_signal
     PauseReason.USER_REQUEST -> Strings.debug_target_paused
+    PauseReason.THREAD_SELECTED -> Strings.debug_thread_selected
+    PauseReason.WATCHPOINT -> Strings.debug_write_watch
+}
+
+@Composable
+private fun RuntimeBreakpointControls(
+    points: RuntimeBreakpoints,
+    enabled: Boolean,
+    onCppThrow: (Boolean) -> Unit,
+    onRemoveWriteWatch: (Long) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Checkbox(checked = points.cppThrowId != null, onCheckedChange = onCppThrow, enabled = enabled)
+        Text(stringResource(Strings.debug_cpp_throw), style = MaterialTheme.typography.bodySmall)
+        for ((id, name) in points.writes) {
+            TextButton(enabled = enabled, onClick = { onRemoveWriteWatch(id) }) {
+                Text(stringResource(Strings.debug_write_watch_remove, id, name))
+            }
+        }
+    }
 }
 
 /**
@@ -436,8 +518,10 @@ internal fun BreakpointsTabContent(
     syncPending: Boolean = false,
     canPauseForSync: Boolean = false,
     onPauseForSync: () -> Unit = {},
+    runtimeControls: (@Composable () -> Unit)? = null,
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
+        runtimeControls?.invoke()
         if (persistenceEnabled != null) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
@@ -514,24 +598,41 @@ private fun VariablesTabContent(
             modifier = Modifier.fillMaxSize(),
         )
     } else {
+        val expanded = remember(variables) { mutableStateMapOf<String, Boolean>() }
+        val rows = visibleVariables(variables, expanded.keys)
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = 4.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            items(variables) { variable ->
+            items(rows, key = { it.path }) { row ->
                 VariableItem(
-                    variable = variable,
-                    onClick = { onVariableClick(variable) }
+                    variable = row.variable,
+                    modifier = Modifier.padding(start = (row.depth.coerceAtMost(6) * 12).dp),
+                    expanded = row.path in expanded,
+                    onToggle = {
+                        if (expanded.remove(row.path) == null) expanded[row.path] = true
+                    },
+                    onClick = { onVariableClick(row.variable) },
                 )
             }
         }
     }
 }
 
-/**
- * 调用栈标签页内容
- */
+internal data class VariableRow(val variable: DebugVariable, val path: String, val depth: Int)
+
+internal fun visibleVariables(variables: List<DebugVariable>, expanded: Set<String>): List<VariableRow> = buildList {
+    fun visit(nodes: List<DebugVariable>, prefix: String, depth: Int) {
+        nodes.forEachIndexed { index, variable ->
+            val path = "$prefix/$index"
+            add(VariableRow(variable, path, depth))
+            if (path in expanded) visit(variable.children, path, depth + 1)
+        }
+    }
+    visit(variables, "", 0)
+}
+
 @Composable
 private fun CallStackTabContent(
     callStack: List<StackFrame>,

@@ -70,6 +70,8 @@
 
 两组测试均通过 `run-as com.wuxianggujun.tinaide` 发起：**UID 相同，但 SELinux 域是 `runas_app`，且 supplementary groups 也不同，不能标为普通应用进程验证通过。** 尝试用该身份经 `am start` 发起普通 App 终端时，ActivityManager 拒绝了 `com.android.shell` 与调用 UID 不匹配的启动请求；这不是 guest 测试失败，也没有因此修改组件导出或权限配置。
 
+随后尝试补普通应用域证据：androidTest APK 以及改为无界面的独立探针 APK 后，在这台 PMS110 / Android 17 上都停在 `PackageInstallerSession` 的 commit 阶段（`mProgress=0.90000004`、`mSessionApplied=false`、`appPackageName=null`），`adb install` / `pm install` 不返回。`install-abandon` 可以返回成功，但会话仍留在 Active Session，预计需要重启系统清理。这些探针都没有进入应用进程，也没有安装到 TinaIDE 正式包；本轮仍不能给出普通 App 域结论，不改变“保留 PRoot、不开放自动切换”的判断。
+
 基础探针源文件为 [`tools/testing/linux_guest_smoke.sh`](../../tools/testing/linux_guest_smoke.sh)，覆盖：
 
 - 带空格的 bind 目录与 guest 工作目录；文件读取、写入及 host 侧回读。

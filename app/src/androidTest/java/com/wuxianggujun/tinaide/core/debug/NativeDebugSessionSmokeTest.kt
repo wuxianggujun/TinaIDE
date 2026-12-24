@@ -74,7 +74,25 @@ class NativeDebugSessionSmokeTest {
                     environment = mapOf("TINAIDE_SMOKE_VALUE" to "environment with spaces"),
                     toolchainId = toolchainId,
                 ).getOrThrow()
-                assertEquals(PauseReason.ENTRY, pausedAt("main").reason)
+                val entryPause = pausedAt("main")
+                assertEquals(PauseReason.ENTRY, entryPause.reason)
+                service.refreshStatus.first { it == DebugRefreshStatus.IDLE }
+                val entry = service.state.value as DebugState.Paused
+                assertTrue("$entry\n$output", entry.threadId > 0 && entry.threads.any { it.index == entry.threadId })
+                assertEquals(entryPause.stopId, entry.stopId)
+                service.setCppThrow(true)
+                withTimeout(5_000) { service.runtimeBreakpoints.first { it.cppThrowId != null } }
+                service.setCppThrow(false)
+                withTimeout(5_000) { service.runtimeBreakpoints.first { it.cppThrowId == null } }
+                service.watchWrites(service.variables.value.first { it.name == "first" })
+                val watchId = withTimeout(5_000) { service.runtimeBreakpoints.first { it.writes.isNotEmpty() } }.writes.keys.single()
+                service.continueExecution()
+                val write = withTimeout(5_000) {
+                    service.state.first { it is DebugState.Paused && it.reason == PauseReason.WATCHPOINT }
+                } as DebugState.Paused
+                assertEquals("first", write.stopDetail)
+                service.removeWriteWatch(watchId)
+                withTimeout(5_000) { service.runtimeBreakpoints.first { it.writes.isEmpty() } }
                 service.continueExecution()
                 assertEquals(source.absolutePath, pausedAt("add").location?.file)
                 service.variables.first { variables -> variables.any { it.name == "result" && it.value == "12" } }
@@ -92,13 +110,18 @@ class NativeDebugSessionSmokeTest {
 
                 service.startSession(
                     program.absolutePath,
-                    arguments = listOf("argument with spaces"),
+                    arguments = listOf("argument with spaces", "--input"),
                     workingDirectory = program.parent,
                     environment = mapOf("TINAIDE_SMOKE_VALUE" to "environment with spaces"),
                     toolchainId = toolchainId,
                 ).getOrThrow()
-                pausedAt("main")
+                val restarted = pausedAt("main")
+                assertFalse(service.sendInput(entry.sessionId, "999"))
+                assertTrue(service.sendInput(restarted.sessionId, "42"))
                 service.continueExecution()
+                withTimeout(10_000) { while (!output.contains("input=42")) delay(20) }
+                assertTrue(service.sendInput(restarted.sessionId, null))
+                assertFalse(service.sendInput(restarted.sessionId, "43"))
                 val exited = service.state.first { it is DebugState.Terminated } as DebugState.Terminated
                 assertEquals("$exited\n$output", TerminateReason.NORMAL_EXIT, exited.reason)
                 assertEquals(0, exited.exitCode)

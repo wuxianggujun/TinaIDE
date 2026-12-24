@@ -3,12 +3,46 @@ package com.wuxianggujun.tinaide.core.compile.cmake
 import com.google.common.truth.Truth.assertThat
 import com.wuxianggujun.tinaide.project.VcpkgProjectSettings
 import java.io.File
+import java.util.concurrent.TimeUnit
+import org.junit.Assume.assumeNoException
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
 class VcpkgCMakeIntegrationTest {
     @get:Rule val temporary = TemporaryFolder()
+
+    @Test
+    fun failureSummaryKeepsTheUnderlyingToolErrorWithoutReplayingProgressOrIssueInstructions() {
+        val output = """
+            Trying to download OpenMathLib-OpenBLAS-v0.3.34.tar.gz using asset cache script
+            -- Building arm64-tina-android-rel
+            CMake Error at scripts/cmake/vcpkg_copy_tools.cmake:36 (message):
+              Couldn't find tool "getarch":
+
+                  "/packages/openblas_arm64-tina-android/bin/getarch" does not exist
+            Call Stack (most recent call first):
+              ports/openblas/portfile.cmake:80 (vcpkg_copy_tools)
+            CMake Error: CMake was unable to find a build program corresponding to "Ninja".
+            error: building openblas:arm64-tina-android failed with: BUILD_FAILED
+            You can submit a new issue at:
+        """.trimIndent()
+        assertThat(VcpkgCMakeIntegration.failureSummary(output).lines()).containsExactly(
+            "CMake Error at scripts/cmake/vcpkg_copy_tools.cmake:36 (message):",
+            "Couldn't find tool \"getarch\":",
+            "\"/packages/openblas_arm64-tina-android/bin/getarch\" does not exist",
+        ).inOrder()
+    }
+
+    @Test
+    fun failureSummaryHandlesCliErrorsAndBoundsUnstructuredOutput() {
+        assertThat(VcpkgCMakeIntegration.failureSummary("download\r\nerror: invalid manifest\r\nSee documentation"))
+            .isEqualTo("error: invalid manifest")
+        val tail = VcpkgCMakeIntegration.failureSummary("x".repeat(256 * 1024) + "\nconnection reset")
+        assertThat(tail).hasLength(1500)
+        assertThat(tail).endsWith("connection reset")
+        assertThat(VcpkgCMakeIntegration.failureSummary(" \r\n")).isEmpty()
+    }
 
     @Test
     fun disabled_shouldNotRequireToolsOrChangeProject() {
@@ -106,6 +140,61 @@ class VcpkgCMakeIntegrationTest {
             runtimeRoot = root, managedInstallationRoot = File(root, "installed")))
         assertThat(plan.installCommand).isEmpty()
         assertThat(plan.arguments).contains("-DVCPKG_TARGET_TRIPLET=x64-android")
+        assertThat(toolchain(plan).parentFile.list()?.toList()).containsExactly("native-toolchain.cmake")
+    }
+
+    @Test
+    fun onlyOpenBlasUsesNativeExecutableProbesBeforeVcpkgInitializesHostTriplet() {
+        val project = temporary.newFolder("native project with spaces")
+        File(project, "vcpkg.json").writeText("""{"dependencies":["openblas","fmt"]}""")
+        val settings = VcpkgProjectSettings(VcpkgProjectSettings.MANIFEST)
+        val script = File(project, "read-triplet.cmake").apply {
+            writeText("""
+                cmake_minimum_required(VERSION 3.22)
+                if(DEFINED TRIPLET)
+                    include("${'$'}{TRIPLET}")
+                    execute_process(COMMAND "${'$'}{CMAKE_COMMAND}" ${'$'}{VCPKG_CMAKE_CONFIGURE_OPTIONS}
+                        "-DTOOLCHAIN=${'$'}{VCPKG_CHAINLOAD_TOOLCHAIN_FILE}" -P "${'$'}{CMAKE_CURRENT_LIST_FILE}"
+                        COMMAND_ERROR_IS_FATAL ANY)
+                    return()
+                endif()
+                include("${'$'}{TOOLCHAIN}")
+                message("${'$'}{CMAKE_CROSSCOMPILING}|${'$'}{CMAKE_TRY_COMPILE_TARGET_TYPE}|${'$'}{CMAKE_PROJECT_OpenBLAS_INCLUDE}")
+            """.trimIndent())
+        }
+        for ((abi, machine) in listOf("arm64-v8a" to 183, "x86_64" to 62)) {
+            val triplet = settings.targetTriplet(abi)
+            val plan = checkNotNull(VcpkgCMakeIntegration.prepare(
+                project, File(project, "build"), settings.applyTo(emptyList()), abi,
+                listOf("-DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY"),
+                runtimeRoot = vcpkgRoot(machine), managedInstallationRoot = File(project, "installed"),
+            ))
+            assertThat(plan.installCommand).containsAtLeast("--triplet=$triplet", "--host-triplet=$triplet")
+            val dir = toolchain(plan).parentFile
+            val file = File(dir, "$triplet.cmake").invariantSeparatorsPath
+            fun read(port: String): String {
+                val output = temporary.newFile()
+                val process = try {
+                    ProcessBuilder("cmake", "-DPORT=$port", "-DTRIPLET=$file", "-P", script.absolutePath)
+                        .redirectErrorStream(true).redirectOutput(output).start()
+                } catch (error: java.io.IOException) {
+                    assumeNoException("Host CMake is unavailable", error)
+                    throw error
+                }
+                try {
+                    check(process.waitFor(10, TimeUnit.SECONDS))
+                    val result = output.readText().trim()
+                    check(process.exitValue() == 0) { result }
+                    return result
+                } finally {
+                    if (process.isAlive) process.destroyForcibly()
+                }
+            }
+            val hook = File(dir, "openblas-project.cmake")
+            assertThat(hook.isFile).isTrue()
+            assertThat(read("openblas")).isEqualTo("OFF|EXECUTABLE|${hook.invariantSeparatorsPath}")
+            assertThat(read("fmt")).isEqualTo("|STATIC_LIBRARY|")
+        }
     }
 
     @Test
@@ -224,12 +313,12 @@ class VcpkgCMakeIntegrationTest {
         plan.arguments.single { it.startsWith("-DVCPKG_CHAINLOAD_TOOLCHAIN_FILE=") }.substringAfter('='),
     )
 
-    private fun vcpkgRoot(): File = temporary.newFolder().apply {
+    private fun vcpkgRoot(machine: Int = 183): File = temporary.newFolder().apply {
         File(this, "scripts/buildsystems").mkdirs()
         File(this, "scripts/buildsystems/vcpkg.cmake").writeText("# toolchain fixture")
         File(this, "vcpkg").writeBytes(ByteArray(20).apply {
             byteArrayOf(0x7f, 0x45, 0x4c, 0x46, 2, 1).copyInto(this)
-            this[18] = 183.toByte()
+            this[18] = machine.toByte()
         })
     }
 }

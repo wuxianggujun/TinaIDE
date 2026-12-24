@@ -131,16 +131,13 @@ class DebugViewModel(
      * 变量列表（转换为 UI 数据类）
      */
     val variables: StateFlow<List<DebugVariable>> = debugSessionService.variables
-        .map { list ->
-            list.map { v ->
-                DebugVariable(
-                    name = v.name,
-                    value = v.value,
-                    type = v.type ?: ""
-                )
-            }
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val topFrame = debugSessionService.topFrame
+
+    fun selectThread(index: Int) = debugSessionService.selectThread(index)
+    val runtimeBreakpoints = debugSessionService.runtimeBreakpoints
+    fun setCppThrow(enabled: Boolean) = debugSessionService.setCppThrow(enabled)
+    fun watchWrites(variable: DebugVariable) = debugSessionService.watchWrites(variable)
+    fun removeWriteWatch(id: Long) = debugSessionService.removeWriteWatch(id)
 
     /**
      * 调用栈（转换为 UI 数据类）
@@ -169,6 +166,9 @@ class DebugViewModel(
     private var flushJob: Job? = null
     private var projectJob: Job? = null
     private var startJob: Job? = null
+    private var lastLaunch: (suspend () -> Unit)? = null
+    val inputSession = debugSessionService.inputSession
+    fun sendInput(session: String, line: String?) = debugSessionService.sendInput(session, line)
     private var projectStorage: ProjectBreakpointStorage? = null
     private val _breakpointPersistenceEnabled = MutableStateFlow(true)
     val breakpointPersistenceEnabled: StateFlow<Boolean> = _breakpointPersistenceEnabled.asStateFlow()
@@ -188,6 +188,7 @@ class DebugViewModel(
         viewModelScope.launch {
             projectContext.currentProjectFlow.map { it?.rootPath }.distinctUntilChanged().collect { path ->
                 debugSessionService.reset()
+                lastLaunch = null
                 startJob?.cancel()
                 projectJob?.cancel()
                 consoleSession = null
@@ -245,14 +246,30 @@ class DebugViewModel(
         backend: com.wuxianggujun.tinaide.core.debug.DebugBackend = com.wuxianggujun.tinaide.core.debug.DebugBackend.NATIVE,
         toolchainId: String? = null,
     ) {
-        if (startJob?.isActive == true) return
+        if (startJob?.isActive == true || isActive.value) return
         val project = projectContext.getCurrentProject()?.rootPath
-        startJob = viewModelScope.launch {
+        val args = arguments.toList()
+        val env = environment.toMap()
+        val launch: suspend () -> Unit = {
             projectJob?.join()
-            if (project != projectContext.getCurrentProject()?.rootPath) return@launch
-            // The service emits startup errors once. A rejected duplicate start must not erase the current console.
-            debugSessionService.startSession(programPath, workingDirectory, arguments, environment, backend, toolchainId)
+            if (project == projectContext.getCurrentProject()?.rootPath) {
+                debugSessionService.startSession(programPath, workingDirectory, args, env, backend, toolchainId)
+            }
         }
+        lastLaunch = launch
+        startJob = viewModelScope.launch { launch() }
+    }
+
+    /** Reuse the last built artifact and configuration only within the current project. */
+    fun restartDebugSession() {
+        val launch = lastLaunch ?: return
+        if (startJob?.isActive == true) return
+        when (debugSessionService.state.value) {
+            is DebugState.Paused, is DebugState.Running -> debugSessionService.stopSession()
+            is DebugState.Terminated -> Unit
+            else -> return
+        }
+        startJob = viewModelScope.launch { launch() }
     }
 
     /**

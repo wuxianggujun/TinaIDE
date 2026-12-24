@@ -177,8 +177,7 @@ fun BottomPanel(
     val pluginPanelContents by PluginPanelContentStore.contents.collectAsStateWithLifecycle()
 
     // 变量详情对话框状态
-    var showVariableDetailDialog by remember { mutableStateOf(false) }
-    var selectedVariableForDetail by remember { mutableStateOf<DebugVariable?>(null) }
+    var selectedVariableForDetail by remember(pause, variables) { mutableStateOf<DebugVariable?>(null) }
     var showCxxCompileContextDialog by rememberSaveable { mutableStateOf(false) }
 
     // 默认底栏：问题 / 构建；命令打开的次级 Tab 临时并入可见列表
@@ -288,6 +287,12 @@ fun BottomPanel(
                                 variables = if (pause == null) emptyList() else variables,
                                 callStack = if (pause == null) emptyList() else callStack,
                                 console = console,
+                                inputSession = debugViewModel.inputSession.collectAsStateWithLifecycle().value,
+                                onInput = debugViewModel::sendInput,
+                                onRestart = debugViewModel::restartDebugSession,
+                                runtimeBreakpoints = debugViewModel.runtimeBreakpoints.collectAsStateWithLifecycle().value,
+                                onCppThrow = debugViewModel::setCppThrow,
+                                onRemoveWriteWatch = debugViewModel::removeWriteWatch,
                                 pause = pause,
                                 watches = debugViewModel.watches.collectAsStateWithLifecycle().value,
                                 onAddWatch = debugViewModel::addWatch,
@@ -303,10 +308,8 @@ fun BottomPanel(
                                 breakpointSyncPending = breakpointSyncPending,
                                 canPauseForBreakpointSync = canPauseForBreakpointSync,
                                 onPauseForBreakpointSync = debugViewModel::pauseAndSyncBreakpoints,
-                                onVariableClick = { variable ->
-                                    selectedVariableForDetail = variable
-                                    showVariableDetailDialog = true
-                                },
+                                onVariableClick = { selectedVariableForDetail = it },
+                                onSelectThread = debugViewModel::selectThread,
                                 onStackFrameClick = { frame ->
                                     pause?.let { stopped ->
                                         inspectedPause = stopped
@@ -368,8 +371,9 @@ fun BottomPanel(
                                         bottomPanelViewModel.runOutput, Strings.run_output_empty,
                                         Strings.run_output_clipboard_label, bottomPanelViewModel::clearRunOutput,
                                     )
-                                    BottomPanelTab.DEBUG_CONSOLE -> OutputLogPanel(
-                                        console, Strings.debug_empty_console, Strings.bottom_panel_debug_console,
+                                    BottomPanelTab.DEBUG_CONSOLE -> DebugConsole(
+                                        console = console,
+                                        onRestart = debugViewModel::restartDebugSession,
                                         onClear = {
                                             debugViewModel.clearConsole()
                                             bottomPanelViewModel.setSelectedTab(BottomPanelTab.BUILD_LOG)
@@ -445,13 +449,12 @@ fun BottomPanel(
     }
 
     // 变量详情对话框
-    if (showVariableDetailDialog && selectedVariableForDetail != null) {
+    selectedVariableForDetail?.let { variable ->
         DebugVariableDetailDialog(
-            variable = selectedVariableForDetail!!,
-            onDismiss = {
-                showVariableDetailDialog = false
-                selectedVariableForDetail = null
-            }
+            variable = variable,
+            onWatchWrites = debugViewModel::watchWrites,
+            onAddWatch = debugViewModel::addWatch,
+            onDismiss = { selectedVariableForDetail = null },
         )
     }
 
