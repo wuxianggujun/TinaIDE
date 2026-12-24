@@ -63,8 +63,7 @@ android {
         }
 
         // AegisHub 是日志/崩溃/反馈的唯一上报后端；留空时上报整体跳过，不回退任何旧接口。
-        fun quotedConfigValue(value: String): String =
-            "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+        fun quotedConfigValue(value: String): String = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
         val aegisHubBaseUrl = keystoreProps.getProperty("AEGISHUB_BASE_URL")
             ?: System.getenv("AEGISHUB_BASE_URL")
             ?: ""
