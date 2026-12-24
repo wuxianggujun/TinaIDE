@@ -73,4 +73,4 @@ GitHub Actions 的 release 构建从同名 repository secrets 读取，缺失时
 
 - [设置总览](../feature/help/src/main/assets/help/settings-overview.md)
 - [关于与日志](../feature/help/src/main/assets/help/about-and-logs.md)
-- [数据安全与存储](../.agents/skills/tina-data-security-storage/SKILL.md)
+- [项目协作与开发规则](../AGENTS.md)

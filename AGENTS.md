@@ -143,16 +143,9 @@ cd editor-kit && ./gradlew -p examples/consumer :consumer:compileDebugKotlin --n
 - 一次性本地 Gradle 命令统一带 `--no-daemon`。若其他会话正在构建，本会话只做静态检查，不启动或停止 Gradle；禁止用 `gradlew --stop` 终止共享 daemon，只回收本任务明确启动的进程。
 - 后台运行测试时设置最大超时时间 60s。`connectedDebugAndroidTest` 需要设备或模拟器；`app/src/androidTest` 的 native toolchain / PRoot smoke 依赖 ABI、设备和资产准备，`assumeTrue` 跳过不等于完整验证。
 
-**项目专属 skills 路由**：
+**项目规则入口**：
 
-- 架构/模块边界/入口/代码归属：`.agents/skills/tina-architecture-navigation/SKILL.md`
-- Gradle/ABI/CI/Release/R8/签名：`.agents/skills/tina-build-release/SKILL.md`
-- 测试选择/排障/回归验证：`.agents/skills/tina-testing-debugging/SKILL.md`
-- Compose UI/主题/设置页/用户文案：`.agents/skills/tina-compose-ui-i18n/SKILL.md`
-- RikkaHub/AI 入口、模型渠道边界和 embedded 集成：`.agents/skills/tina-ai-tools/SKILL.md`
-- native toolchain/sysroot/clangd/LSP/Tree-sitter/PRoot：`.agents/skills/tina-native-lsp-runtime/SKILL.md`
-- Room/路径/权限/API key/FileProvider/日志隐私：`.agents/skills/tina-data-security-storage/SKILL.md`
-- 插件 manifest/.tinaplug/Lua/LSP 插件/marketplace/starter：`.agents/skills/tina-plugin-system/SKILL.md`
+项目内不再维护 `.agents/skills` 副本。架构、构建、测试、UI、AI、native/PRoot、存储与插件相关约束统一以本文件的“高风险红线”“完成修改后的验证清单”和对应模块源码为准。
 
 **修改前优先复用**：
 
