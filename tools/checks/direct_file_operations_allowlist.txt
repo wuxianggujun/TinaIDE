@@ -20,6 +20,7 @@ core/common/src/main/java/com/wuxianggujun/tinaide/core/common/io/TarExtractor.k
 core/common/src/main/java/com/wuxianggujun/tinaide/utils/FileUtils.kt | deleteRecursively=1,renameTo=1 | Generic low-level file utility.
 core/compile/src/main/java/com/wuxianggujun/tinaide/core/compile/BuildResourceCleaner.kt | deleteRecursively=1 | Transient app-cache build resource cleanup.
 core/debug/src/main/java/com/wuxianggujun/tinaide/core/debug/BundledNativeDebugger.kt | delete=1,deleteRecursively=2,renameTo=1 | Locked app-private debugger asset staging, replacement of incomplete runtime cache, and atomic publication; paths derive only from validated APK metadata, never user project files.
+core/debug/src/main/java/com/wuxianggujun/tinaide/core/debug/DebugTargetInput.kt | delete=2 | Unlink the per-session .debug-stdin-UUID FIFO on close or after a failed open.
 core/compile/src/main/java/com/wuxianggujun/tinaide/core/compile/NativeMakeBuildStrategy.kt | deleteRecursively=1 | Build directory cleanup.
 core/compile/src/main/java/com/wuxianggujun/tinaide/core/compile/PRootMakeBuildStrategy.kt | deleteRecursively=1 | Build directory cleanup.
 core/compile/src/main/java/com/wuxianggujun/tinaide/core/compile/RunStagingCleaner.kt | delete=1 | Bounded cleanup of app-private staged executables and stale stderr FIFOs.
@@ -36,8 +37,7 @@ core/git/src/main/java/com/wuxianggujun/tinaide/core/git/ssh/GitAtomicFileIo.kt 
 core/git/src/main/java/com/wuxianggujun/tinaide/core/git/ssh/GitSshManager.kt | delete=3 | SSH key replacement and explicit private/public key cleanup.
 core/linux-desktop/src/main/java/com/wuxianggujun/tinaide/core/linuxdesktop/X11SocketLayout.kt | delete=1 | Stale X11 socket cleanup under app-private rootfs tmp before the X server binds the display.
 core/linux-distro/src/main/java/com/wuxianggujun/tinaide/core/linuxdistro/LinuxDistroDownloader.kt | delete=7 | App-private rootfs archive rejection after size, range, or completeness validation failures.
-core/linux-distro/src/main/java/com/wuxianggujun/tinaide/core/linuxdistro/LinuxDistroInstaller.kt | deleteRecursively=6,renameTo=4,delete=4 | Linux distro archive retry, install staging, atomic replacement, recovery, and rollback.
-core/linux-distro/src/main/java/com/wuxianggujun/tinaide/core/linuxdistro/LinuxDistroManager.kt | deleteRecursively=1 | Linux distro rootfs removal.
+core/linux-distro/src/main/java/com/wuxianggujun/tinaide/core/linuxdistro/LinuxDistroInstaller.kt | deleteRecursively=1,renameTo=4,delete=4 | Archive retry, atomic rootfs replacement and rollback, and shared rootfs cleanup without following guest symlinks.
 core/logging/src/main/java/com/wuxianggujun/tinaide/core/logging/FileLoggingTree.kt | delete=1 | Log rotation cleanup.
 core/logging/src/main/java/com/wuxianggujun/tinaide/core/logging/LogArchiveWriter.kt | delete=1 | Remove only the uniquely created log archive when writing fails or cancellation prevents ownership transfer to the caller.
 core/logging/src/main/java/com/wuxianggujun/tinaide/core/logging/LogExportUtils.kt | deleteRecursively=4,delete=1 | Log export directory cleanup.
@@ -57,6 +57,7 @@ core/packages/src/main/java/com/wuxianggujun/tinaide/core/packages/VcpkgToolScri
 core/packages/src/main/java/com/wuxianggujun/tinaide/core/packages/backend/DownloadPackageBackend.kt | deleteRecursively=3,renameTo=1,delete=2 | Package download/extraction cleanup and interrupted install backup recovery; archive cleanup is centralized in finally.
 core/packages/src/main/java/com/wuxianggujun/tinaide/core/packages/cache/PackageCacheManager.kt | delete=4 | Package cache cleanup.
 core/packages/src/main/java/com/wuxianggujun/tinaide/core/packages/download/ResumableDownloader.kt | renameTo=4,delete=18 | Download validation, rejection of stale HTTP 416 partials, same-directory atomic publication, interrupted replacement recovery, and bounded temp cleanup.
+core/lsp/src/main/java/com/wuxianggujun/tinaide/core/lsp/CompileCommandsNormalizer.kt | delete=1 | Discard only the temporary compile_commands file created to publish the normalized clangd database atomically.
 core/plugin/src/main/java/com/wuxianggujun/tinaide/plugin/BundledPluginsInstaller.kt | deleteRecursively=1,delete=1 | Bundled plugin install staging cleanup.
 core/plugin/src/main/java/com/wuxianggujun/tinaide/plugin/PluginLogManager.kt | delete=2 | Plugin log cleanup.
 core/plugin/src/main/java/com/wuxianggujun/tinaide/plugin/PluginManager.kt | deleteRecursively=12,renameTo=2,delete=3 | Plugin-private same-filesystem staging, atomic install journal, rollback, and interrupted transaction cleanup.
@@ -69,6 +70,7 @@ core/plugin/src/main/java/com/wuxianggujun/tinaide/plugin/runtime/PluginHostData
 core/project/src/main/java/com/wuxianggujun/tinaide/project/ProjectCreationService.kt | deleteRecursively=1 | Failed project creation rollback.
 core/project/src/main/java/com/wuxianggujun/tinaide/project/ProjectMetadata.kt | delete=1 | Atomic project metadata write temporary-file cleanup.
 core/project/src/main/java/com/wuxianggujun/tinaide/project/ProjectTemplateInstaller.kt | deleteRecursively=1,delete=1 | Project template staging cleanup.
+core/proot/src/main/java/com/wuxianggujun/tinaide/core/proot/GuestToolchainCheck.kt | deleteRecursively=1 | Remove the probe's own .tina-check-UUID directory and generated build outputs without following guest symlinks.
 core/proot/src/main/java/com/wuxianggujun/tinaide/core/proot/InstallLogManager.kt | delete=1 | Rotate expired installation logs only. Clearing the active log now truncates it in place.
 core/proot/src/main/java/com/wuxianggujun/tinaide/core/proot/PRootEnvironment.kt | deleteRecursively=1 | PRoot environment cleanup.
 core/proot/src/main/java/com/wuxianggujun/tinaide/core/proot/PRootManager.kt | delete=1 | PRoot marker/temp file cleanup.
