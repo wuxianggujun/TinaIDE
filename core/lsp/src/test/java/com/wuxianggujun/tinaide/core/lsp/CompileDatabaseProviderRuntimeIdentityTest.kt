@@ -22,6 +22,10 @@ import java.security.MessageDigest
 import java.util.Properties
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -60,6 +64,68 @@ class CompileDatabaseProviderRuntimeIdentityTest {
             )
         }
         provider = CompileDatabaseProvider(context)
+    }
+
+    @Test
+    fun saveAndReattach_keepFormattedProjectDatabaseAndUseCurrentRuntimeForClangd() = runTest {
+        configureToolchain("toolchain-a")
+        configureSysroot("sysroot-a")
+        val oldFiles = "/data/user/0/com.wuxianggujun.tinaide.preview/files"
+        val source = File(projectRoot, "build/debug/compile_commands.json")
+        source.parentFile!!.mkdirs()
+        val formatted = """
+            [
+                {
+                    "directory": "/project",
+                    "file": "main.cpp",
+                    "arguments": [
+                        "$oldFiles/toolchains/builtin/bin/clang++",
+                        "--sysroot=$oldFiles/android-sysroots/old",
+                        "-isystem", "$oldFiles/android-sysroots/old/usr/include/c++/v1",
+                        "-I/vcpkg_installed/arm64-android/include",
+                        "-std=c++17", "-c", "main.cpp"
+                    ]
+                }
+            ]
+        """.trimIndent() + "\n"
+        source.writeText(formatted)
+        val savedAt = source.lastModified()
+        val dir = requireNotNull(provider.prepareProvidedCompileCommandsForLsp(source, projectRoot.absolutePath))
+        assertThat(dir).isNotEqualTo(source.parentFile)
+        val prepared = requireNotNull(provider.prepare(File(projectRoot, "main.cpp"), projectRoot.absolutePath))
+        assertThat(prepared.sourceCompileCommandsDir).isEqualTo(source.parentFile)
+        assertThat(prepared.compileDatabaseSource).isEqualTo(CxxCompileDatabaseSource.EXTERNAL)
+        assertThat(prepared.shouldGenerate).isFalse()
+        val ensured = requireNotNull(provider.ensureWithResult(prepared))
+        assertThat(ensured.compileCommandsDir).isEqualTo(dir)
+        val normalized = Json.parseToJsonElement(File(dir, "compile_commands.json").readText())
+            .jsonArray.single().jsonObject.getValue("arguments").jsonArray
+            .joinToString(" ") { it.jsonPrimitive.content.replace('\\', '/') }
+        assertThat(normalized).doesNotContain(".preview/files/")
+        assertThat(normalized).contains("/toolchains/toolchain-a/bin/clang++")
+        assertThat(normalized).contains("/android-sysroots/sysroot-a/usr/include/c++/v1")
+        assertThat(normalized).contains("-I/vcpkg_installed/arm64-android/include")
+        assertThat(source.readText()).isEqualTo(formatted)
+        assertThat(source.lastModified()).isEqualTo(savedAt)
+    }
+
+    @Test
+    fun formattingLegacyFallback_keepsItsOriginButArgumentEditsMakeItExternal() = runTest {
+        configureToolchain("toolchain-a")
+        configureSysroot("sysroot-a")
+        writeCompileCommandsWithMetadata("toolchain-a", "sysroot-a", 28)
+        val source = File(projectRoot, "build/compile_commands.json")
+        val formatted = source.readText().replace("[{", "[\n    {") + "\n"
+        source.writeText(formatted)
+        requireNotNull(provider.prepareProvidedCompileCommandsForLsp(source, projectRoot.absolutePath))
+        val main = File(projectRoot, "main.cpp")
+        val first = requireNotNull(provider.prepare(main, projectRoot.absolutePath))
+        assertThat(first.compileDatabaseSource).isEqualTo(CxxCompileDatabaseSource.TINA_FALLBACK)
+        assertThat(source.readText()).isEqualTo(formatted)
+        source.writeText(formatted.replace("clang++", "my-compiler"))
+        val edited = requireNotNull(provider.prepare(main, projectRoot.absolutePath))
+        assertThat(edited.compileDatabaseSource).isEqualTo(CxxCompileDatabaseSource.EXTERNAL)
+        assertThat(edited.shouldGenerate).isFalse()
     }
 
     @Test

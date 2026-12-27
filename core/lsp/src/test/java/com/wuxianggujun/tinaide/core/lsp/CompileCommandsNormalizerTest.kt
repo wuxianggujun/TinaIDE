@@ -15,6 +15,81 @@ class CompileCommandsNormalizerTest {
     private val json = Json
 
     @Test
+    fun previewDatabase_rebasesOnlyTinaRuntimeAndPreservesFormattedSource() {
+        val dir = createTempDirectory("clangd-preview").toFile()
+        try {
+            val source = File(dir, "compile_commands.json")
+            val target = File(dir, "cache/compile_commands.json")
+            val old = "/data/user/0/com.wuxianggujun.tinaide.preview/files"
+            val sdk = "$old/android-sysroots/builtin-ndk-r27c-arm64"
+            val tools = "$old/toolchains/builtin-0.2.4"
+            val sysroot = File(dir, "current-sysroot")
+            val resource = File(dir, "lib/clang/22")
+            val paths = CompileCommandsNormalizer.ToolchainPaths(
+                clangppPath = "/current/bin/clang++",
+                resourceDir = resource,
+                sysrootDir = sysroot,
+            )
+            val original = """
+                [{
+                    "directory": "/project", "file": "src/main.cpp",
+                    "arguments": ["$tools/bin/clang++", "-target", "aarch64-linux-android28",
+                        "--sysroot=$sdk", "-resource-dir", "/current/lib/clang/22",
+                        "-isystem", "$sdk/usr/include/c++/v1", "-isystem", "$tools/lib/clang/22/include",
+                        "-I$sdk/usr/include", "-isystem$sdk/usr/include/aarch64-linux-android",
+                        "-std=c++17", "-DROOT=$sdk", "-I/vcpkg_installed/arm64-android/include",
+                        "-I/custom/sdk/include", "-c", "src/main.cpp"]
+                }]
+            """.trimIndent() + "\n"
+            source.writeText(original)
+            val modifiedAt = source.lastModified()
+            assertThat(CompileCommandsNormalizer.normalizeForClangd(source, target, paths)).isTrue()
+            val args = readArguments(target)
+            assertThat(args.first()).isEqualTo("/current/bin/clang++")
+            assertThat(args).containsAtLeast(
+                "--sysroot=${sysroot.absolutePath}", "${sysroot.absolutePath}/usr/include/c++/v1",
+                "${resource.absolutePath}/include", "-I${sysroot.absolutePath}/usr/include",
+                "-isystem${sysroot.absolutePath}/usr/include/aarch64-linux-android",
+                "-std=c++17", "-DROOT=$sdk", "-I/vcpkg_installed/arm64-android/include", "-I/custom/sdk/include",
+            ).inOrder()
+            assertThat(target.setLastModified(1_700_000_000_000L)).isTrue()
+            val cachedAt = target.lastModified()
+            assertThat(CompileCommandsNormalizer.normalizeForClangd(source, target, paths)).isTrue()
+            assertThat(target.lastModified()).isEqualTo(cachedAt)
+            assertThat(source.readText()).isEqualTo(original)
+            assertThat(source.lastModified()).isEqualTo(modifiedAt)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun cmakeCommand_preservesUserFlagsAndDoesNotAddCppHeadersToC() {
+        val dir = createTempDirectory("clangd-cmake").toFile()
+        try {
+            val source = File(dir, "compile_commands.json")
+            val target = File(dir, "cache/compile_commands.json")
+            val old = "/data/data/com.wuxianggujun.tinaide.preview/files"
+            val sdk = "$old/android-sysroots/ndk"
+            val original = """
+                [{"directory":"/project","file":"main.c","output":"main.o",
+                  "command":"/system/bin/sh $old/toolchain-shims/abc/bin/clang --sysroot $sdk -I$sdk/usr/include -I'/my libs/vcpkg_installed/include' -DDEBUG=1 -std=c17 -c main.c"}]
+            """.trimIndent()
+            source.writeText(original)
+            val paths = CompileCommandsNormalizer.ToolchainPaths(clangPath = "/current/clang", sysrootDir = dir)
+            assertThat(CompileCommandsNormalizer.normalizeForClangd(source, target, paths)).isTrue()
+            assertThat(readArguments(target)).containsExactly(
+                "/current/clang", "--sysroot", dir.absolutePath, "-I${dir.absolutePath}/usr/include",
+                "-I/my libs/vcpkg_installed/include", "-DDEBUG=1", "-std=c17", "-c", "main.c",
+            ).inOrder()
+            assertThat(json.parseToJsonElement(target.readText()).jsonArray.single().jsonObject["output"]?.jsonPrimitive?.content).isEqualTo("main.o")
+            assertThat(source.readText()).isEqualTo(original)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun `normalizeForClangd unwraps linker launcher`() {
         val tempDir = createTempDirectory(prefix = "compile-commands-normalizer-").toFile()
         try {

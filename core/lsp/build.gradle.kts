@@ -23,6 +23,7 @@ dependencies {
     implementation(project.dependencies.project(":core:project"))
     implementation(project.dependencies.project(":core:proot"))
     implementation(project.dependencies.project(":core:security"))
+    implementation(project.dependencies.project(":core:storage"))
     implementation(libs.lsp4j)
     implementation(libs.timber)
     implementation(libs.kotlinx.coroutines)

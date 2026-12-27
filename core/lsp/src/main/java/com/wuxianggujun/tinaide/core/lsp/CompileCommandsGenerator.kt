@@ -6,6 +6,7 @@ import com.wuxianggujun.tinaide.core.util.RootfsTargetDetector
 import com.wuxianggujun.tinaide.core.util.ToolchainBinaryLocator
 import com.wuxianggujun.tinaide.project.ProjectCppStandardResolver
 import java.io.File
+import kotlinx.serialization.json.Json
 import timber.log.Timber
 
 /**
@@ -198,7 +199,12 @@ object CompileCommandsGenerator {
             append("]\n")
         }
 
-        compileCommandsFile.writeText(json)
+        // CMakeLists 保存可能触发强制刷新。命令未变时保留编辑器的排版和文件时间。
+        val unchanged = compileCommandsFile.isFile && runCatching {
+            val previous = compileCommandsFile.readText()
+            previous == json || Json.parseToJsonElement(previous) == Json.parseToJsonElement(json)
+        }.getOrDefault(false)
+        if (!unchanged) compileCommandsFile.writeText(json)
         runCatching { Timber.tag(TAG).i("Generated compile_commands.json at: ${compileCommandsFile.absolutePath}") }
         return compileCommandsFile
     }

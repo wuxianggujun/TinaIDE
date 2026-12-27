@@ -15,6 +15,7 @@ import com.wuxianggujun.tinaide.project.NativeBuildFlagTokenizer
 import com.wuxianggujun.tinaide.project.ProjectBuildSystem
 import com.wuxianggujun.tinaide.project.ProjectCppStandardResolver
 import com.wuxianggujun.tinaide.project.ProjectMetadataStore
+import com.wuxianggujun.tinaide.storage.ProjectPaths
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -23,6 +24,7 @@ import java.util.Properties
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
 import timber.log.Timber
 
 /**
@@ -33,7 +35,7 @@ import timber.log.Timber
  * 设计要点：
  * - 优先复用项目内已有的 compile_commands.json（通常来自 CMake 构建）。
  * - compile_commands.json 统一保留在项目构建目录内，便于用户直接查看。
- * - clangd 使用的版本直接在项目构建目录内归一化，不再复制到额外的私有构建目录。
+ * - Native clangd 的参数修正只写应用私有缓存，避免 LSP 回写编辑器正在查看的文件。
  */
 class CompileDatabaseProvider(
     context: Context,
@@ -45,6 +47,7 @@ class CompileDatabaseProvider(
         private const val COMPILE_COMMANDS_META_FILE_NAME = "compile_commands.tina.meta.properties"
         private const val META_KEY_CPP_STANDARD = "cppStandard"
         private const val META_KEY_CONTENT_SHA256 = "contentSha256"
+        private const val META_KEY_COMPACT_SHA256 = "compactSha256"
         private const val META_KEY_PACKAGE_FINGERPRINT = "packageFingerprint"
         private const val META_KEY_TOOLCHAIN_ID = "toolchainId"
         private const val META_KEY_SYSROOT_PROFILE_ID = "sysrootProfileId"
@@ -232,7 +235,7 @@ class CompileDatabaseProvider(
             file = file,
             workspaceRoot = workspaceRoot,
             projectType = projectType,
-            compileCommandsDir = compileCommandsDir,
+            compileCommandsDir = clangdDatabaseDir(compileCommandsDir, resolveEffectiveRunMode()),
             sourceCompileCommandsDir = compileCommandsDir,
             compileDatabaseSource = compileDatabaseSource,
             shouldGenerate = shouldGenerate,
@@ -301,18 +304,6 @@ class CompileDatabaseProvider(
                 targetFile = compileCommandsFile,
                 toolchainId = prepared.toolchainId,
             )
-            if (materialized) {
-                writeCompileCommandsMetadata(
-                    compileCommandsDir = prepared.compileCommandsDir,
-                    cppStandardFlag = prepared.desiredCppStandardFlag,
-                    packageFingerprint = prepared.packageFingerprint,
-                    toolchainId = prepared.toolchainId,
-                    sysrootProfileId = prepared.sysrootProfileId,
-                    sysrootApiLevel = prepared.sysrootApiLevel,
-                    // 复用已有数据库时沿用其原始来源标记；缺失则按外部权威处理。
-                    generatedBy = resolveExistingGeneratedBy(prepared.sourceCompileCommandsDir),
-                )
-            }
             if (materialized && CompileCommandsDebugLogger.isCompileCommandsSelectionEnabled()) {
                 CompileCommandsDebugLogger.logCompileCommandsSelectionSummary(
                     TAG,
@@ -502,8 +493,6 @@ class CompileDatabaseProvider(
                     sourceFile = generatedSourceFile,
                     targetFile = compileCommandsFile,
                     toolchainId = prepared.toolchainId,
-                    sysrootProfileId = prepared.sysrootProfileId,
-                    sysrootApiLevel = prepared.sysrootApiLevel,
                 )
             } else {
                 false
@@ -515,17 +504,6 @@ class CompileDatabaseProvider(
                 val content = compileCommandsFile.readText()
                 val preview = if (content.length > 500) content.substring(0, 500) + "..." else content
                 Timber.tag(TAG).d("Generated content preview:\n$preview")
-            }
-            if (generated) {
-                writeCompileCommandsMetadata(
-                    compileCommandsDir = prepared.compileCommandsDir,
-                    cppStandardFlag = prepared.desiredCppStandardFlag,
-                    packageFingerprint = prepared.packageFingerprint,
-                    toolchainId = prepared.toolchainId,
-                    sysrootProfileId = prepared.sysrootProfileId,
-                    sysrootApiLevel = prepared.sysrootApiLevel,
-                    generatedBy = GENERATED_BY_TINA,
-                )
             }
 
             prepared.compileCommandsDir.takeIf { generated }
@@ -596,13 +574,12 @@ class CompileDatabaseProvider(
         val packageFingerprint = resolvePackageFingerprint(workspaceRoot)
         val runtimeIdentity = resolveRuntimeIdentity(workspaceRoot, toolchainId)
 
+        val clangdDir = clangdDatabaseDir(compileCommandsDir, effectiveRunMode)
         val materialized = materializeCompileCommandsForLsp(
             effectiveRunMode = effectiveRunMode,
             sourceFile = sourceCompileCommandsFile,
-            targetFile = sourceCompileCommandsFile,
+            targetFile = File(clangdDir, "compile_commands.json"),
             toolchainId = runtimeIdentity.toolchainId,
-            sysrootProfileId = runtimeIdentity.sysrootProfileId,
-            sysrootApiLevel = runtimeIdentity.sysrootApiLevel,
         )
         if (!materialized) return null
 
@@ -613,9 +590,9 @@ class CompileDatabaseProvider(
             toolchainId = runtimeIdentity.toolchainId,
             sysrootProfileId = runtimeIdentity.sysrootProfileId,
             sysrootApiLevel = runtimeIdentity.sysrootApiLevel,
-            generatedBy = GENERATED_BY_EXTERNAL,
+            generatedBy = resolveExistingGeneratedBy(compileCommandsDir),
         )
-        return compileCommandsDir
+        return clangdDir
     }
 
     private fun compileCommandsUpToDate(
@@ -705,11 +682,17 @@ class CompileDatabaseProvider(
         val storedHash = metadata.getProperty(META_KEY_CONTENT_SHA256)?.trim().orEmpty()
         if (storedHash.isEmpty()) return false
         val compileCommandsFile = File(compileCommandsDir, "compile_commands.json")
-        val currentHash = runCatching {
-            sha256Hex(compileCommandsFile.readBytes())
-        }.getOrNull() ?: return false
-        return storedHash == currentHash
+        return runCatching {
+            val bytes = compileCommandsFile.readBytes()
+            if (storedHash == sha256Hex(bytes)) return@runCatching true
+            // 只改了缩进或换行时保留兜底库身份。旧版存储的是紧凑 JSON 的原始 hash。
+            val compactHash = metadata.getProperty(META_KEY_COMPACT_SHA256) ?: storedHash
+            compactHash == compactJsonHash(bytes)
+        }.getOrDefault(false)
     }
+
+    private fun compactJsonHash(bytes: ByteArray): String =
+        sha256Hex(Json.parseToJsonElement(bytes.decodeToString()).toString().toByteArray())
 
     /**
      * 复用已有数据库时只保留经过内容 hash 验证的 Tina 来源；其他情况按外部权威处理。
@@ -741,7 +724,11 @@ class CompileDatabaseProvider(
                 File(compileCommandsDir, "compile_commands.json")
                     .takeIf { it.isFile }
                     ?.let { compileCommandsFile ->
-                        setProperty(META_KEY_CONTENT_SHA256, sha256Hex(compileCommandsFile.readBytes()))
+                        val bytes = compileCommandsFile.readBytes()
+                        setProperty(META_KEY_CONTENT_SHA256, sha256Hex(bytes))
+                        if (generatedBy == GENERATED_BY_TINA) {
+                            setProperty(META_KEY_COMPACT_SHA256, compactJsonHash(bytes))
+                        }
                     }
                 setProperty(META_KEY_PACKAGE_FINGERPRINT, packageFingerprint)
                 setProperty(META_KEY_GENERATED_BY, generatedBy)
@@ -875,20 +862,24 @@ class CompileDatabaseProvider(
         return metadataApiLevel ?: DEFAULT_SYSROOT_API_LEVEL
     }
 
+    private fun clangdDatabaseDir(sourceDir: File, runMode: LinuxRunModePolicy.RunMode): File {
+        // PRoot 的项目目录已有 guest 映射。应用缓存不在其 bind 白名单内。
+        if (runMode != LinuxRunModePolicy.RunMode.NATIVE) return sourceDir
+        val key = sha256Hex(canonicalPathOrAbs(sourceDir).toByteArray())
+        return File(ProjectPaths.getCacheRoot(appContext), "clangd/$key")
+    }
+
     private fun materializeCompileCommandsForLsp(
         effectiveRunMode: LinuxRunModePolicy.RunMode,
         sourceFile: File,
         targetFile: File,
         toolchainId: String?,
-        sysrootProfileId: String? = null,
-        sysrootApiLevel: Int = DEFAULT_SYSROOT_API_LEVEL,
     ): Boolean {
         if (!sourceFile.isFile || sourceFile.length() <= 0L) return false
+        if (effectiveRunMode != LinuxRunModePolicy.RunMode.NATIVE) return sameFile(sourceFile, targetFile)
+        if (sameFile(sourceFile, targetFile)) return false
 
-        val toolchainPaths = resolveNormalizationToolchainPaths(
-            effectiveRunMode = effectiveRunMode,
-            toolchainId = toolchainId,
-        )
+        val toolchainPaths = resolveNormalizationToolchainPaths(toolchainId)
         return runCatching {
             CompileCommandsNormalizer.normalizeForClangd(
                 sourceFile = sourceFile,
@@ -910,14 +901,7 @@ class CompileDatabaseProvider(
         }
     }
 
-    private fun resolveNormalizationToolchainPaths(
-        effectiveRunMode: LinuxRunModePolicy.RunMode,
-        toolchainId: String?,
-    ): CompileCommandsNormalizer.ToolchainPaths {
-        if (effectiveRunMode != LinuxRunModePolicy.RunMode.NATIVE) {
-            return CompileCommandsNormalizer.ToolchainPaths()
-        }
-
+    private fun resolveNormalizationToolchainPaths(toolchainId: String?): CompileCommandsNormalizer.ToolchainPaths {
         val toolchainManager = AndroidNativeToolchainManager(appContext)
         val toolchainDir = toolchainManager.getInstallDir(toolchainId)
         val clangResourceDir = findClangResourceDir(toolchainDir)
@@ -926,7 +910,8 @@ class CompileDatabaseProvider(
         return CompileCommandsNormalizer.ToolchainPaths(
             clangPath = File(binDir, "clang").takeIf { it.isFile }?.absolutePath,
             clangppPath = File(binDir, "clang++").takeIf { it.isFile }?.absolutePath,
-            resourceDir = clangResourceDir
+            resourceDir = clangResourceDir,
+            sysrootDir = AndroidSysrootManager(appContext).getSysrootDir().takeIf { it.isDirectory },
         )
     }
 

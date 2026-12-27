@@ -49,8 +49,12 @@ data class DocumentSessionState(
     val scrollX: Int = 0,
     val scrollY: Int = 0,
     val hasExternalModification: Boolean = false,
-    val charsetName: String = Charsets.UTF_8.name()
-)
+    val charsetName: String = Charsets.UTF_8.name(),
+    val externalModificationDismissed: Boolean = false,
+) {
+    val shouldPromptForExternalModification: Boolean
+        get() = hasExternalModification && !externalModificationDismissed
+}
 
 enum class SaveReason {
     MANUAL,
@@ -225,6 +229,9 @@ class DocumentSession(
 
     @Volatile
     private var lastInternalWriteMarker: FileWriteMarker? = readCurrentWriteMarker()
+
+    @Volatile
+    private var dismissedExternalMarker: FileWriteMarker? = null
 
     private var externalEventVerificationJob: Job? = null
 
@@ -561,6 +568,7 @@ class DocumentSession(
                 file = newFile,
                 title = newFile.name.ifBlank { "Untitled" },
                 hasExternalModification = false,
+                externalModificationDismissed = false,
                 lastError = null
             )
         }
@@ -643,12 +651,22 @@ class DocumentSession(
             refreshState()
         }
     }
-    suspend fun save(reason: SaveReason): SaveResult {
+
+    suspend fun save(reason: SaveReason): SaveResult = saveInternal(reason, overwriteConflict = false)
+
+    suspend fun forceOverwrite(reason: SaveReason): SaveResult = saveInternal(reason, overwriteConflict = true)
+
+    private suspend fun saveInternal(reason: SaveReason, overwriteConflict: Boolean): SaveResult {
         var saveStarted = false
         return try {
             saveMutex.withLock {
-                if (_state.value.hasExternalModification || hasDiskDivergedFromLastKnownWrite()) {
-                    markExternalModification()
+                // 覆盖只对本次持锁写入生效。失败或协程取消时仍保留冲突和原磁盘基线。
+                val hasConflict = _state.value.hasExternalModification
+                val blocked = if (hasConflict) !overwriteConflict else hasDiskDivergedFromLastKnownWrite()
+                if (blocked) {
+                    if (reason != SaveReason.AUTO || !hasConflict) {
+                        markExternalModification()
+                    }
                     return@withLock SaveResult.Failure(
                         Strings.editor_conflict_message.strOr(context, file.name)
                     )
@@ -698,6 +716,7 @@ class DocumentSession(
                     cleanFingerprint = snapshot.fingerprint
                     baselineState = BaselineState.READY
                     lastInternalWriteMarker = snapshot.fileMarker
+                    dismissedExternalMarker = null
                     if (fileObserver == null) {
                         startFileWatcher()
                     }
@@ -741,6 +760,8 @@ class DocumentSession(
                             isDirty = isDirtyAfterSave,
                             isSaving = false,
                             lastSavedAt = snapshot.timestamp,
+                            hasExternalModification = false,
+                            externalModificationDismissed = false,
                             hasRecoveredDraft = false,
                             recoveryError = if (recoveryCleanupFailed) Strings.editor_recovery_discard_failed.strOr(context) else null,
                             lastError = null,
@@ -822,12 +843,14 @@ class DocumentSession(
     }
 
     internal fun markExternalModification() {
+        _state.update { it.copy(hasExternalModification = true, externalModificationDismissed = false) }
+    }
+
+    /** 取消只推迟本次提示，保留未保存缓冲区、保存保护和原磁盘基线。 */
+    fun dismissExternalModification() {
+        dismissedExternalMarker = readCurrentWriteMarker()
         _state.update { current ->
-            if (current.hasExternalModification) {
-                current
-            } else {
-                current.copy(hasExternalModification = true)
-            }
+            if (current.hasExternalModification) current.copy(externalModificationDismissed = true) else current
         }
     }
 
@@ -843,17 +866,8 @@ class DocumentSession(
             // 否则保存前的磁盘兜底比对会把确认过的版本再次判成外部修改。
             lastInternalWriteMarker = marker
         }
-        _state.update { it.copy(hasExternalModification = false) }
-    }
-
-    suspend fun forceOverwrite(reason: SaveReason): SaveResult {
-        val restoreConflictOnFailure = _state.value.hasExternalModification
-        acknowledgeExternalModification()
-        val result = save(reason)
-        if (restoreConflictOnFailure && result is SaveResult.Failure) {
-            markExternalModification()
-        }
-        return result
+        dismissedExternalMarker = null
+        _state.update { it.copy(hasExternalModification = false, externalModificationDismissed = false) }
     }
 
     suspend fun reloadFromDisk(): Boolean = saveMutex.withLock {
@@ -1010,12 +1024,15 @@ class DocumentSession(
         externalEventVerificationJob?.cancel()
         externalEventVerificationJob = coroutineScope.launch(verificationDispatcher) {
             delay(EXTERNAL_EVENT_DEBOUNCE_MS)
-            verifySuspiciousWrite()
+            saveMutex.withLock { verifySuspiciousWrite() }
         }
     }
 
     private fun verifySuspiciousWrite() {
-        val marker = readCurrentWriteMarker() ?: run {
+        val marker = readCurrentWriteMarker()
+        // 同一次替换可能延迟送达多个事件，取消后只在磁盘版本再次变化时提示。
+        if (_state.value.externalModificationDismissed && marker == dismissedExternalMarker) return
+        if (marker == null) {
             // 磁盘文件已不存在：视为外部删除。
             markExternalModification()
             return

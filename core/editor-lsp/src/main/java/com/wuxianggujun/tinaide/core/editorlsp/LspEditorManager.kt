@@ -407,19 +407,23 @@ class LspEditorManager(
                 .onFailure { e -> Timber.tag(TAG).w(e, "didSave failed for %s", file.name) }
         }
 
+        onBuildFileChanged(context, tabId, file)
+    }
+
+    /** 保存和接受外部版本共用编译配置刷新。外部重载不发送 didSave。 */
+    fun onBuildFileChanged(context: Context, tabId: String, file: File) {
         val isCmakeFile = CMakeLanguageSupport.isCMakeFile(file)
         val isCompileCommandsFile = file.name.equals("compile_commands.json", ignoreCase = true)
         val savedBinding = synchronized(stateLock) { tabBindings[tabId] }
         val isRootMakefile = isRootMakeBuildFile(file, savedBinding?.projectRootPath)
 
-        // 2. 配置文件 / compile_commands 保存 -> 刷新 compile_commands.json 并重载 clangd
         if (isCmakeFile || isRootMakefile || isCompileCommandsFile) {
             val reason = when {
                 isCompileCommandsFile -> "compile_commands"
                 isRootMakefile -> "Makefile"
                 else -> "CMake"
             }
-            Timber.tag(TAG).i("%s file saved (%s), scheduling LSP reload", reason, file.name)
+            Timber.tag(TAG).i("%s file changed (%s), scheduling LSP reload", reason, file.name)
             val cxxBinding = synchronized(stateLock) {
                 tabBindings.values.firstOrNull { binding ->
                     binding.kind == SessionKind.CXX &&

@@ -307,6 +307,22 @@ class EditorContainerStateTest {
     }
 
     @Test
+    fun dismissedConflict_staysHiddenWhenAlertFlowIsCollectedAgain() = runTest {
+        setActiveTab()
+        val file = File(context.cacheDir, "EditorContainerStateTest.kt")
+        val sessionState = MutableStateFlow(
+            DocumentSessionState("tab-1", file, file.name, hasExternalModification = true)
+        )
+        every { editorManager.getSessionState("tab-1") } returns sessionState
+        assertThat(state.getActiveEditorSessionAlertFlow()?.first()?.hasExternalModification).isTrue()
+        sessionState.value = sessionState.value.copy(externalModificationDismissed = true)
+        assertThat(state.getActiveEditorSessionAlertFlow()?.first()?.hasExternalModification).isFalse()
+        sessionState.value = sessionState.value.copy(lastError = "save blocked")
+        assertThat(state.getActiveEditorSessionAlertFlow()?.first()?.hasExternalModification).isFalse()
+        assertThat(sessionState.value.hasExternalModification).isTrue()
+    }
+
+    @Test
     fun activeTabSemanticResults_shouldExposeOutlineAndSymbolsTargets() {
         assertThat(state.getActiveDocumentSymbolsTargetResult())
             .isEqualTo(ActiveDocumentSymbolsTargetResult.NoOpenFile)
