@@ -3,6 +3,8 @@ package com.wuxianggujun.tinaide.ui
 import android.Manifest
 import android.app.Activity
 import android.app.Application
+import android.os.Build
+import android.os.Environment
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.result.ActivityResultRegistry
@@ -27,10 +29,29 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.shadows.ShadowEnvironment
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], manifest = Config.NONE, application = Application::class, qualifiers = "w320dp-h460dp-xhdpi")
+@Config(
+    sdk = [34],
+    manifest = Config.NONE,
+    application = Application::class,
+    qualifiers = "w320dp-h460dp-xhdpi",
+    shadows = [PermissionSetupScreenTest.NoAllFilesAccess::class],
+)
 class PermissionSetupScreenTest {
+    // As in core:storage tests, Robolectric 4.13 has no primary volume for this API.
+    @Implements(Environment::class)
+    class NoAllFilesAccess : ShadowEnvironment() {
+        companion object {
+            @JvmStatic
+            @Implementation(minSdk = Build.VERSION_CODES.R)
+            fun isExternalStorageManager(): Boolean = false
+        }
+    }
+
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
     private val requests = mutableListOf<Any?>()
     private var continued = false
