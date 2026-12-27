@@ -54,6 +54,30 @@ class CompileCommandsGeneratorPackageIncludeTest {
     }
 
     @Test
+    fun regeneratingSameCommands_preservesWhitespaceAndModificationTime() {
+        val dir = createTempDirectory("compile-commands-whitespace").toFile()
+        try {
+            val main = File(dir, "main.cpp").apply { writeText("int main() {}") }
+            fun generate() = CompileCommandsGenerator.generate(
+                projectPath = dir.absolutePath,
+                sysrootDir = null,
+                sourceFiles = listOf(main.absolutePath),
+                includeDirs = emptyList(),
+                outputFileOverride = File(dir, "build/compile_commands.json"),
+            )
+            val database = generate()
+            val formatted = database.readText().replace("\n  ", "\n    ") + "\n"
+            database.writeText(formatted)
+            assertThat(database.setLastModified(1_700_000_000_000L)).isTrue()
+            val before = database.lastModified()
+            assertThat(generate().readText()).isEqualTo(formatted)
+            assertThat(database.lastModified()).isEqualTo(before)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun `generate preserves string cpp standard flag`() {
         val tempDir = createTempDirectory(prefix = "compile-commands-standard-").toFile()
         try {

@@ -6,6 +6,18 @@ import org.junit.Test
 class SettingsScreenSupportTest {
 
     @Test
+    fun permissionsHaveTheirOwnScrollablePage() {
+        val resolution = resolveRouteResolution(
+            currentRoute = SettingsRoute.Permissions,
+            hasHelpContent = false,
+            hasPackagesContent = false,
+            hasAiSettingsContent = false,
+        )
+        assertThat(resolution.host).isEqualTo(SettingsScreenHost.ScrollableContent)
+        assertThat(resolution.scrollableContent).isEqualTo(SettingsScrollableContent.Permissions)
+    }
+
+    @Test
     fun resolveRouteResolution_shouldKeepDeveloperRouteOnScrollableContent() {
         val resolution = resolveRouteResolution(
             currentRoute = SettingsRoute.Developer,

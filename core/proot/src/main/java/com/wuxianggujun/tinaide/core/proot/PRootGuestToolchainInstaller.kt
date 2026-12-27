@@ -6,6 +6,7 @@ import com.wuxianggujun.tinaide.core.config.ConfigManager
 import com.wuxianggujun.tinaide.core.config.IConfigManager
 import com.wuxianggujun.tinaide.core.i18n.Strings
 import com.wuxianggujun.tinaide.core.i18n.strOr
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import timber.log.Timber
@@ -92,7 +93,18 @@ class PRootGuestToolchainInstaller(
     suspend fun install(
         config: ToolchainConfig,
         onProgress: (InstallProgress) -> Unit = {},
-    ): Result<List<String>> = runCatching {
+    ): Result<List<String>> {
+        return try {
+            prootEnvironment.withRootfsOperationLock { Result.success(installLocked(config, onProgress)) }
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (error: Exception) {
+            Timber.tag(TAG).e(error, "PRoot guest toolchain installation failed")
+            Result.failure(error)
+        }
+    }
+
+    private suspend fun installLocked(config: ToolchainConfig, onProgress: (InstallProgress) -> Unit): List<String> =
         withContext(Dispatchers.IO) {
             val environmentAvailable = prootEnvironment.isAvailable()
             logEnvironmentReadiness("install", environmentAvailable)
@@ -151,8 +163,6 @@ class PRootGuestToolchainInstaller(
                 installedPackages += resolvedPackages
             }
 
-            pathResolver.invalidateCache()
-
             check(isInstalled(config)) {
                 Strings.proot_toolchain_error_not_installed.strOr(appContext)
             }
@@ -164,9 +174,6 @@ class PRootGuestToolchainInstaller(
                 )
             }
         }
-    }.onFailure { error ->
-        Timber.tag(TAG).e(error, "PRoot guest toolchain installation failed")
-    }
 
     private fun logEnvironmentReadiness(operation: String, environmentAvailable: Boolean) {
         Timber.tag(TAG).i(
@@ -192,8 +199,11 @@ class PRootGuestToolchainInstaller(
             packageManager = packageManager,
             timeoutMs = 120_000,
         )
-        check(result.exitCode == 0) {
-            (result.stdout + result.stderr).ifBlank { "Package index update failed: $packageManager" }
+        check(result.isSuccess) {
+            if (result.timedOut) Strings.pkg_manager_error_command_timeout.strOr(appContext)
+            else Strings.lsp_toolchain_error_index_update_failed.strOr(
+                appContext, packageManager.name, result.combinedOutput.ifBlank { Strings.error_unknown.strOr(appContext) },
+            )
         }
     }
 

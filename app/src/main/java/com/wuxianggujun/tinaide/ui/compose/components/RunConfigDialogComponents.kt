@@ -28,6 +28,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -397,15 +398,11 @@ fun VariablesHelpDialog(
     )
 }
 
-/**
- * 运行配置选择器（编辑器优先：配置 + 主 Run，其余进菜单）。
- *
- * 常驻只保留配置名与运行主按钮，构建/调试/终端运行进入 Run 菜单，
- * 以适配手机窄顶栏与平板略宽布局。
- */
+// 按实际可用空间依次保留运行/停止、调试、配置下拉和配置名。
 private val RunConfigActionSize = 36.dp
 private val RunConfigDividerThickness = 1.dp
 private val RunConfigCompactSegmentMinWidth = 32.dp
+private val RunConfigNameMinWidth = 56.dp
 
 @Composable
 fun RunConfigSelector(
@@ -459,9 +456,10 @@ fun RunConfigSelector(
         val actionsWidth = RunConfigActionSize + actionSegmentWidth * (inlineActionCount - 1).toFloat()
         val inlineFits = maxWidth >= actionsWidth
         val visibleActionsWidth = if (inlineFits) actionsWidth else RunConfigActionSize
-        val showConfigSegment = maxWidth >= visibleActionsWidth + RunConfigDividerThickness + RunConfigCompactSegmentMinWidth
+        val configWidth = maxWidth - visibleActionsWidth - RunConfigDividerThickness
+        val showConfigSegment = configWidth >= RunConfigCompactSegmentMinWidth
+        val showConfigName = configWidth >= RunConfigNameMinWidth
 
-        // 配置 + Run（可选内联 Build/Debug，默认关闭以保持顶栏简洁）
         TinaOverlayPanelSurface(
             shape = MaterialTheme.shapes.small,
             containerColor = MaterialTheme.colorScheme.surfaceVariant,
@@ -488,25 +486,29 @@ fun RunConfigSelector(
                         modifier = Modifier
                             .weight(1f)
                             .height(RunConfigActionSize),
-                        contentPadding = PaddingValues(start = 8.dp, end = 2.dp),
-                        contentAlignment = Alignment.CenterStart
+                        contentPadding = if (showConfigName) PaddingValues(start = 6.dp, end = 2.dp) else PaddingValues(0.dp),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = currentConfig.displayName(),
-                                style = MaterialTheme.typography.bodySmall,
-                                maxLines = 1,
-                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false)
-                            )
+                        if (showConfigName) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(
+                                    text = currentConfig.displayName(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                                Icon(Icons.Default.ArrowDropDown, null, Modifier.size(16.dp))
+                            }
+                        } else {
                             Icon(
                                 imageVector = Icons.Default.ArrowDropDown,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
+                                contentDescription = stringResource(Strings.run_config_title),
+                                modifier = Modifier.size(20.dp).semantics { stateDescription = currentConfig.displayName() },
                             )
                         }
                     }
@@ -527,6 +529,7 @@ fun RunConfigSelector(
                     onRebuildAndRun = onRebuildAndRun,
                     onRunInTerminal = onRunInTerminal,
                     onEditConfig = onEditConfig,
+                    onShowConfigs = if (isConfigEnabled && !showConfigSegment) ({ expanded = true }) else null,
                     onBuild = onBuild,
                     onDebug = onDebug,
                     isBuildEnabled = isBuildEnabled,
@@ -720,6 +723,7 @@ internal fun RunActionButton(
     isDebugEnabled: Boolean = true,
     isRunning: Boolean = false,
     onStop: () -> Unit = {},
+    onShowConfigs: (() -> Unit)? = null,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
     val actionLabel = stringResource(if (isRunning) Strings.content_desc_stop else Strings.action_run)
@@ -764,6 +768,7 @@ internal fun RunActionButton(
             onRebuildAndRun = onRebuildAndRun,
             onRunInTerminal = onRunInTerminal,
             onEditConfig = onEditConfig,
+            onShowConfigs = onShowConfigs,
             onBuild = onBuild,
             onDebug = onDebug,
             isBuildEnabled = isBuildEnabled,
@@ -787,7 +792,8 @@ fun RunMenu(
     onDebug: (() -> Unit)? = null,
     isBuildEnabled: Boolean = true,
     isDebugEnabled: Boolean = true,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onShowConfigs: (() -> Unit)? = null,
 ) {
     TinaDropdownMenu(
         expanded = expanded,
@@ -842,6 +848,15 @@ fun RunMenu(
         TinaDropdownMenuSectionHeader {
             TinaDropdownMenuSectionTitle(
                 text = stringResource(Strings.action_more)
+            )
+        }
+        if (onShowConfigs != null) {
+            TinaDropdownMenuItem(
+                text = { Text(stringResource(Strings.run_config_title)) },
+                onClick = {
+                    onDismiss()
+                    onShowConfigs()
+                },
             )
         }
         TinaDropdownMenuItem(

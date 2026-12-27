@@ -23,6 +23,54 @@ internal object VcpkgCMakeIntegration {
         val environment: Map<String, String>,
     )
 
+    // Bionic exposes cpu_set_t only when _GNU_SOURCE precedes the first system header.
+    // OpenBLAS defines it too late. Export the requirement with the library, including
+    // when the installed tree is subsequently published to the shared dependency store.
+    private val openBlasProjectInclude = """
+        function(tina_openblas_usage_requirements)
+            foreach(lib IN LISTS OpenBLAS_LIBS)
+                target_compile_definitions("${'$'}{lib}" INTERFACE _GNU_SOURCE)
+            endforeach()
+            set(pc "${'$'}{PROJECT_BINARY_DIR}/openblas${'$'}{SUFFIX64}.pc")
+            if(EXISTS "${'$'}{pc}")
+                file(READ "${'$'}{pc}" contents)
+                if(NOT contents MATCHES "-D_GNU_SOURCE")
+                    string(REPLACE "Cflags:" "Cflags: -D_GNU_SOURCE" contents "${'$'}{contents}")
+                    file(WRITE "${'$'}{pc}" "${'$'}{contents}")
+                endif()
+            endif()
+        endfunction()
+        cmake_language(DEFER CALL tina_openblas_usage_requirements)
+    """.trimIndent() + "\n"
+
+    /** Keep the actionable error at the end of the live log, without replaying the whole install. */
+    fun failureSummary(output: String): String {
+        val cmake = mutableListOf<String>()
+        var error: String? = null
+        val tail = ArrayDeque<String>(4)
+        for (raw in output.lineSequence()) {
+            val line = raw.trim()
+            if (line.isEmpty()) continue
+            val isCMakeError = line.startsWith("CMake Error", ignoreCase = true)
+            val isCliError = line.startsWith("error:", ignoreCase = true)
+            // A subsequent configure error (e.g. missing generator) may just be a consequence.
+            if (cmake.isNotEmpty() && (isCMakeError || isCliError || line.startsWith("Call Stack ("))) break
+            if (isCMakeError || cmake.isNotEmpty()) {
+                cmake.add(line)
+                if (cmake.size == 5) break
+                continue
+            }
+            if (isCliError) error = line
+            if (tail.size == 4) tail.removeFirst()
+            tail.addLast(line)
+        }
+        return when {
+            cmake.isNotEmpty() -> cmake.joinToString("\n").take(1500)
+            error != null -> error.take(1500)
+            else -> tail.joinToString("\n").takeLast(1500)
+        }
+    }
+
     fun prepare(
         projectDir: File,
         buildDir: File,
@@ -66,7 +114,9 @@ internal object VcpkgCMakeIntegration {
                 val key = argument.removePrefix("-D").substringBefore('=').substringBefore(':')
                 if (!key.matches(Regex("[A-Za-z0-9_]+"))) throw VcpkgException(Strings.vcpkg_conflicting_arguments)
                 val type = if (key in setOf("CMAKE_C_COMPILER", "CMAKE_CXX_COMPILER", "CMAKE_ASM_COMPILER", "CMAKE_AR", "CMAKE_RANLIB")) "FILEPATH" else "STRING"
-                appendLine("set($key ${quote(argument.substringAfter('='))} CACHE $type \"\" FORCE)")
+                // A port may need executable probes instead of the launcher's static try_compile default.
+                val force = if (key == "CMAKE_TRY_COMPILE_TARGET_TYPE") "" else " FORCE"
+                appendLine("set($key ${quote(argument.substringAfter('='))} CACHE $type \"\"$force)")
             }
         }
         // The triplet embeds its chainload path in the package ABI. Market and Run must
@@ -86,12 +136,25 @@ internal object VcpkgCMakeIntegration {
             if (!File(projectDir, "vcpkg.json").isFile) throw VcpkgException(Strings.vcpkg_manifest_required)
             val executable = File(root, "vcpkg")
             validateExecutable(executable, androidAbi)
+            val openBlasInclude = File(integrationDir, "openblas-project.cmake")
+            writeIfChanged(openBlasInclude, openBlasProjectInclude)
             writeIfChanged(File(integrationDir, "$triplet.cmake"), buildString {
                 appendLine("set(VCPKG_TARGET_ARCHITECTURE ${if (androidAbi == "arm64-v8a") "arm64" else "x64"})")
                 appendLine("set(VCPKG_CMAKE_SYSTEM_NAME Android)")
                 appendLine("set(VCPKG_CRT_LINKAGE static)")
                 appendLine("set(VCPKG_LIBRARY_LINKAGE static)")
                 appendLine("set(VCPKG_CHAINLOAD_TOOLCHAIN_FILE ${quote(nativeToolchain.absolutePath)})")
+                // The native OpenBLAS port must build, run and package both getarch probes.
+                // CMAKE_SYSTEM_NAME otherwise makes CMake treat even a native build as cross.
+                // This triplet is always passed as both --triplet and --host-triplet. vcpkg
+                // initializes HOST_TRIPLET only after including it.
+                appendLine("if(PORT STREQUAL \"openblas\")")
+                appendLine("    list(APPEND VCPKG_HASH_ADDITIONAL_FILES ${quote(openBlasInclude.absolutePath)})")
+                appendLine("    list(APPEND VCPKG_CMAKE_CONFIGURE_OPTIONS")
+                appendLine("        -DCMAKE_CROSSCOMPILING:BOOL=OFF")
+                appendLine("        -DCMAKE_TRY_COMPILE_TARGET_TYPE:STRING=EXECUTABLE")
+                appendLine("        ${quote("-DCMAKE_PROJECT_OpenBLAS_INCLUDE:FILEPATH=${openBlasInclude.invariantSeparatorsPath}")})")
+                appendLine("endif()")
                 // Per-command TMPDIR and launcher state must not invalidate every cached package ABI.
                 appendLine("set(VCPKG_ENV_PASSTHROUGH_UNTRACKED PATH LD_LIBRARY_PATH LD_PRELOAD TMPDIR HOME " +
                     "GIT_EXEC_PATH GIT_SSL_CAINFO CURL_CA_BUNDLE SSL_CERT_FILE http_proxy https_proxy HTTP_PROXY HTTPS_PROXY " +

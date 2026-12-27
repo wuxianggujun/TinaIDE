@@ -49,7 +49,6 @@ import com.wuxianggujun.tinaide.core.i18n.Strings
 import com.wuxianggujun.tinaide.core.i18n.str
 import com.wuxianggujun.tinaide.core.i18n.strOr
 import com.wuxianggujun.tinaide.editor.io.FileCharsetDetector
-import com.wuxianggujun.tinaide.editor.session.SaveResult
 import com.wuxianggujun.tinaide.ui.compose.components.editor.ContentType
 import com.wuxianggujun.tinaide.ui.compose.components.editor.EditorTabBar
 import com.wuxianggujun.tinaide.ui.compose.components.editor.EditorTabState
@@ -93,12 +92,6 @@ fun EditorContainer(
     val snackbarHostState = remember { SnackbarHostState() }
     val latestOnOpenPluginLspDependencySettings by rememberUpdatedState(onOpenPluginLspDependencySettings)
 
-    // 外部文件修改对话框状态
-    var showExternalModificationDialog by remember { mutableStateOf(false) }
-    var conflictTabId by remember { mutableStateOf<String?>(null) }
-    var conflictFile by remember { mutableStateOf<java.io.File?>(null) }
-    val shownSessionErrors = remember { mutableMapOf<String, String>() }
-    val shownRecoveries = remember { mutableSetOf<String>() }
     val openErrorMessage = state.lastOpenError
 
     LaunchedEffect(openErrorMessage) {
@@ -128,82 +121,19 @@ fun EditorContainer(
     }
 
     // 监听外部文件修改
-    val activeEditorSessionAlertFlow = state.getActiveEditorSessionAlertFlow()
-    LaunchedEffect(activeEditorSessionAlertFlow) {
-        val sessionAlertFlow = activeEditorSessionAlertFlow ?: return@LaunchedEffect
-        sessionAlertFlow.collect { sessionAlert ->
-            if (sessionAlert.hasRecoveredDraft && shownRecoveries.add(sessionAlert.tabId)) {
-                scope.launch {
-                    snackbarHostState.showSnackbar(Strings.editor_recovery_restored.strOr(context), withDismissAction = true)
-                }
-            }
-            if (sessionAlert.hasExternalModification && !showExternalModificationDialog) {
-                conflictTabId = sessionAlert.tabId
-                conflictFile = sessionAlert.file
-                showExternalModificationDialog = true
-            }
-            val latestError = sessionAlert.lastError
-            if (latestError == null) {
-                shownSessionErrors.remove(sessionAlert.tabId)
-            } else if (shownSessionErrors[sessionAlert.tabId] != latestError) {
-                shownSessionErrors[sessionAlert.tabId] = latestError
-                scope.launch {
-                    snackbarHostState.showSnackbar(
-                        message = latestError,
-                        withDismissAction = true
-                    )
-                }
-            }
-        }
+    val alertTab = state.tabs.getOrNull(state.activeTabIndex)
+    val alertSession = alertTab?.let { editorManager.getSessionState(it.id) }
+    // map/distinctUntilChanged 每次调用都会创建新 Flow。只在切换会话时重新订阅。
+    val activeEditorSessionAlertFlow = remember(state, alertSession, alertTab?.id, alertTab?.file) {
+        state.getActiveEditorSessionAlertFlow()
     }
-
-    // 显示外部修改对话框
-    if (showExternalModificationDialog && conflictFile != null && conflictTabId != null) {
-        ExternalModificationDialog(
-            file = conflictFile!!,
-            onReload = {
-                val tabId = conflictTabId!!
-                scope.launch {
-                    val success = editorManager.reloadFromDisk(tabId)
-                    if (success) {
-                        showExternalModificationDialog = false
-                        conflictTabId = null
-                        conflictFile = null
-                        snackbarHostState.showSnackbar(
-                            Strings.editor_reload_success.strOr(context)
-                        )
-                    } else {
-                        snackbarHostState.showSnackbar(
-                            Strings.editor_reload_failed.strOr(context)
-                        )
-                    }
-                }
-            },
-            onKeepMine = {
-                val tabId = conflictTabId!!
-                scope.launch {
-                    when (val result = editorManager.forceOverwrite(tabId)) {
-                        is SaveResult.Success,
-                        SaveResult.NoOp -> {
-                            showExternalModificationDialog = false
-                            conflictTabId = null
-                            conflictFile = null
-                            snackbarHostState.showSnackbar(Strings.toast_saved.strOr(context))
-                        }
-
-                        is SaveResult.Failure -> {
-                            snackbarHostState.showSnackbar(
-                                Strings.toast_save_failed.strOr(context, result.message)
-                            )
-                        }
-                    }
-                }
-            },
-            onDismiss = {
-                showExternalModificationDialog = false
-            }
-        )
-    }
+    EditorSessionAlerts(
+        alerts = activeEditorSessionAlertFlow,
+        editorManager = editorManager,
+        snackbarHostState = snackbarHostState,
+        onSaved = { tabId, file -> state.notifyFileSaved(tabId, file) },
+        onReloaded = state::notifyFileReloaded,
+    )
 
     // 未保存文件对话框
     state.pendingCloseTab?.let { tab ->

@@ -21,9 +21,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -955,24 +952,19 @@ fun TinaCodeEditorPage(
 
     val executionSource by debugViewModel.executionSource.collectAsStateWithLifecycle()
     val executionLine = executionSource?.takeIf { it.file == tab.file }?.line
+    DebugExecutionLineHighlight(editorState, executionLine)
+    if (executionLine != null) {
+        val locals by debugViewModel.variables.collectAsStateWithLifecycle()
+        val topFrame by debugViewModel.topFrame.collectAsStateWithLifecycle()
+        val refresh by debugViewModel.refreshStatus.collectAsStateWithLifecycle()
+        if (topFrame && refresh == com.wuxianggujun.tinaide.core.debug.DebugRefreshStatus.IDLE) {
+            DebugLineValues(editorState, executionLine, locals)
+        }
+    }
     Box(modifier = modifier.fillMaxSize()) {
         TinaEditor(
             state = editorState,
-            modifier = Modifier.fillMaxSize().drawWithContent {
-                drawContent()
-                val line = executionLine ?: return@drawWithContent
-                if (line !in 0 until buffer.lineCount) return@drawWithContent
-                val top = editorState.lineTopInViewport(line)
-                if (top >= size.height || editorState.lineFromViewportY(top + 1f) != line) return@drawWithContent
-                val bottom = if (line + 1 < buffer.lineCount) editorState.lineTopInViewport(line + 1)
-                    else top + editorState.lineHeightPx
-                val start = top.coerceAtLeast(0f)
-                val height = bottom.coerceAtMost(size.height) - start
-                if (height <= 0f) return@drawWithContent
-                val accent = editorState.colorScheme.diagnosticWarning
-                drawRect(accent.copy(alpha = 0.18f), Offset(0f, start), Size(size.width, height))
-                drawRect(accent, Offset(0f, start), Size(3.dp.toPx(), height))
-            },
+            modifier = Modifier.fillMaxSize(),
             onPerformanceSnapshotReaderChanged = updatePerformanceSnapshotReader,
             onExternalEditPreparerChanged = updateExternalEditPreparer,
             onToggleLineComment = {

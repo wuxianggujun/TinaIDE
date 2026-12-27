@@ -500,6 +500,101 @@ class DocumentSessionTest {
     }
 
     @Test
+    fun cancelConflict_keepsEditsBlocksAutoSaveAndPromptsAgainOnManualSave() = runTest {
+        val file = File.createTempFile("compile_commands", ".json").apply { writeText("[]") }
+        val session = createSession(file, this)
+        val binding = FakeEditorBinding("[]", false, false)
+        try {
+            session.attachEditor(binding)
+            session.markEditorSnapshotClean()
+            binding.setText("[\n]\n")
+            session.notifyEditorContentChanged(canUndo = true, canRedo = false)
+            file.writeText("[{}]")
+            session.handleFileEvent(FileObserver.CLOSE_WRITE, file.name)
+            advancePastExternalEventDebounce()
+            assertThat(session.state.value.shouldPromptForExternalModification).isTrue()
+
+            session.dismissExternalModification()
+            session.handleFileEvent(FileObserver.MOVED_TO, file.name)
+            advancePastExternalEventDebounce()
+            assertThat(session.save(SaveReason.AUTO)).isInstanceOf(SaveResult.Failure::class.java)
+            assertThat(session.state.value.shouldPromptForExternalModification).isFalse()
+            assertThat(session.state.value.hasExternalModification).isTrue()
+            assertThat(session.state.value.isDirty).isTrue()
+            assertThat(binding.readText()).isEqualTo("[\n]\n")
+            assertThat(session.save(SaveReason.MANUAL)).isInstanceOf(SaveResult.Failure::class.java)
+            assertThat(session.state.value.shouldPromptForExternalModification).isTrue()
+            assertThat(file.readText()).isEqualTo("[{}]")
+
+            assertThat(session.forceOverwrite(SaveReason.MANUAL)).isInstanceOf(SaveResult.Success::class.java)
+            assertThat(file.readText()).isEqualTo("[\n]\n")
+            assertThat(session.state.value.hasExternalModification).isFalse()
+        } finally {
+            session.stopFileWatcher()
+            file.delete()
+        }
+    }
+
+    @Test
+    fun cancelledOverwrite_keepsConflictAndBlocksAutoSave() = runTest {
+        val file = File.createTempFile("document-cancel", ".txt").apply { writeText("old") }
+        val session = createSession(file, this)
+        val editor = FakeEditorBinding("old", false, false)
+        var cancelRead = false
+        val binding = object : DocumentSession.EditorBinding by editor {
+            override fun readSnapshot(): DocumentSession.EditorContentSnapshot {
+                if (cancelRead) throw kotlinx.coroutines.CancellationException("cancelled overwrite")
+                return editor.readSnapshot()
+            }
+        }
+        try {
+            session.attachEditor(binding)
+            session.markEditorSnapshotClean()
+            editor.setText("mine")
+            session.notifyEditorContentChanged(canUndo = true, canRedo = false)
+            file.writeText("external")
+            session.markExternalModification()
+            cancelRead = true
+            val error = runCatching { session.forceOverwrite(SaveReason.MANUAL) }.exceptionOrNull()
+            assertThat(error).isInstanceOf(kotlinx.coroutines.CancellationException::class.java)
+            cancelRead = false
+            assertThat(session.state.value.shouldPromptForExternalModification).isTrue()
+            assertThat(session.state.value.isSaving).isFalse()
+            assertThat(session.save(SaveReason.AUTO)).isInstanceOf(SaveResult.Failure::class.java)
+            assertThat(file.readText()).isEqualTo("external")
+            assertThat(session.forceOverwrite(SaveReason.MANUAL)).isInstanceOf(SaveResult.Success::class.java)
+            assertThat(file.readText()).isEqualTo("mine")
+        } finally {
+            session.stopFileWatcher()
+            file.delete()
+        }
+    }
+
+    @Test
+    fun cancelConflict_allowsPromptForNextExternalVersionAndReload() = runTest {
+        val file = File.createTempFile("document-deferred", ".txt").apply { writeText("old") }
+        val session = createSession(file, this)
+        val binding = FakeEditorBinding("old", false, false)
+        try {
+            session.attachEditor(binding)
+            session.markEditorSnapshotClean()
+            file.writeText("external")
+            session.markExternalModification()
+            session.dismissExternalModification()
+            file.writeText("external updated")
+            session.handleFileEvent(FileObserver.CLOSE_WRITE, file.name)
+            advancePastExternalEventDebounce()
+            assertThat(session.state.value.shouldPromptForExternalModification).isTrue()
+            assertThat(session.reloadFromDisk()).isTrue()
+            assertThat(binding.readText()).isEqualTo("external updated")
+            assertThat(session.state.value.hasExternalModification).isFalse()
+        } finally {
+            session.stopFileWatcher()
+            file.delete()
+        }
+    }
+
+    @Test
     fun save_shouldProtectExternalChangesUntilForceOverwrite() = runTest {
         val file = Files.createTempFile("document-session-conflict", ".txt").toFile()
         file.writeText("old")

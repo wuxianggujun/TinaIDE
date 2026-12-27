@@ -38,7 +38,7 @@ internal class EditorDocumentSessionCoordinator(
                 ActiveEditorSessionAlertState(
                     tabId = activeTab.id,
                     file = activeTab.file,
-                    hasExternalModification = docState.hasExternalModification,
+                    hasExternalModification = docState.shouldPromptForExternalModification,
                     hasRecoveredDraft = docState.hasRecoveredDraft,
                     lastError = (docState.recoveryError ?: docState.lastError)
                         ?.trim()

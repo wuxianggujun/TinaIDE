@@ -14,8 +14,9 @@ internal class LldbPromptDecoder(var prompt: String = "(lldb) ") {
             remaining = remaining.substring(index + prompt.length)
             ready()
         }
+        // Command echoes may include long environment values. Compare in place without allocating prefixes.
         val prefixLength = (minOf(prompt.length - 1, remaining.length) downTo 1)
-            .firstOrNull { remaining.endsWith(prompt.take(it)) } ?: 0
+            .firstOrNull { remaining.regionMatches(remaining.length - it, prompt, 0, it) } ?: 0
         if (remaining.length > prefixLength) text(remaining.dropLast(prefixLength))
         carry = remaining.takeLast(prefixLength)
     }

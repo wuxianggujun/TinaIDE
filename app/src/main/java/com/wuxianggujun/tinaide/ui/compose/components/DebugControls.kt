@@ -2,8 +2,10 @@ package com.wuxianggujun.tinaide.ui.compose.components
 
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -56,9 +58,8 @@ fun DebugBar(
     ) {
         Row(
             modifier = Modifier
-                .horizontalScroll(scrollState)
+                .fillMaxWidth()
                 .padding(horizontal = 8.dp, vertical = 2.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             DebugIconButton(
@@ -87,33 +88,44 @@ fun DebugBar(
                 }
             )
 
-            DebugIconButton(
-                onClick = onStepOver,
-                enabled = canStep,
-                imageVector = Icons.Default.SkipNext,
-                contentDescription = stringResource(Strings.content_desc_step_over)
-            )
+            Box(modifier = Modifier.weight(1f)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(scrollState)
+                        .padding(horizontal = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    DebugIconButton(
+                        onClick = onStepOver,
+                        enabled = canStep,
+                        imageVector = Icons.Default.SkipNext,
+                        contentDescription = stringResource(Strings.content_desc_step_over)
+                    )
 
-            DebugIconButton(
-                onClick = onStepInto,
-                enabled = canStep,
-                imageVector = Icons.Default.ArrowDownward,
-                contentDescription = stringResource(Strings.content_desc_step_into)
-            )
+                    DebugIconButton(
+                        onClick = onStepInto,
+                        enabled = canStep,
+                        imageVector = Icons.Default.ArrowDownward,
+                        contentDescription = stringResource(Strings.content_desc_step_into)
+                    )
 
-            DebugIconButton(
-                onClick = onStepOut,
-                enabled = canStep,
-                imageVector = Icons.Default.ArrowUpward,
-                contentDescription = stringResource(Strings.content_desc_step_out)
-            )
+                    DebugIconButton(
+                        onClick = onStepOut,
+                        enabled = canStep,
+                        imageVector = Icons.Default.ArrowUpward,
+                        contentDescription = stringResource(Strings.content_desc_step_out)
+                    )
 
-            DebugIconButton(
-                onClick = onRunToCursor,
-                enabled = canStep && canRunToCursor,
-                imageVector = Icons.Default.GpsFixed,
-                contentDescription = stringResource(Strings.content_desc_run_to_cursor)
-            )
+                    DebugIconButton(
+                        onClick = onRunToCursor,
+                        enabled = canStep && canRunToCursor,
+                        imageVector = Icons.Default.GpsFixed,
+                        contentDescription = stringResource(Strings.content_desc_run_to_cursor)
+                    )
+                }
+            }
 
             DebugIconButton(
                 onClick = onStop,

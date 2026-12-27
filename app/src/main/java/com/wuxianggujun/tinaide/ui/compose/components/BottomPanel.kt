@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.wuxianggujun.tinaide.core.config.DebugToolbarPosition
 import com.wuxianggujun.tinaide.core.config.Prefs
+import com.wuxianggujun.tinaide.core.debug.DebugRefreshStatus
 import com.wuxianggujun.tinaide.core.debug.DebugState
 import com.wuxianggujun.tinaide.core.debug.SourceLocation
 import com.wuxianggujun.tinaide.core.editor.IBookmarkRepository
@@ -123,7 +124,7 @@ fun BottomPanel(
         diagnosticsEnabled = diagnosticsSettings.diagnosticsEnabled,
         activeTabSupportsEditorPerformancePanel = activeTabHasCodeEditor
     )
-    val debugStatus = debugViewModel.debugStatus.collectAsStateWithLifecycleWhen(showDebugBarInBottom)
+    val debugStatus = debugViewModel.debugStatus.collectAsStateWithLifecycleWhen(isActive)
     val breakpointListVisible = isActive || selectedBottomTab == BottomPanelTab.BREAKPOINTS
     val breakpoints = debugViewModel.breakpoints.collectAsStateWithLifecycleWhen(breakpointListVisible)
     val breakpointPersistenceEnabled = debugViewModel.breakpointPersistenceEnabled
@@ -133,7 +134,11 @@ fun BottomPanel(
     val canPauseForBreakpointSync = debugViewModel.canPause.collectAsStateWithLifecycleWhen(breakpointListVisible)
     val variables = debugViewModel.variables.collectAsStateWithLifecycleWhen(isActive)
     val callStack = debugViewModel.callStack.collectAsStateWithLifecycleWhen(isActive)
-    val endedSession by debugViewModel.endedSession.collectAsStateWithLifecycle()
+    val refreshStatus = debugViewModel.refreshStatus.collectAsStateWithLifecycleWhen(isActive)
+    val evaluating = debugViewModel.evaluating.collectAsStateWithLifecycleWhen(isActive)
+    val pauseRequestTimedOut = debugViewModel.pauseRequestTimedOut.collectAsStateWithLifecycleWhen(isActive)
+    val terminated by debugViewModel.endedSession.collectAsStateWithLifecycle()
+    val endedSession = terminated?.sessionId
     val pause by debugViewModel.pause.collectAsStateWithLifecycle()
     val executionSource by debugViewModel.executionSource.collectAsStateWithLifecycle()
     var navigation by remember { mutableStateOf<Job?>(null) }
@@ -141,7 +146,10 @@ fun BottomPanel(
     LaunchedEffect(pause, executionSource) {
         val stopped = pause ?: return@LaunchedEffect
         val source = executionSource ?: return@LaunchedEffect
-        if (debugViewModel.isCurrentPause(stopped) && inspectedPause !== stopped) {
+        val inspected = inspectedPause
+        if (debugViewModel.isCurrentPause(stopped) &&
+            (inspected == null || !inspected.hasSameThreadAs(stopped))
+        ) {
             editorContainerState.openFileAndGoToPosition(source.file, source.line, source.column)
         }
     }
@@ -174,9 +182,10 @@ fun BottomPanel(
     val pluginState by pluginManager.pluginStateFlow.collectAsStateWithLifecycle()
     val pluginPanelContents by PluginPanelContentStore.contents.collectAsStateWithLifecycle()
 
-    // 变量详情对话框状态
-    var showVariableDetailDialog by remember { mutableStateOf(false) }
-    var selectedVariableForDetail by remember { mutableStateOf<DebugVariable?>(null) }
+    // Keep the selection during a locals refresh, never across stops, threads or frames.
+    var selectedVariableForDetail by remember(pause?.sessionId, pause?.stopId, pause?.threadId, pause?.frameId) {
+        mutableStateOf<VariableRow?>(null)
+    }
     var showCxxCompileContextDialog by rememberSaveable { mutableStateOf(false) }
 
     // 默认底栏：问题 / 构建；命令打开的次级 Tab 临时并入可见列表
@@ -281,10 +290,19 @@ fun BottomPanel(
                         // 调试模式：全屏接管，显示水平标签页布局
                         if (isActive) {
                             DebugContentWithHorizontalTabs(
+                                debugStatus = debugStatus,
                                 breakpoints = breakpoints,
                                 variables = if (pause == null) emptyList() else variables,
                                 callStack = if (pause == null) emptyList() else callStack,
                                 console = console,
+                                inputSession = debugViewModel.inputSession.collectAsStateWithLifecycle().value,
+                                onInput = debugViewModel::sendInput,
+                                evaluatingExpression = evaluating,
+                                onEvaluateExpression = { expression, frame -> debugViewModel.evaluate(expression, frame) },
+                                onRestart = debugViewModel::restartDebugSession,
+                                runtimeBreakpoints = debugViewModel.runtimeBreakpoints.collectAsStateWithLifecycle().value,
+                                onCppThrow = debugViewModel::setCppThrow,
+                                onRemoveWriteWatch = debugViewModel::removeWriteWatch,
                                 pause = pause,
                                 watches = debugViewModel.watches.collectAsStateWithLifecycle().value,
                                 onAddWatch = debugViewModel::addWatch,
@@ -300,10 +318,9 @@ fun BottomPanel(
                                 breakpointSyncPending = breakpointSyncPending,
                                 canPauseForBreakpointSync = canPauseForBreakpointSync,
                                 onPauseForBreakpointSync = debugViewModel::pauseAndSyncBreakpoints,
-                                onVariableClick = { variable ->
-                                    selectedVariableForDetail = variable
-                                    showVariableDetailDialog = true
-                                },
+                                onVariableClick = { selectedVariableForDetail = it },
+                                onArrayPage = debugViewModel::requestArrayPage,
+                                onSelectThread = debugViewModel::selectThread,
                                 onStackFrameClick = { frame ->
                                     pause?.let { stopped ->
                                         inspectedPause = stopped
@@ -311,6 +328,11 @@ fun BottomPanel(
                                         navigateToSource(SourceLocation(frame.file, frame.line, frame.column), stopped)
                                     }
                                 },
+                                pauseRequestTimedOut = pauseRequestTimedOut,
+                                refreshStatus = refreshStatus,
+                                onRetryPause = debugViewModel::pauseExecution,
+                                onRetryRefresh = debugViewModel::retryPausedRefresh,
+                                onStopSession = debugViewModel::stopSession,
                                 onClearConsole = { debugViewModel.clearConsole() },
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -360,8 +382,13 @@ fun BottomPanel(
                                         bottomPanelViewModel.runOutput, Strings.run_output_empty,
                                         Strings.run_output_clipboard_label, bottomPanelViewModel::clearRunOutput,
                                     )
-                                    BottomPanelTab.DEBUG_CONSOLE -> OutputLogPanel(
-                                        console, Strings.debug_empty_console, Strings.bottom_panel_debug_console,
+                                    BottomPanelTab.DEBUG_CONSOLE -> DebugConsole(
+                                        console = console,
+                                        faultStack = terminated?.faultStack,
+                                        onStackFrameClick = { frame ->
+                                            navigateToSource(SourceLocation(frame.file, frame.line, frame.column))
+                                        },
+                                        onRestart = debugViewModel::restartDebugSession,
                                         onClear = {
                                             debugViewModel.clearConsole()
                                             bottomPanelViewModel.setSelectedTab(BottomPanelTab.BUILD_LOG)
@@ -437,13 +464,21 @@ fun BottomPanel(
     }
 
     // 变量详情对话框
-    if (showVariableDetailDialog && selectedVariableForDetail != null) {
+    val detailVariable = selectedVariableForDetail?.resolve(variables)
+    if (selectedVariableForDetail != null && detailVariable == null) {
+        // A failed page reload may take the array back to its preview. Do not reopen a stale dialog later.
+        LaunchedEffect(selectedVariableForDetail) { selectedVariableForDetail = null }
+    }
+    detailVariable?.let { variable ->
+        val frame = pause ?: return@let
         DebugVariableDetailDialog(
-            variable = selectedVariableForDetail!!,
-            onDismiss = {
-                showVariableDetailDialog = false
-                selectedVariableForDetail = null
-            }
+            variable = variable,
+            evaluationEnabled = refreshStatus == DebugRefreshStatus.IDLE,
+            evaluating = evaluating,
+            onEvaluate = { expression, onResult -> debugViewModel.evaluate(expression, frame, onResult) },
+            onWatchWrites = debugViewModel::watchWrites,
+            onAddWatch = debugViewModel::addWatch,
+            onDismiss = { selectedVariableForDetail = null },
         )
     }
 

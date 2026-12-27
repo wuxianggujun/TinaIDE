@@ -17,7 +17,7 @@ The workspace normally contains:
 - an editor with multiple tabs;
 - default bottom tabs for Diagnostics and Build Log; Outline, Symbols, Bookmarks, and Git are available on demand from the overflow menu or commands.
 
-Choose **Settings → Appearance → Tablet sidebar position** to move the tree. The menu button toggles it. **Debug** sits to the right of **Run** in wide windows. Long-press **Run** in compact windows. Tap a line number to toggle a breakpoint and see [Debugging](debug-guide.md) for inspecting variables. Interactive terminal programs open a separate screen.
+Choose **Settings → Appearance → Tablet sidebar position** to move the tree. The menu button toggles it. The toolbar groups **Undo**, **Redo**, and **Save** together. Tap **Debug** next to **Run**. If the toolbar has too little space for **Debug** or the configuration picker, long-press **Run** to reach them. Tap a line number to toggle a breakpoint and see [Debugging](debug-guide.md) for inspecting variables. Interactive terminal programs open a separate screen.
 
 ## Back and temporary panels
 

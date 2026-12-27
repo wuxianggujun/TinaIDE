@@ -868,7 +868,10 @@ class CompileProjectUseCase(
             sysrootProfileId = descriptor.artifact.fingerprint.sysrootProfileId,
             sysrootApiLevel = descriptor.artifact.fingerprint.sysrootApiLevel,
         )
-        val resolvedLaunchEnvironment = resolveLaunchEnvironment(
+        // Guest ELF files must not inherit Android sysroot or native runtime library paths.
+        val resolvedLaunchEnvironment = if (runMode == LinuxRunModePolicy.RunMode.PROOT) {
+            LaunchEnvironment.sanitized(launchEnvironment)
+        } else resolveLaunchEnvironment(
             projectRoot = projectRoot,
             launchEnvironment = launchEnvironment,
             nativeRuntimeIdentity = nativeRuntimeIdentity,
@@ -878,6 +881,8 @@ class CompileProjectUseCase(
             resolvedLaunchEnvironment + (RUNTIME_ASSET_DIR_ENV to
                 resolveRuntimeAssetDirectory(projectRoot, config.runtimeAssetDirectory, buildContext).absolutePath)
         } else resolvedLaunchEnvironment
+        fun workingDirectory(fallback: String) = config.getAbsoluteWorkDir(projectRoot.absolutePath, buildContext)
+            .ifBlank { fallback }
         return when (descriptor) {
             is LaunchDescriptor.Sdl -> LaunchSpec.Sdl(
                 libraryPath = descriptor.libraryPath,
@@ -893,15 +898,14 @@ class CompileProjectUseCase(
             )
             is LaunchDescriptor.Debug -> LaunchSpec.Debug(
                 programPath = descriptor.programPath,
-                workingDirectory = descriptor.workingDir,
+                workingDirectory = workingDirectory(descriptor.workingDir),
                 arguments = config.getArgsList(buildContext),
                 environment = resolvedLaunchEnvironment,
                 backend = if (runMode == LinuxRunModePolicy.RunMode.NATIVE) TerminalBackend.HOST else TerminalBackend.PROOT,
                 toolchainId = descriptor.artifact.fingerprint.toolchainId,
             )
             is LaunchDescriptor.Terminal -> {
-                val workingDir = config.getAbsoluteWorkDir(projectRoot.absolutePath, buildContext)
-                    .ifBlank { descriptor.workingDir.absolutePath }
+                val workingDir = workingDirectory(descriptor.workingDir.absolutePath)
                 val args = config.getArgsList(buildContext).ifEmpty { descriptor.args }
                 val backend = when (runMode) {
                     LinuxRunModePolicy.RunMode.NATIVE -> TerminalBackend.HOST

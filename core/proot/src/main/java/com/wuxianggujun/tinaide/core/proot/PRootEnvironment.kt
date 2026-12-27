@@ -3,12 +3,21 @@ package com.wuxianggujun.tinaide.core.proot
 import android.content.Context
 import com.wuxianggujun.tinaide.core.compile.CompilerType
 import com.wuxianggujun.tinaide.core.config.IConfigManager
+import com.wuxianggujun.tinaide.core.i18n.Strings
+import com.wuxianggujun.tinaide.core.i18n.strOr
 import com.wuxianggujun.tinaide.core.linux.LinuxEnvironment
 import com.wuxianggujun.tinaide.core.linux.LinuxExecutionResult
 import com.wuxianggujun.tinaide.core.linux.LinuxInteractiveProcess
 import com.wuxianggujun.tinaide.core.linuxdesktop.UbuntuDesktopProvisioner
+import kotlin.io.path.ExperimentalPathApi
+import kotlin.io.path.deleteRecursively
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+
+/** Serializes rootfs mutations when the selected environment is PRoot. */
+suspend fun <T> LinuxEnvironment.withRootfsOperationLock(block: suspend () -> T): T =
+    if (this is PRootEnvironment) withRootfsOperationLock(block) else block()
 
 /**
  * PRoot 运行时入口。
@@ -40,9 +49,6 @@ class PRootEnvironment(
     @Volatile
     private var cachedPRootManager: PRootManager? = null
 
-    @Volatile
-    private var cachedPRootRootfsPath: String? = null
-
     private val desktopProvisioner: UbuntuDesktopProvisioner by lazy {
         UbuntuDesktopProvisioner(this)
     }
@@ -50,19 +56,18 @@ class PRootEnvironment(
     fun getPRootManager(): PRootManager {
         val currentRootfsPath = requireUbuntuProfile().rootfsPath
         val cached = cachedPRootManager
-        if (cached != null && cachedPRootRootfsPath == currentRootfsPath) {
+        if (cached != null && cached.rootfsPath == currentRootfsPath) {
             return cached
         }
 
         return synchronized(this) {
             val synchronizedPath = requireUbuntuProfile().rootfsPath
             val synchronizedCached = cachedPRootManager
-            if (synchronizedCached != null && cachedPRootRootfsPath == synchronizedPath) {
+            if (synchronizedCached != null && synchronizedCached.rootfsPath == synchronizedPath) {
                 synchronizedCached
             } else {
                 PRootManager(this.context, synchronizedPath).also { manager ->
                     cachedPRootManager = manager
-                    cachedPRootRootfsPath = synchronizedPath
                 }
             }
         }
@@ -70,11 +75,19 @@ class PRootEnvironment(
 
     fun getActiveGuestPackageManager(): RootfsPackageManager = requireUbuntuProfile().packageManager
 
+    suspend fun <T> withRootfsOperationLock(block: suspend () -> T): T =
+        SelfHostedLinuxDistroRuntime.withRuntimeOperationLock(
+            SelfHostedLinuxDistroRuntime.defaultRuntimeDir(context),
+            block,
+        )
+
     suspend fun inspectUbuntuDesktop(): UbuntuDesktopProvisioner.Status = desktopProvisioner.inspect()
 
     suspend fun installUbuntuDesktop(
         progress: (UbuntuDesktopProvisioner.Progress) -> Unit = {},
-    ): Result<UbuntuDesktopProvisioner.InstallResult> = desktopProvisioner.install(progress)
+    ): Result<UbuntuDesktopProvisioner.InstallResult> = withRootfsOperationLock {
+        desktopProvisioner.install(progress)
+    }
 
     // 不在这里提供 startUbuntuDesktop：桌面会话必须由 `:x11` 进程 spawn
     // （init-proot.sh 带 --kill-on-exit，谁 spawn 谁决定 XFCE 的生死）。
@@ -92,16 +105,23 @@ class PRootEnvironment(
             progress(installProgress.progress)
         }.map { }
 
+    @OptIn(ExperimentalPathApi::class)
     suspend fun clean(): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching {
-            rootfsProfileStore.listProfiles()
-                .filter { profile -> profile.sourceType == RootfsSourceType.LINUX_DISTRO }
-                .forEach { profile -> rootfsProfileStore.deleteProfile(profile.id) }
-            SelfHostedLinuxDistroRuntime.defaultRuntimeDir(context).deleteRecursively()
-            synchronized(this@PRootEnvironment) {
-                cachedPRootManager = null
-                cachedPRootRootfsPath = null
+        try {
+            withRootfsOperationLock {
+                rootfsProfileStore.listProfiles()
+                    .filter { profile -> profile.sourceType == RootfsSourceType.LINUX_DISTRO }
+                    .forEach { profile -> rootfsProfileStore.deleteProfile(profile.id) }
+                SelfHostedLinuxDistroRuntime.defaultRuntimeDir(context).toPath().deleteRecursively()
+                synchronized(this@PRootEnvironment) {
+                    cachedPRootManager = null
+                }
             }
+            Result.success(Unit)
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (error: Exception) {
+            Result.failure(error)
         }
     }
 
@@ -219,7 +239,7 @@ class PRootEnvironment(
         return readVersion(command)
     }
 
-    suspend fun isDebuggerAvailable(): Boolean = isCommandAvailable(pathResolver.getLldb())
+    suspend fun isDebuggerAvailable(): Boolean = getPRootManager().probeGuestDebugger().passed
 
     suspend fun probeClangVersion(): PRootResult = probeVersion(pathResolver.getCCompiler(CompilerType.CLANG))
 
@@ -240,7 +260,7 @@ class PRootEnvironment(
             command = probeCommand,
             workDir = "/",
             timeout = 10_000,
-        ).exitCode == 0
+        ).isSuccess
     }
 
     suspend fun queryInstalledPackageVersions(packages: List<String>): Map<String, String?> = GuestSystemPackageManager.queryInstalledVersions(
@@ -271,7 +291,7 @@ class PRootEnvironment(
 
     private fun requireUbuntuProfile(): RootfsProfile =
         rootfsProfileStore.getActiveProfileForDistro(DEFAULT_DISTRO_ID)
-            ?: error("Ubuntu Linux environment is not installed")
+            ?: error(Strings.proot_check_not_ready.strOr(context))
 
     private companion object {
         const val DEFAULT_DISTRO_ID = SelfHostedLinuxDistroRuntime.DEFAULT_DISTRO_ID

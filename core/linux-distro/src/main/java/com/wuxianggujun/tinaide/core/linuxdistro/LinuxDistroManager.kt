@@ -59,9 +59,7 @@ class LinuxDistroManager(
             check(!Files.isSymbolicLink(rootfsPath)) {
                 "Linux distro rootfs target must not be a symbolic link"
             }
-            check(!rootfsExisted || rootfsDir.deleteRecursively()) {
-                "Failed to delete linux distro rootfs"
-            }
+            if (rootfsExisted) rootfsDir.deleteRootfsTree()
             val removedRegistry = registry.remove(distroId)
             rootfsExisted || removedRegistry
         }

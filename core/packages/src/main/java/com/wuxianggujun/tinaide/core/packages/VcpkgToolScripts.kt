@@ -86,7 +86,7 @@ internal object VcpkgToolScripts {
         |  *) exit 1 ;;
         |esac
         |exec ${shellQuote(File(runtime, "wrappers/curl").absolutePath)} \
-        |  --fail --location --proto '=https' --proto-redir '=https' \
+        |  --fail --location --no-progress-meter --proto '=https' --proto-redir '=https' \
         |  --connect-timeout 15 --max-time 300 --output "${'$'}2" -- "${'$'}{$MIRROR_ENV}${'$'}1"
         |
     """.trimMargin()

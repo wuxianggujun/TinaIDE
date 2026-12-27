@@ -15,13 +15,22 @@ package com.wuxianggujun.tinaide.core.debug
  */
 sealed class DebugState {
 
+    /** The original faulting thread, independent of the thread currently being inspected. */
+    open val faultStack: DebugFaultStack? get() = null
+
+    /** Pause refreshes replace the immutable state object without starting a new stop. */
+    fun isSamePauseAs(pause: Paused): Boolean = this is Paused && hasSameStopAs(pause)
+
+    /** Expressions and locals depend on LLDB's selected thread and frame as well as the stop. */
+    fun isSameFrameAs(pause: Paused): Boolean = this is Paused && hasSameThreadAs(pause) && frameId == pause.frameId
+
     /** 空闲状态，无调试任务 */
     object Idle : DebugState()
 
     /** 正在启动调试会话 */
     data class Starting(
         val sessionId: String,
-        val soPath: String,
+        val programPath: String,
         val entrySymbol: String
     ) : DebugState()
 
@@ -32,12 +41,20 @@ sealed class DebugState {
         val location: SourceLocation? = null,
         val threadId: Int = 0,
         val stopId: Long = 0,
-    ) : DebugState()
+        val stopDetail: String? = null,
+        val threads: List<DebugThread> = emptyList(),
+        val frameId: Int = 0,
+        override val faultStack: DebugFaultStack? = null,
+    ) : DebugState() {
+        fun hasSameStopAs(other: Paused): Boolean = sessionId == other.sessionId && stopId == other.stopId
+        fun hasSameThreadAs(other: Paused): Boolean = hasSameStopAs(other) && threadId == other.threadId
+    }
 
     /** 目标正在执行 */
     data class Running(
         val sessionId: String,
         val canPause: Boolean = false,
+        override val faultStack: DebugFaultStack? = null,
     ) : DebugState()
 
     /** 会话已终止 */
@@ -45,7 +62,8 @@ sealed class DebugState {
         val sessionId: String,
         val reason: TerminateReason,
         val exitCode: Int? = null,
-        val message: String? = null
+        val message: String? = null,
+        override val faultStack: DebugFaultStack? = null,
     ) : DebugState()
 }
 
@@ -56,16 +74,25 @@ enum class PauseReason {
     STEP, // 单步完成
     EXCEPTION, // 异常
     SIGNAL, // 信号
-    USER_REQUEST // 用户请求暂停
+    USER_REQUEST, // 用户请求暂停
+    THREAD_SELECTED,
+    WATCHPOINT,
 }
 
 /** 终止原因 */
 enum class TerminateReason {
     NORMAL_EXIT, // 正常退出
     CRASH, // 崩溃
+    EXIT_AFTER_SIGNAL, // LLDB 只给出与最后一次暂停信号相同的退出码
     TIMEOUT, // 超时
     USER_STOP, // 用户停止
     ERROR // 内部错误
+}
+
+enum class DebugRefreshStatus {
+    IDLE,
+    REFRESHING,
+    FAILED,
 }
 
 /** 源码位置 */
@@ -99,6 +126,17 @@ fun isValidDebugExpression(value: String): Boolean = value.isNotBlank() &&
 
 data class WatchExpression(val expression: String, val result: String? = null, val failed: Boolean = false)
 
+/** LLDB thread index (#N), not the system tid. */
+data class DebugThread(val index: Int, val description: String)
+
+/** Read-only, session-local backtrace. Never retain live locals or a reference to LLDB. */
+data class DebugFaultStack(
+    val reason: PauseReason,
+    val detail: String?,
+    val threadId: Int,
+    val frames: List<StackFrame>,
+)
+
 /** 调用栈帧 */
 data class StackFrame(
     val id: Int,
@@ -113,6 +151,14 @@ data class StackFrame(
 data class Variable(
     val name: String,
     val value: String,
-    val type: String?,
-    val variablesReference: Int = 0
+    val type: String,
+    val children: List<Variable> = emptyList(),
+    val expression: String? = null,
+    val arrayPage: DebugArrayPage? = null,
 )
+
+/** Only the visible slice of a truncated, fixed-size local array is kept in the tree. */
+data class DebugArrayPage(val first: Int, val pageSize: Int, val total: Int) {
+    val last: Int get() = first + (minOf(pageSize, total - first) - 1)
+    val lastPageStart: Int get() = (total - 1) / pageSize * pageSize
+}

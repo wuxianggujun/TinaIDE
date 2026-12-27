@@ -5,6 +5,7 @@ import com.google.common.truth.Truth.assertThat
 import com.wuxianggujun.tinaide.core.config.ConfigManager
 import com.wuxianggujun.tinaide.core.i18n.Strings
 import com.wuxianggujun.tinaide.core.i18n.strOr
+import com.wuxianggujun.tinaide.core.linux.LinuxEnvironment
 import com.wuxianggujun.tinaide.core.linux.LinuxExecutionResult
 import com.wuxianggujun.tinaide.core.linuxdistro.DistroArchitecture
 import com.wuxianggujun.tinaide.core.linuxdistro.DistroPackageManager
@@ -21,7 +22,11 @@ import io.mockk.unmockkConstructor
 import java.io.File
 import kotlin.io.path.createTempDirectory
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
@@ -43,6 +48,40 @@ class SelfHostedLinuxDistroRuntimeTest {
     private var updateFails = false
     private var executionFailure: Throwable? = null
     private var existingInstallations = emptyList<InstalledLinuxDistro>()
+
+    @Test
+    fun sameRuntimeSerializesWritersButOtherDirectoriesAndNonPRootEnvironmentsProceed() = runBlocking {
+        val dir = SelfHostedLinuxDistroRuntime.defaultRuntimeDir(context)
+        val environment: LinuxEnvironment = PRootEnvironment(context, ConfigManager(context, File(testDir, "lock.json")))
+        val writes = mutableListOf<String>()
+        withTimeout(5_000) {
+            val waiter = SelfHostedLinuxDistroRuntime.withRuntimeOperationLock(File(dir, "child/..")) {
+                val pending = async(start = CoroutineStart.UNDISPATCHED) {
+                    environment.withRootfsOperationLock { writes.add("queued") }
+                }
+                val cancelled = async(start = CoroutineStart.UNDISPATCHED) {
+                    environment.withRootfsOperationLock { writes.add("cancelled") }
+                }
+                cancelled.cancelAndJoin()
+                SelfHostedLinuxDistroRuntime.withRuntimeOperationLock(testDir) { writes.add("other") }
+                mockk<LinuxEnvironment>().withRootfsOperationLock { writes.add("native") }
+                assertThat(writes).containsExactly("other", "native").inOrder()
+                pending
+            }
+            waiter.await()
+        }
+        assertThat(writes).containsExactly("other", "native", "queued").inOrder()
+    }
+
+    @Test
+    fun failedMutationReleasesTheRuntimeLock() = runBlocking {
+        val failure = runCatching {
+            SelfHostedLinuxDistroRuntime.withRuntimeOperationLock(testDir) { error("failed mutation") }
+        }
+        assertThat(failure.exceptionOrNull()).isInstanceOf(IllegalStateException::class.java)
+        val result = withTimeout(5_000) { SelfHostedLinuxDistroRuntime.withRuntimeOperationLock(testDir) { 42 } }
+        assertThat(result).isEqualTo(42)
+    }
 
     @Before
     fun setUp() {

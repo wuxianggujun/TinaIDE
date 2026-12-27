@@ -40,6 +40,22 @@ class RootfsProfileStoreTest {
     }
 
     @Test
+    fun deletingProfileOnlyRemovesManagedRootfsAndPreservesExternalDirectories() {
+        val managedRoot = File(SelfHostedLinuxDistroRuntime.defaultRuntimeDir(context), "installed-rootfs")
+        val managed = File(managedRoot, "ubuntu-test").apply { mkdirs() }
+        val outside = File(testDir, "other").apply { mkdirs() }
+        val marker = File(outside, "keep").apply { writeText("keep") }
+        val profile = profile("linux-distro:ubuntu", "ubuntu", RootfsPackageManager.APT)
+        for (dir in listOf(managedRoot, outside, managed)) {
+            store.upsertProfile(profile.copy(rootfsPath = dir.absolutePath), makeActive = true)
+            store.deleteProfile(profile.id)
+            assertThat(managedRoot.exists()).isTrue()
+            assertThat(managed.exists()).isEqualTo(dir != managed)
+            assertThat(marker.readText()).isEqualTo("keep")
+        }
+    }
+
+    @Test
     fun activeProfileForDistro_shouldResolveUbuntuWithoutUsingAnotherDistro() {
         val debian = profile(
             id = "linux-distro:debian",

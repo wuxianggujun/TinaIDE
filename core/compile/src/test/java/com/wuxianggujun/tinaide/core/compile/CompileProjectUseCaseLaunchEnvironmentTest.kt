@@ -147,11 +147,19 @@ class CompileProjectUseCaseLaunchEnvironmentTest {
             as CompileProjectUseCase.LaunchSpec.Debug
         val ldLibraryPath = launch.environment["LD_LIBRARY_PATH"].orEmpty()
         assertThat(launch.backend).isEqualTo(com.wuxianggujun.tinaide.core.terminal.TerminalBackend.HOST)
+        assertThat(launch.workingDirectory).isEqualTo(projectRoot.absolutePath)
         assertThat(launch.toolchainId).isEqualTo(artifact.fingerprint.toolchainId)
         val runtimePath = runtimeDir.canonicalFile.absolutePath
         assertThat(ldLibraryPath).contains(runtimePath)
         assertThat(ldLibraryPath).contains("/manual/lib")
         assertThat(ldLibraryPath.indexOf(runtimePath)).isLessThan(ldLibraryPath.indexOf("/manual/lib"))
+        val custom = useCase.execute(
+            operation = CompileProjectUseCase.Operation.forDebug(),
+            onProgress = {},
+            runConfig = RunConfiguration(workDir = "test data"),
+        ) as CompileProjectUseCase.Result.Success
+        val configured = custom.report.launch as CompileProjectUseCase.LaunchSpec.Debug
+        assertThat(configured.workingDirectory).isEqualTo(File(projectRoot, "test data").absolutePath)
     }
 
     @Test

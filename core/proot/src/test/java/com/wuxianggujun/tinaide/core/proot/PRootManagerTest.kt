@@ -2,6 +2,7 @@ package com.wuxianggujun.tinaide.core.proot
 
 import android.content.Context
 import com.google.common.truth.Truth.assertThat
+import com.wuxianggujun.tinaide.core.i18n.Strings
 import com.wuxianggujun.tinaide.storage.ProjectPaths
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -149,6 +150,17 @@ class PRootManagerTest {
         assertThat(manager.toGuestPath(workspaceFile.absolutePath)).isEqualTo("/workspace/build/out.o")
         assertThat(manager.toGuestPath(publicProjectFile.absolutePath)).isEqualTo("/external-projects/shared/main.c")
         assertThat(manager.toGuestPath("/workspace/build/out.o")).isEqualTo("/workspace/build/out.o")
+    }
+
+    @Test
+    fun debuggerMapsMountedFilesAndRejectsUnmappedTargets() {
+        val manager = PRootManager(context, rootfsDir.absolutePath)
+        val source = File(ProjectPaths.getPublicProjectsRoot(context), "my project/主程序.cpp")
+        assertThat(manager.toGuestProjectFile(source.absolutePath)).isEqualTo("/external-projects/my project/主程序.cpp")
+        assertThat(manager.toGuestProjectFile("/workspace/demo/out")).isEqualTo("/workspace/demo/out")
+        for (path in listOf("/tmp/main", "/projects/../home/prog", "/projects2/p/main.c", "/etc/passwd")) {
+            assertThat(runCatching { manager.toGuestProjectFile(path) }.isFailure).isTrue()
+        }
     }
 
     @Test
@@ -330,6 +342,187 @@ class PRootManagerTest {
                 assertThat(manager.forceCompatMode).isNull()
             }
         }
+    }
+
+    private fun diagnosticsManager(launcher: RecordingLauncher): PRootManager {
+        File(rootfsDir, "bin/sh").apply { parentFile?.mkdirs(); writeText("shell") }
+        RootfsBootstrapStateStore.markComplete(rootfsDir)
+        cacheLaunchMode()
+        return PRootManager(context, rootfsDir.absolutePath, launcher::start)
+    }
+
+    @Test
+    fun guestChecksStopOnFailedChildProbe() = runBlocking {
+        val launcher = RecordingLauncher(CompletedProcess(0, stdout = "debug: __TINA_PROOT_OK__"))
+        val check = diagnosticsManager(launcher).checkGuestToolchain().single()
+        assertThat(check.probe).isEqualTo(GuestProbe.SHELL)
+        assertThat(check.status).isEqualTo(GuestToolCheck.Status.UNEXPECTED_OUTPUT)
+        assertThat(launcher.commands).hasSize(1)
+    }
+
+    @Test
+    fun missingCompilerSkipsBuildButStillChecksVersionedDebugger() = runBlocking {
+        File(rootfsDir, "usr/bin/lldb-18").apply { parentFile?.mkdirs(); writeText("lldb") }
+        val launcher = RecordingLauncher(
+            CompletedProcess(0, "__TINA_PROOT_OK__"),
+            CompletedProcess(0, "apt 2.7.14 (amd64)"),
+            CompletedProcess(127, "__TINA_TOOL_MISSING__"),
+            CompletedProcess(127, stderr = "loader error"),
+            CompletedProcess(0, "lldb version 18.1.3"),
+        )
+        val progress = mutableListOf<GuestToolCheck>()
+        val report = diagnosticsManager(launcher).checkGuestToolchain { progress += it }
+        assertThat(progress).containsExactlyElementsIn(report).inOrder()
+        val checks = report.associateBy { it.probe }
+        assertThat(checks.getValue(GuestProbe.APT).passed).isTrue()
+        assertThat(checks.getValue(GuestProbe.CLANG).status).isEqualTo(GuestToolCheck.Status.MISSING)
+        assertThat(checks.getValue(GuestProbe.CMAKE).status).isEqualTo(GuestToolCheck.Status.FAILED)
+        assertThat(checks.getValue(GuestProbe.LLDB).command).isEqualTo("/usr/bin/lldb-18")
+        assertThat(checks.getValue(GuestProbe.LLDB).passed).isTrue()
+        assertThat(checks.getValue(GuestProbe.BUILD_RUN).status).isEqualTo(GuestToolCheck.Status.SKIPPED)
+        assertThat(checks.getValue(GuestProbe.BREAKPOINT).status).isEqualTo(GuestToolCheck.Status.SKIPPED)
+        assertThat(checks.getValue(GuestProbe.CMAKE_CONFIGURE).status).isEqualTo(GuestToolCheck.Status.SKIPPED)
+        assertThat(checks.getValue(GuestProbe.CMAKE_BUILD_RUN).status).isEqualTo(GuestToolCheck.Status.SKIPPED)
+        assertThat(launcher.commands).hasSize(5)
+    }
+
+    @Test
+    fun versionSuccessDoesNotImplyBreakpointSupportAndTemporaryFilesAreCleaned() = runBlocking {
+        for (stop in listOf("", "stop reason = breakpoint 1.1")) {
+            val launcher = RecordingLauncher(
+                CompletedProcess(0, "__TINA_PROOT_OK__"),
+                CompletedProcess(0, "apt 2.7.14 (amd64)"),
+                CompletedProcess(0, "Ubuntu clang version 18.1.3"),
+                CompletedProcess(0, "cmake version 3.28"),
+                CompletedProcess(0, "lldb version 18.1.3"),
+                CompletedProcess(0),
+                CompletedProcess(0, "__TINA_GUEST_SAMPLE__"),
+                CompletedProcess(0, "$stop\n(int) argc = 1\n__TINA_GUEST_SAMPLE__\nProcess 42 exited with status = 0 (0x00000000)"),
+                CompletedProcess(0),
+                CompletedProcess(0),
+                CompletedProcess(0, "__TINA_GUEST_SAMPLE__\n"),
+            )
+            val checks = diagnosticsManager(launcher).checkGuestToolchain()
+            assertThat(checks.map { it.probe }).containsExactlyElementsIn(GuestProbe.entries).inOrder()
+            assertThat(checks.filterNot { it.probe == GuestProbe.BREAKPOINT }.all { it.passed }).isTrue()
+            assertThat(checks.single { it.probe == GuestProbe.BREAKPOINT }.passed).isEqualTo(stop.isNotEmpty())
+            assertThat(launcher.commands[7]).containsAtLeast(
+                "--no-lldbinit", "breakpoint set --name main", "run", "frame variable -T -D 2 -- argc", "continue",
+            ).inOrder()
+            assertThat(launcher.commands[8]).containsAtLeast("-S", ".", "-B", "cmake-out", "-DCMAKE_BUILD_TYPE=Debug")
+            assertThat(launcher.commands[9]).containsAtLeast("cmake", "--build", "cmake-out")
+            assertThat(launcher.commands.last()).contains("./cmake-out/tina_check")
+            val workDir = launcher.environments.last().getValue("WORK_DIR")
+            assertThat(workDir).startsWith("/workspace/.tina-check-")
+            assertThat(File(ProjectPaths.getWorkspaceRoot(context), workDir.substringAfterLast('/')).exists()).isFalse()
+        }
+    }
+
+    @Test
+    fun breakpointProbeReportsLldbRedirectionFailureEvenWhenVersionsPass() = runBlocking {
+        val launcher = RecordingLauncher(
+            CompletedProcess(0, "__TINA_PROOT_OK__"),
+            CompletedProcess(0, "apt 2.7.14 (amd64)"),
+            CompletedProcess(0, "Ubuntu clang version 18.1.3"),
+            CompletedProcess(127, "__TINA_TOOL_MISSING__"),
+            CompletedProcess(0, "lldb version 18.1.3"),
+            CompletedProcess(0),
+            CompletedProcess(0, "__TINA_GUEST_SAMPLE__"),
+            CompletedProcess(1, "(lldb) run", stderr = "error: dup2 failed: Invalid argument\r\n"),
+        )
+        val report = diagnosticsManager(launcher).checkGuestToolchain()
+        assertThat(report.takeLast(2).all { it.status == GuestToolCheck.Status.SKIPPED }).isTrue()
+        val check = report.single { it.probe == GuestProbe.BREAKPOINT }
+        assertThat(check.status).isEqualTo(GuestToolCheck.Status.STDIO_FAILED)
+        assertThat(check.description(context)).isEqualTo(context.getString(Strings.debug_guest_lldb_stdio_failed))
+        assertThat(isGuestLldbStdioFailure("dup2 failed: Function not implemented")).isTrue()
+        assertThat(isGuestLldbStdioFailure("error: dup2 failed: Bad file descriptor")).isFalse()
+        assertThat(isGuestLldbStdioFailure("source line: dup2 failed: Invalid argument")).isFalse()
+    }
+
+    @Test
+    fun cmakeReportsConfigureBuildAndRunFailuresIndependentlyOfMissingDebugger() = runBlocking {
+        suspend fun probe(vararg results: Process): List<GuestToolCheck> {
+            val launcher = RecordingLauncher(
+                CompletedProcess(0, "__TINA_PROOT_OK__"),
+                CompletedProcess(0, "apt 2.7.14"),
+                CompletedProcess(0, "Ubuntu clang version 18"),
+                CompletedProcess(0, "cmake version 3.28"),
+                CompletedProcess(127, "__TINA_TOOL_MISSING__"),
+                CompletedProcess(0),
+                CompletedProcess(0, "__TINA_GUEST_SAMPLE__"),
+                *results,
+            )
+            val report = diagnosticsManager(launcher).checkGuestToolchain()
+            assertThat(report.single { it.probe == GuestProbe.BREAKPOINT }.status).isEqualTo(GuestToolCheck.Status.SKIPPED)
+            val workDir = launcher.environments.last().getValue("WORK_DIR")
+            assertThat(File(ProjectPaths.getWorkspaceRoot(context), workDir.substringAfterLast('/')).exists()).isFalse()
+            return report.takeLast(2)
+        }
+        val configure = probe(CompletedProcess(1))
+        assertThat(configure.first().status).isEqualTo(GuestToolCheck.Status.FAILED)
+        assertThat(configure.last().status).isEqualTo(GuestToolCheck.Status.SKIPPED)
+        val build = probe(CompletedProcess(0), CompletedProcess(2))
+        assertThat(build.first().passed).isTrue()
+        assertThat(build.last().exitCode).isEqualTo(2)
+        assertThat(build.last().description(context)).contains(context.getString(Strings.menu_section_build))
+        val failedProgram = probe(CompletedProcess(0), CompletedProcess(0), CompletedProcess(2))
+        assertThat(failedProgram.last().exitCode).isEqualTo(2)
+        assertThat(failedProgram.last().description(context)).contains(context.getString(Strings.action_run))
+        assertThat(failedProgram.last().description(context)).isNotEqualTo(build.last().description(context))
+        val run = probe(CompletedProcess(0), CompletedProcess(0), CompletedProcess(0, "wrong output"))
+        assertThat(run.last().status).isEqualTo(GuestToolCheck.Status.UNEXPECTED_OUTPUT)
+    }
+
+    @Test
+    fun cancellingAfterConfigurationRemovesTheTemporaryProjectAndDoesNotBuildIt() = runBlocking {
+        val launcher = RecordingLauncher(
+            CompletedProcess(0, "__TINA_PROOT_OK__"),
+            CompletedProcess(0, "apt 2.7.14"),
+            CompletedProcess(0, "Ubuntu clang version 18"),
+            CompletedProcess(0, "cmake version 3.28"),
+            CompletedProcess(127, "__TINA_TOOL_MISSING__"),
+            CompletedProcess(0),
+            CompletedProcess(0, "__TINA_GUEST_SAMPLE__"),
+            CompletedProcess(0),
+        )
+        val cancelled = kotlinx.coroutines.CancellationException("dismissed")
+        val failure = runCatching {
+            diagnosticsManager(launcher).checkGuestToolchain {
+                if (it.probe == GuestProbe.CMAKE_CONFIGURE) throw cancelled
+            }
+        }.exceptionOrNull()
+        assertThat(failure).isInstanceOf(kotlinx.coroutines.CancellationException::class.java)
+        assertThat(launcher.commands).hasSize(8)
+        val workDir = launcher.environments.last().getValue("WORK_DIR")
+        assertThat(File(ProjectPaths.getWorkspaceRoot(context), workDir.substringAfterLast('/')).exists()).isFalse()
+    }
+
+    @Test
+    fun breakpointProbeRequiresStopVariableSampleAndExactZeroExitInOrder() {
+        val stop = "* thread #1, stop reason = breakpoint 1.1"
+        val variable = "(int) argc = 1"
+        val sample = "__TINA_GUEST_SAMPLE__"
+        val exit = "Process 42 exited with status = 0 (0x00000000)"
+        assertThat(guestBreakpointFailure("$stop\r\n$variable\r\n$sample\r\n$exit")).isNull()
+        assertThat(guestBreakpointFailure("$variable\n$sample\n$exit")).isEqualTo(GuestProbe.BREAKPOINT.label)
+        assertThat(guestBreakpointFailure("$variable\n$stop\n$sample\n$exit")).isEqualTo(Strings.debug_tab_variables_label)
+        for (invalid in listOf("", "(lldb) frame variable -T -D 2 -- argc", "main(argc=1)", "(int) argc = 10")) {
+            assertThat(guestBreakpointFailure("$stop\n$invalid\n$sample\n$exit")).isEqualTo(Strings.debug_tab_variables_label)
+        }
+        assertThat(guestBreakpointFailure("$stop\n$sample\n$variable\n$exit")).isEqualTo(Strings.action_run)
+        assertThat(guestBreakpointFailure("$stop\n$variable\n$exit\n$sample")).isEqualTo(Strings.action_run)
+        for (code in listOf("01", "9")) {
+            assertThat(guestBreakpointFailure("$stop\n$variable\n$sample\nProcess 42 exited with status = $code"))
+                .isEqualTo(Strings.action_run)
+        }
+    }
+
+    @Test
+    fun debuggerProbeRequiresVersionOutputAndNeverAcceptsTimeout() = runBlocking {
+        val launcher = RecordingLauncher(CompletedProcess(0, ""), CompletedProcess(0, "unrelated message"))
+        val manager = diagnosticsManager(launcher)
+        repeat(2) { assertThat(manager.probeGuestDebugger().status).isEqualTo(GuestToolCheck.Status.UNEXPECTED_OUTPUT) }
     }
 
     private val userCommand = listOf("/bin/sh", "-c", "run-user-command")

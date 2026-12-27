@@ -22,6 +22,7 @@ internal enum class SettingsScrollableContent {
     Terminal,
     Appearance,
     Keyboard,
+    Permissions,
     Developer,
     Donation,
     About,
@@ -88,6 +89,7 @@ internal object SettingsScreenSupport {
         SettingsRoute.Terminal -> SettingsScrollableContent.Terminal
         SettingsRoute.Appearance -> SettingsScrollableContent.Appearance
         SettingsRoute.Keyboard -> SettingsScrollableContent.Keyboard
+        SettingsRoute.Permissions -> SettingsScrollableContent.Permissions
         SettingsRoute.Developer -> SettingsScrollableContent.Developer
         SettingsRoute.Donation -> SettingsScrollableContent.Donation
         SettingsRoute.About -> SettingsScrollableContent.About

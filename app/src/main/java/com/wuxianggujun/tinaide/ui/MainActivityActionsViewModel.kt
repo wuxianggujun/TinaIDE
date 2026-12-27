@@ -120,8 +120,8 @@ class MainActivityActionsViewModel(
             when (result) {
                 is SaveResult.Success -> {
                     showToast(Strings.toast_saved.strOr(context), ToastType.SUCCESS)
-                    val fullText = editorContainerState.readActiveTabText() ?: ""
-                    editorContainerState.notifyFileSaved(saveTarget.tabId, saveTarget.file, fullText)
+                    val saved = result.target
+                    editorContainerState.notifyFileSaved(saved?.tabId ?: saveTarget.tabId, saved?.file ?: saveTarget.file)
                 }
                 is SaveResult.Failure -> showToast(Strings.toast_save_failed.strOr(context, result.message), ToastType.ERROR)
                 SaveResult.NoOp -> { }

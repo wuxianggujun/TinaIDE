@@ -1,6 +1,6 @@
 # PRoot 与自研 Linux 发行版运行时设计说明
 
-> 更新日期：2026-12-20
+> 更新日期：2026-12-26
 
 本文替代旧 PRoot 阶段性分析稿，只记录当前仍有效的运行时边界。
 历史 rootfs 下载器、历史镜像源设置、历史发行版管理器和编译包装均不再作为当前入口。
@@ -37,6 +37,30 @@
 
 探测 direct / Android linker 只执行无副作用的 guest 命令。必须由 `/bin/true` 成功返回、shell 在标准输出写出单独的标记行且以 0 退出，才缓存该模式。旧探测缓存不沿用。普通 Ubuntu 命令不需要 Shizuku；系统子进程设置与 Linux 运行时是两个独立功能。
 
+## 手动检查 Ubuntu 编译与调试工具
+
+终端设置中的 **Ubuntu 编译与调试自检** 调用 [GuestToolchainCheck](../../core/proot/src/main/java/com/wuxianggujun/tinaide/core/proot/GuestToolchainCheck.kt)。一次自检固定使用同一个 profile 的 PRootManager。切换配置或关闭对话框会取消正在运行的检查。自检不参与应用启动、安装或默认 native 编译。
+
+1. 检查运行时兼容性与 bootstrap 标记，执行 shell 和子进程探针。失败时停止，避免将 guest 启动故障误报成多个工具缺失。
+2. 分别检查 APT、Clang、CMake 和 LLDB 的版本。调试启动与自检共用 LLDB 探针，启动时直接使用检查过的路径。缺失、执行失败、超时和没有预期输出分别报告。
+3. 在工作区独立临时目录编译运行固定 C 示例。LLDB 批处理必须依次报告断点暂停、独立的 `(int) argc = 1` 变量行、完整的示例输出行和状态码为 0 的退出行。命令回显和栈帧中的参数摘要不计入变量读取。缺少前置能力时明确标记跳过。
+4. 使用相同的 Clang 和示例源码，分别验证 CMake 配置、构建和运行。生成物放在独立的 `cmake-out` 目录，运行结果必须与示例输出匹配。缺少 LLDB 不会阻断 CMake 检查。清理临时目录时不跟随符号链接。
+
+自检共 9 项，最多等待 55 秒，每项完成后更新一次可滚动的报告。直接编译和 CMake 两条路径都会区分构建失败与程序运行失败。超时或出错时保留前面各项的结果。自检不访问 APT 网络源。
+
+### 验证范围
+
+2026-12-26 在 Android 14、x86_64、4 KiB 页的模拟器上，使用[独立测试包](../../tools/debugger/README.md)和带编译工具的 Ubuntu Base 24.04.4 目录验证了以下行为。
+
+- 正式自检入口会拒绝缺少 bootstrap 完成标记的目录。Debug 测试入口在同一目录运行全部九项检查并核对进度顺序，检查后没有残留样例目录，也没有写入安装标记。
+- 通过交互式 LLDB 调试含空格路径下的 CMake 程序。程序直接执行返回 42，暂停后修改局部变量，输入一行并发送 EOF，继续执行返回 43。
+- 原生和 Ubuntu 用例都检查 259 项数组翻页、末页赋值后的刷新，以及旧页请求失效。Ubuntu 另验证主动取消、命令超时和停止交互会话都会回收 PRoot、shell 和子进程，随后仍可执行新命令。
+- 程序因 `SIGABRT` 暂停后继续执行，LLDB 最终返回退出码 6。会话结束后仍能从异常线程的栈中找到 `main` 的完整源码路径。
+
+Android 15、x86_64、16 KiB 页的模拟器验证了原生调试、无 rootfs 的 PRoot shell 与子进程，以及当前 amd64 Ubuntu Base 镜像会因 ELF 段对齐不兼容而被拒绝。该结果只覆盖拒绝路径。
+
+从下载到首次安装的完整流程、ARM64 真机和 X11 桌面仍待验证。
+
 ## uProot 是否可以替换 PRoot？
 
 **目前保留 PRoot，不提供切换选项，不给 APK 增加第二份运行时。** 本轮候选为 [uProot v0.3.4](https://github.com/wahyuzero/uproot/releases/tag/v0.3.4)；它是独立的静态 ELF，不能通过给 `libproot.so` 改名或更换 bionic linker 路径接入。它即使能运行也只影响 guest，不改变默认 Android native 构建。
@@ -69,6 +93,8 @@
 | x86_64 模拟器，Android 15，实际页大小 16384 | runner 可启动，但 guest `/bin/sh` 加载 `libc.so.6` 报 `ELF load command address/offset not page-aligned`，退出 127 | guest `/usr/bin/env` 加载同一 `libc.so.6` 报相同错误，退出 127 |
 
 两组测试均通过 `run-as com.wuxianggujun.tinaide` 发起：**UID 相同，但 SELinux 域是 `runas_app`，且 supplementary groups 也不同，不能标为普通应用进程验证通过。** 尝试用该身份经 `am start` 发起普通 App 终端时，ActivityManager 拒绝了 `com.android.shell` 与调用 UID 不匹配的启动请求；这不是 guest 测试失败，也没有因此修改组件导出或权限配置。
+
+随后尝试补普通应用域证据：androidTest APK 以及改为无界面的独立探针 APK 后，在这台 PMS110 / Android 17 上都停在 `PackageInstallerSession` 的 commit 阶段（`mProgress=0.90000004`、`mSessionApplied=false`、`appPackageName=null`），`adb install` / `pm install` 不返回。`install-abandon` 可以返回成功，但会话仍留在 Active Session，预计需要重启系统清理。这些探针都没有进入应用进程，也没有安装到 TinaIDE 正式包；本轮仍不能给出普通 App 域结论，不改变“保留 PRoot、不开放自动切换”的判断。
 
 基础探针源文件为 [`tools/testing/linux_guest_smoke.sh`](../../tools/testing/linux_guest_smoke.sh)，覆盖：
 

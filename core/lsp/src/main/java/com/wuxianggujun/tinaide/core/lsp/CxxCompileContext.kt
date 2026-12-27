@@ -89,14 +89,15 @@ object CxxCompileContextInspector {
         compileCommandsDir: File,
     ): CxxCompileContextSnapshot {
         val databaseFile = File(compileCommandsDir, "compile_commands.json")
+        val sourceFile = File(prepared.sourceCompileCommandsDir, "compile_commands.json")
         val base = CxxCompileContextSnapshot(
             filePath = prepared.file.stablePath(),
             workspaceRootPath = prepared.workspaceRoot.stablePath(),
             mode = CxxCompileContextMode.LOCAL,
             projectType = prepared.projectType,
-            compileDatabasePath = databaseFile.absolutePath,
+            compileDatabasePath = sourceFile.absolutePath,
             compileDatabaseSource = prepared.compileDatabaseSource,
-            compileDatabaseUpdatedAtMillis = databaseFile.takeIf(File::isFile)?.lastModified(),
+            compileDatabaseUpdatedAtMillis = sourceFile.takeIf(File::isFile)?.lastModified(),
             languageStandard = prepared.desiredCppStandardFlag,
             toolchainId = prepared.toolchainId,
             sysrootProfileId = prepared.sysrootProfileId,

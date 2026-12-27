@@ -27,12 +27,23 @@ __attribute__((noinline)) int add(int first, int second) {
   int result = first + second;
   return result;
 }
+#include <signal.h>
 int main(int argc, char **argv) {
+  int samples[259] = {17, 18};
+  samples[258] = 1234;
   int first = 7;
   int second = 5;
   int total = add(first, second);
   printf("sum=%d arg=%s env=%s 中文🙂\\n", total, argv[1], getenv("TINAIDE_SMOKE_VALUE"));
   fflush(stdout);
+  if (argc > 2 && __builtin_strcmp(argv[2], "--input") == 0) {
+    int value = 0;
+    if (scanf("%d", &value) != 1) return 8;
+    printf("input=%d\\n", value);
+    fflush(stdout);
+    return scanf("%d", &value) == EOF ? 0 : 9;
+  }
+  if (argc > 2 && __builtin_strcmp(argv[2], "--signal") == 0) raise(SIGABRT);
   if (argc > 2) while (1) usleep(10000);
   return 0;
 }
@@ -117,12 +128,19 @@ def main() -> None:
     parser.add_argument("--serial", required=True)
     parser.add_argument("--package", default="com.wuxianggujun.tinaide")
     parser.add_argument("--ndk", type=Path, required=True)
-    parser.add_argument("--install-dir", type=Path, required=True)
+    parser.add_argument("--install-dir", type=Path, help="LLDB installation for the direct run-as test")
+    parser.add_argument("--fixture-only", action="store_true",
+                        help="Stage only the C sample for the isolated instrumentation app's bundled LLDB")
     parser.add_argument("--cxx", action="store_true", help="Also exercise C++ types and an overloaded operator")
     parser.add_argument("--native-library-dir", help="Installed App nativeLibraryDir; also verify its TinaExec preload")
     args = parser.parse_args()
     if not PACKAGE.fullmatch(args.package):
         parser.error("Invalid Android package name")
+    if args.fixture_only:
+        if args.package != "com.wuxianggujun.tinaide.nativedebugtest" or args.cxx or args.native_library_dir:
+            parser.error("--fixture-only requires the isolated test package and the C sample without preload")
+    elif args.install_dir is None:
+        parser.error("--install-dir is required unless staging the instrumentation fixture only")
     adb = [args.adb, "-s", args.serial]
 
     def shell(command: list[str], payload: bytes | None = None) -> str:
@@ -138,9 +156,10 @@ def main() -> None:
     abi = shell(["getprop", "ro.product.cpu.abi"]).strip()
     triple, machine = {"arm64-v8a": ("aarch64-linux-android", 183),
                        "x86_64": ("x86_64-linux-android", 62)}[abi]
-    install = args.install_dir.resolve()
-    for relative in ("bin/lldb", "bin/lldb-server", "lib/liblldb.so"):
-        validate_elf(install / relative, machine)
+    if not args.fixture_only:
+        install = args.install_dir.resolve()
+        for relative in ("bin/lldb", "bin/lldb-server", "lib/liblldb.so"):
+            validate_elf(install / relative, machine)
     identifier = "native-debugger-smoke-" + uuid.uuid4().hex
     local = REPO / "build/debugger" / identifier
     local.mkdir(parents=True)
@@ -163,14 +182,18 @@ def main() -> None:
                    cwd=local, check=True, timeout=30)
     payload = io.BytesIO()
     with tarfile.open(fileobj=payload, mode="w:gz", compresslevel=1) as archive:
-        for directory in ("bin", "lib"):
-            archive.add(install / directory, arcname=directory)
+        if not args.fixture_only:
+            for directory in ("bin", "lib"):
+                archive.add(install / directory, arcname=directory)
         archive.add(source, arcname="project with spaces/" + source.name)
         archive.add(local / "inferior", arcname="project with spaces/inferior")
     # Some Windows adb builds read stdin in text mode and truncate at byte 0x1a.
     # An ASCII transport preserves ELF bytes without writing shared device files.
     setup = f"mkdir -p {shlex.quote(remote)} && cd {shlex.quote(remote)} && base64 -d | tar -xzf -"
     shell(["run-as", args.package, "sh", "-c", setup], base64.b64encode(payload.getvalue()))
+    if args.fixture_only:
+        print(json.dumps({"abi": abi, "language": "C", "remoteDirectory": remote, "verified": []}))
+        return
 
     environment = {"LD_LIBRARY_PATH": remote + "/lib", "LLDB_DEBUGSERVER_PATH": remote + "/bin/lldb-server",
                    "TINAIDE_LLDB_LINKER64": "1", "TINAIDE_LLDB_PIPE_MODE": "1",
@@ -207,8 +230,9 @@ def main() -> None:
         session.command("breakpoint set --name main", r"Breakpoint 1")
         session.command(f'breakpoint set --file "{remote}/project with spaces/{source.name}" --line 6', r"Breakpoint 2")
         session.command("run", r"stop reason = breakpoint", r"main", re.escape(remote + "/project with spaces/" + source.name))
-        session.command("next")
-        session.command("next")
+        for _ in range(4):
+            session.command("next")
+        session.command("frame variable -T -D 2 -- samples[257] samples[258]", r"samples\[257\] = 0", r"samples\[258\] = 1234")
         session.command("frame variable first second", r"first = 7", r"second = 5")
         session.command("step", r"add")
         session.command("thread backtrace", r"add", r"main")
@@ -235,7 +259,7 @@ def main() -> None:
         result = {"abi": abi, "language": "C++" if args.cxx else "C", "api": shell(["getprop", "ro.build.version.sdk"]).strip(),
                   "pageSize": shell(["getconf", "PAGESIZE"]).strip(), "remoteDirectory": remote,
                   "nativePreload": bool(args.native_library_dir),
-                  "verified": ["main breakpoint", "source breakpoint", "variables", "backtrace", "next", "step",
+                  "verified": ["main breakpoint", "source breakpoint", "variables", "array slice", "backtrace", "next", "step",
                                "finish", "expression", "arguments/environment/UTF-8", "SIGINT pause", "kill", "restart", "exit"]}
         (local / "result.json").write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         print(json.dumps({"result": str(local / "result.json"), **result}, ensure_ascii=False))

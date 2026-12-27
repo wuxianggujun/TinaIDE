@@ -1,13 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="settings_app_permissions">App permissions</string>
+    <string name="settings_desc_permissions">Check access and grant permissions as needed</string>
+    <string name="permission_setup_description">All permissions are optional. Tap a permission or continue straight to toolchain installation. You can change access later in Settings → App permissions.</string>
+    <string name="permission_setup_continue">Continue to toolchain installation</string>
+    <string name="storage_permission_title">Public project folder</string>
+    <string name="storage_permission_description">Working in Documents/TinaIDE requires All files access, which also allows access to other shared files. Private projects need no permission.</string>
     <string name="microphone_permission_title">Microphone and recording</string>
-    <string name="microphone_permission_description">Used for AI voice input and recording programs you run. Grant access when needed; denying it does not affect editing or building.</string>
-    <string name="microphone_permission_granted">Allowed</string>
-    <string name="microphone_permission_not_granted">Not allowed</string>
-    <string name="microphone_permission_denied">Recording permission was not granted. Other features remain available. When you need to record, request access again or enable the microphone in system app permissions.</string>
-    <string name="microphone_permission_open_settings">Open system permission settings</string>
-    <string name="microphone_permission_settings_unavailable">System permission settings could not be opened. Find TinaIDE in system settings to manage microphone access.</string>
+    <string name="microphone_permission_description">Use voice input in AI chat and record audio in programs run in the IDE.</string>
+    <string name="camera_permission_title">Camera</string>
+    <string name="camera_permission_description">Take photos in chat and use the camera in programs run in the IDE.</string>
+    <string name="notification_permission_title">Notifications</string>
+    <string name="notification_permission_description">Show the status of background services and tasks in notifications.</string>
+    <string name="app_permission_granted">Allowed</string>
+    <string name="app_permission_not_granted">Not allowed</string>
+    <string name="app_permission_denied">Access was not granted. Other features remain available. You can try again later or grant access in system settings.</string>
+    <string name="app_permission_open_settings">Open system settings</string>
+    <string name="app_permission_settings_unavailable">Could not open the permissions page. Find TinaIDE in system settings to manage access.</string>
     <string name="public_projects_access_title">Show projects in the public folder</string>
     <string name="public_projects_access_explanation">Allow storage access to browse and edit projects in Documents/TinaIDE. Private projects need no storage permission.</string>
     <string name="public_projects_access_denied">Access to the public folder was not granted. You can still use the private folder or grant access later in system settings.</string>

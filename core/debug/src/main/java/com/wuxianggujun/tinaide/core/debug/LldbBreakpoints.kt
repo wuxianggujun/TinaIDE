@@ -5,7 +5,10 @@ private val listedId = Regex("""^\s*(?:Breakpoint )?(\d+):""")
 private val hits = Regex("""\bhit count = (\d+)""")
 private val unresolved = Regex("""(?i)\bpending\b|\b0 locations?\b|\b(?:locations|resolved) = 0\b|\berror:""")
 
-private fun quoted(value: String): String = "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+internal fun quoted(value: String): String {
+    require(value.none { it.isISOControl() || it == '`' })
+    return "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+}
 
 internal fun Breakpoint.setCommand(): String = buildString {
     require(file.isNotBlank() && file.none { it.isISOControl() || it == '`' })
@@ -27,9 +30,11 @@ internal fun parseCreatedBreakpointId(output: String): Long? =
 internal fun isBreakpointResolved(output: String): Boolean = !unresolved.containsMatchIn(output)
 
 /** LLDB assigns its own ids. Keep unchanged breakpoints installed so their counters survive edits. */
-internal class LldbBreakpoints {
+internal class LldbBreakpoints(private val mapFile: (String) -> String = { it }) {
     private val installed = mutableMapOf<Breakpoint, Long>()
     private var initialized = false
+
+    fun temporaryCommand(file: String, line: Int): String = temporaryBreakpointCommand(mapFile(file), line)
 
     suspend fun sync(store: BreakpointStore, command: suspend (String) -> String) {
         // Reconcile leftover LLDB entries once. Later edits must preserve hit counters.
@@ -50,7 +55,8 @@ internal class LldbBreakpoints {
             else error(output.trim())
         }
         for (point in enabled - installed.keys) {
-            val output = command(point.setCommand())
+            // Store and reconcile by editor identity, only translate at the LLDB boundary.
+            val output = command(point.copy(file = mapFile(point.file)).setCommand())
             val id = parseCreatedBreakpointId(output)
                 ?: error(output.trim().ifBlank { "LLDB did not return a breakpoint id" })
             installed[point] = id

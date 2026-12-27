@@ -3,6 +3,8 @@ package com.wuxianggujun.tinaide.core.lsp
 import com.wuxianggujun.tinaide.core.util.NativeExecutableRunner
 import com.wuxianggujun.tinaide.project.NativeBuildFlagTokenizer
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -17,18 +19,26 @@ import kotlinx.serialization.json.jsonPrimitive
 /**
  * 为 clangd 准备可消费的 compile_commands。
  *
- * 重点修正两类 Android 原生环境特有问题：
+ * 重点修正 Android 原生环境特有问题：
  * 1. 构建时的 linker64 外层包装不能直接暴露给 clangd。
  * 2. clang builtin headers 需要显式的 resource-dir 才能稳定解析 stdarg.h 等头文件。
+ * 3. 公有目录的项目可能由另一安装包生成，不能继续引用旧应用私有的 clang 和 sysroot。
  */
 object CompileCommandsNormalizer {
 
     private val json = Json
+    private val tinaFiles = Regex("""^/data/(?:user/\d+|data)/com\.wuxianggujun\.tinaide(?:\.\w+)*/files/""")
+    private val managedCompiler = Regex("""toolchains/[^/]+/bin/(clang(?:\+\+)?)(?:-\d+)?""")
+    private val managedSysroot = Regex("""android-sysroots/[^/]+(/usr/include(?:/.*)?|/?)""")
+    private val managedResource = Regex("""toolchains/[^/]+/lib/clang/[^/]+(/include(?:/.*)?|/?)""")
+    private val pathFlags = listOf("--sysroot=", "-isysroot", "-isystem", "-I")
+    private val separatePathFlags = setOf("--sysroot", "-isysroot", "-isystem", "-I")
 
     data class ToolchainPaths(
         val clangPath: String? = null,
         val clangppPath: String? = null,
         val resourceDir: File? = null,
+        val sysrootDir: File? = null,
     )
 
     fun normalizeForClangd(
@@ -37,13 +47,20 @@ object CompileCommandsNormalizer {
         toolchainPaths: ToolchainPaths,
     ): Boolean {
         if (!sourceFile.isFile || sourceFile.length() <= 0L) return false
+        require(sourceFile.canonicalFile != targetFile.canonicalFile) { "clangd needs a separate output file" }
 
         val content = sourceFile.readText()
         val normalized = normalizeContent(content, toolchainPaths)
 
-        targetFile.parentFile?.mkdirs()
-        if (!targetFile.exists() || targetFile.readText() != normalized) {
-            targetFile.writeText(normalized)
+        if (targetFile.isFile && targetFile.readText() == normalized) return true
+        val dir = requireNotNull(targetFile.absoluteFile.parentFile)
+        dir.mkdirs()
+        val pending = File.createTempFile("compile_commands-", ".tmp", dir)
+        try {
+            pending.writeText(normalized)
+            Files.move(pending.toPath(), targetFile.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        } finally {
+            pending.delete()
         }
         return targetFile.isFile && targetFile.length() > 0L
     }
@@ -82,6 +99,7 @@ object CompileCommandsNormalizer {
         if (args.isEmpty()) return args
 
         unwrapCompilerLauncher(args)
+        rebaseTinaRuntimePaths(args, toolchainPaths)
 
         val fallbackCompiler = resolveFallbackCompiler(filePath, toolchainPaths)
         if (args.isEmpty()) {
@@ -97,6 +115,37 @@ object CompileCommandsNormalizer {
             ?.let { ensureResourceDir(args, filePath, it) }
 
         return args
+    }
+
+    // 只处理 Tina 管理的编译器及头文件选项，避免误改 -D 中的字符串、项目路径和自定义 SDK。
+    private fun rebaseTinaRuntimePaths(args: MutableList<String>, paths: ToolchainPaths) {
+        val compiler = tinaFiles.find(args.first())?.let { match ->
+            managedCompiler.matchEntire(args.first().substring(match.value.length))
+        }
+        if (compiler != null) {
+            val current = if (compiler.groupValues[1] == "clang++") paths.clangppPath else paths.clangPath
+            if (current != null) args[0] = current
+        }
+        for (i in 1 until args.size) {
+            val arg = args[i]
+            if (arg == "--") break
+            val prefix = when {
+                args[i - 1] in separatePathFlags -> ""
+                else -> pathFlags.firstOrNull { arg.startsWith(it) } ?: continue
+            }
+            val path = arg.substring(prefix.length)
+            val root = tinaFiles.find(path) ?: continue
+            val relative = path.substring(root.value.length)
+            if (".." in relative.split('/')) continue
+            val sysroot = managedSysroot.matchEntire(relative)
+            val resource = managedResource.matchEntire(relative)
+            val updated = when {
+                sysroot != null && paths.sysrootDir != null -> paths.sysrootDir.absolutePath + sysroot.groupValues[1]
+                resource != null && paths.resourceDir != null -> paths.resourceDir.absolutePath + resource.groupValues[1]
+                else -> continue
+            }
+            args[i] = prefix + updated
+        }
     }
 
     private fun unwrapCompilerLauncher(args: MutableList<String>) {

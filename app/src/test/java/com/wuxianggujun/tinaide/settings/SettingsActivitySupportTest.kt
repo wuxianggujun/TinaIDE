@@ -21,6 +21,11 @@ import org.robolectric.annotation.Config
     application = Application::class
 )
 class SettingsActivitySupportTest {
+    @Test
+    fun permissionsRouteCanBeResolvedFromItsSavedId() {
+        assertThat(SettingsActivitySupport.resolveInitialRoute(SettingsRoute.Permissions.route))
+            .isEqualTo(SettingsRoute.Permissions)
+    }
 
     @Test
     fun buildStartIntent_shouldPopulateInitialRouteAndAddNewTaskForApplicationContext() {

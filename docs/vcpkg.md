@@ -26,6 +26,7 @@ vcpkg 已内置于应用，用于 native CMake 项目；工具、源码和依赖
 本次 Android 目录筛选与旧项目兼容的验证范围见 [Android 市场回归记录](testing/vcpkg-android-catalog-2026-11-10.md)。
 代理、完整归档回退、缓存修复和批量取消的本轮结果见 [2026-11-13 集成审查](testing/2026-11-13_集成审查-vcpkg-report.md)：118 项定向测试及宿主/设备测试源码编译通过；未执行新 APK 的设备验收。
 ARM64 7zip 的 ASM 修复、源码构建安装及最终 Debug APK 的压缩/解压验证见 [2026-11-21 真机验收](testing/2026-11-21_vcpkg-7zip-asm-acceptance.md)。
+ARM64 OpenBLAS 0.3.34 的探测工具、头文件适配与矩阵乘法验证见 [2026-12-23 真机验收](testing/2026-12-23_vcpkg-openblas-acceptance.md)。
 
 ## Android 包列表与安装位置
 
@@ -101,6 +102,11 @@ CMake、Ninja、clang 复用当前工具链。本集成设置 `VCPKG_FORCE_SYSTE
 和编译执行参数；仅让 CMake 从 C 语言推断汇编器会丢失包装脚本，并把 `sh` 当作汇编器执行。
 这会影响 ARM64 `7zip` 等启用 ASM 的 ports；`Compiler found: /system/bin/sh` 本身不足以判断成功或失败。
 
+OpenBLAS 在本机构建时要编译并执行 `getarch` 和 `getarch_2nd`。仅对该 port 使用本机探测和可执行的
+`try_compile`，其他 port 保留默认静态探测。链接 `OpenBLAS::OpenBLAS` 或使用 `openblas.pc` 时会自动得到
+Android 头文件所需的 `_GNU_SOURCE`；项目无需全局添加宏。出现旧的 `Couldn't find tool "getarch"` 时，
+更新应用后对原项目重新执行“安装到项目”。已有共享副本需在源项目重新“装到共享库”才会更新。
+
 辅助工具只使用随包快照，解压取消或失败会清理未发布的临时目录，完成标记仅在校验成功后写入。库源码按需下载，保留其许可与已有缓存。
 安装前会检查 CLI 的 ELF 格式与 ABI；该检查不能证明其使用 Android/Bionic，必须使用 Android 构建产物。
 依赖 Windows、桌面 GUI、额外构建系统或不支持 Android 的 port 仍会失败，完整原因进入构建日志。
@@ -130,7 +136,8 @@ target_link_libraries(tina_vcpkg_example PRIVATE fmt::fmt)
 在市场点击 **添加到项目** 后选择 CMake 项目，会自动启用内置 vcpkg 并更新 manifest，无需先进入设置。也可以在 **项目设置 → vcpkg 依赖** 启用或关闭内置管理。工具目录自动管理，**安装到项目** 时依赖固定安装到私有 `files/workspace/<projectId>/vcpkg_installed`，**装到共享库** 时使用 `files/vcpkg/shared-installed` 下对应 ABI 的已发布目录。市场、编译、运行与增量输入跟踪共用 `VcpkgManagedPaths.installed()` 这一路径策略；项目重命名不改变安装位置。旧自定义目录的文件不会被删除，首次使用自动管理模式会重新安装依赖。
 当项目清单需要同步时，配置阶段先执行 `vcpkg install`，成功后才继续配置 CMake。返回纯空清单且安装目录已空时，会重新配置以去掉旧的 vcpkg 工具链缓存。
 安装使用独立进程组，取消会回收该任务的编译子进程并重新读取实际安装状态。构建成功后清理 buildtrees 和 packages staging；已安装库和源码缓存保留，便于重试。
-安装失败和异常会保留在可复制的安装日志末尾；随后刷新安装状态失败时，也保留原始构建错误。
+安装失败时在可复制日志末尾附上首个 CMake 错误及上下文，找不到时回退到 CLI 错误或输出末尾，避免重复整段下载记录。
+镜像脚本保留 curl 错误，关闭逐秒进度表。随后刷新安装状态失败时，也保留原始构建错误。
 日志最多保留 250 条，达到上限后继续跟随新增输出滚动，避免把仍有输出的构建误看成停住。
 ARM64 使用 `arm64-tina-android`，x86_64 使用 `x64-tina-android`，默认静态链接。自定义 triplet 和 chainload 文件由当前 native 构建参数生成。
 配置沿用项目的 CMake 参数存储；不需要编辑额外全局配置。停用 vcpkg 后，下一次配置会清除旧 CMake toolchain 缓存。

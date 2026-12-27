@@ -5,6 +5,22 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Test
 
 class LldbBreakpointsTest {
+    @Test fun guestCommandsKeepEditorIdentityAndUseMappedFilesForBothBreakpointKinds() = runBlocking {
+        val store = BreakpointStore()
+        val file = "/host/中文 main.cpp"
+        store.add(file, 8)
+        val points = LldbBreakpoints { it.replace("/host/", "/external-projects/demo/") }
+        val expected = """breakpoint set --file "/external-projects/demo/中文 main.cpp" --line 9"""
+        points.sync(store) { command ->
+            if (command == "breakpoint list") return@sync ""
+            assertThat(command).isEqualTo(expected)
+            "Breakpoint 7: where = app"
+        }
+        points.refreshCounts(store) { "7: file = 'main.cpp', locations = 1, resolved = 1, hit count = 5" }
+        assertThat(store.getAt(file, 8)?.hitCount).isEqualTo(5)
+        assertThat(points.temporaryCommand(file, 8)).isEqualTo("$expected --one-shot true")
+    }
+
     @Test fun temporaryBreakpointIsOneShotAndUsesOneBasedLines() {
         assertThat(temporaryBreakpointCommand("""src/中文 "main".cpp""", 0))
             .isEqualTo("""breakpoint set --file "src/中文 \"main\".cpp" --line 1 --one-shot true""")

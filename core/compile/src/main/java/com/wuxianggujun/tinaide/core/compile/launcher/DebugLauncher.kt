@@ -8,10 +8,7 @@ import java.io.File
 import timber.log.Timber
 
 /**
- * 调试启动器:准备 gdb/lldb 挂接所需的描述符。
- *
- * 校验产物可达,返回 [LaunchDescriptor.Debug]。
- * UI 层(CompileActionsHelper.uiBridge.startDebugSession)负责实际启动 gdbserver。
+ * 校验宿主产物。工作目录由运行配置解析，调试会话在启动 LLDB 前统一转换 guest 路径。
  *
  * 若产物 fingerprint 未开启 `generateDebugInfo`,记录 WARN 不失败(允许"无符号调试")。
  */
@@ -41,7 +38,7 @@ class DebugLauncher : Launcher {
             LaunchDescriptor.Debug(
                 artifact = artifact,
                 programPath = artifact.absolutePath,
-                workingDir = ctx.buildDir.absolutePath,
+                workingDir = ctx.projectRoot.absolutePath,
             )
         )
     }

@@ -165,7 +165,13 @@
             android:label="@string/wizard_title_new_project"
             android:theme="@style/Theme.TinaIDE" />
 
-        <!-- 依赖库安装（Ubuntu） -->
+        <activity
+            android:name=".ui.PermissionSetupActivity"
+            android:exported="false"
+            android:label="@string/settings_app_permissions"
+            android:theme="@style/Theme.TinaIDE" />
+
+        <!-- 内置工具链或可选 Linux 环境安装 -->
         <activity
             android:name=".ui.workspace.DependencyInstallActivity"
             android:exported="false"

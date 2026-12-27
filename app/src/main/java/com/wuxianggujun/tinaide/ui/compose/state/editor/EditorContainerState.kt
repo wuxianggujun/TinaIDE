@@ -1501,9 +1501,13 @@ class EditorContainerState(
         lspEditorManager.onTinaDocumentChanged(tabId, change, documentVersion)
     }
 
-    fun notifyFileSaved(tabId: String, file: File, fullText: String) {
+    fun notifyFileSaved(tabId: String, file: File, fullText: String = readTextFromTab(tabId).orEmpty()) {
         lspEditorManager.onFileSaved(context, tabId, file, fullText)
         PluginHostEventDispatcher.emitEditorSaved(tabId, file)
+    }
+
+    internal fun notifyFileReloaded(tabId: String, file: File) {
+        lspEditorManager.onBuildFileChanged(context, tabId, file)
     }
 
     suspend fun requestLspCompletion(

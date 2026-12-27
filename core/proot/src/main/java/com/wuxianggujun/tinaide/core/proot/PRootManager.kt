@@ -2,6 +2,8 @@ package com.wuxianggujun.tinaide.core.proot
 
 import android.content.Context
 import android.os.Build
+import com.wuxianggujun.tinaide.core.i18n.Strings
+import com.wuxianggujun.tinaide.core.i18n.strOr
 import com.wuxianggujun.tinaide.core.security.PathValidator
 import com.wuxianggujun.tinaide.exec.TinaExecPreloadMode
 import com.wuxianggujun.tinaide.exec.TinaExecRuntime
@@ -28,8 +30,8 @@ import timber.log.Timber
  * 如果从可写目录执行，会因为 W^X 保护而失败。
  */
 class PRootManager internal constructor(
-    private val context: Context,
-    private val rootfsPath: String,
+    internal val context: Context,
+    internal val rootfsPath: String,
     private val processStarter: (Array<String>, Array<String>, File) -> Process,
 ) {
     constructor(context: Context, rootfsPath: String) : this(
@@ -108,7 +110,8 @@ class PRootManager internal constructor(
      *
      * 这里做“快速失败”，引导用户安装匹配架构的 APK 或换 arm64 设备/模拟器。
      */
-    private fun ensureSupportedRuntime() {
+    internal fun ensureSupportedRuntime() {
+        UbuntuElfCompatibility.requireCompatible(context, File(rootfsPath))
         val libDir = nativeLibDir
         val deviceAbis = Build.SUPPORTED_ABIS.toList()
 
@@ -117,23 +120,7 @@ class PRootManager internal constructor(
 
         // x86_64 设备上运行 arm64 变体：大概率是翻译层环境，PRoot 执行不可靠
         if (deviceSupportsX8664Abi && appUsesArm64Libs) {
-            throw AbiMismatchException(
-                """
-                |架构不匹配错误：
-                |
-                |检测到当前设备/模拟器支持 x86_64，但应用正在使用 arm64 原生库（可能处于 native bridge/翻译层环境）。
-                |该环境下 PRoot 通常无法正确启动，安装会卡住或失败。
-                |
-                |? 设备支持 ABI：${deviceAbis.joinToString()}
-                |? 应用 nativeLibraryDir：$libDir
-                |
-                |请使用以下任一方式：
-                |1) arm64 设备/模拟器 → 安装 arm64 版本 APK（app-arm64-v8a-*.apk）
-                |2) x86_64 设备/模拟器 → 安装 x86_64 版本 APK（app-x86_64-*.apk）
-                |
-                |提示：如已安装错误 variant，请先卸载再安装正确的 APK。
-                """.trimMargin()
-            )
+            throw AbiMismatchException(Strings.proot_guest_abi_mismatch.strOr(context))
         }
     }
 
@@ -263,7 +250,7 @@ class PRootManager internal constructor(
 
         // Use a real child process so a launch mode is not cached merely because
         // the initial guest shell and its builtins can run.
-        val probeCmd = listOf("/bin/sh", "-c", "/bin/true && echo $LAUNCH_PROBE_MARKER")
+        val probeCmd = launchProbeCommand
         // Android 15+ 必须使用 nativeLibraryDir，只需探测启动模式（direct/linker）
         val candidates = listOf(
             LaunchConfig(mode = "direct"),
@@ -332,34 +319,24 @@ class PRootManager internal constructor(
         env: Map<String, String> = emptyMap(),
         timeout: Long? = 60_000,
         stdin: String? = null
+    ): PRootResult = runGuest(command, workDir, env, timeout, stdin = stdin)
+
+    private suspend fun runGuest(
+        command: List<String>,
+        workDir: String,
+        env: Map<String, String>,
+        timeout: Long?,
+        stdin: String? = null,
+        onProcessStarted: ((Process) -> Unit)? = null,
+        onOutput: ((String) -> Unit)? = null,
     ): PRootResult = withContext(Dispatchers.IO) {
         ensureSupportedRuntime()
         val startTime = System.currentTimeMillis()
         val mappedWorkDir = validateAndMapWorkDir(workDir)
 
-        val sessionLogger = PRootSessionLogger.create(context)
-
         val prootCommand = buildPRootCommandLine(command, mappedWorkDir)
-
-        // 构建环境变量
-        val envMap = mutableMapOf<String, String>()
-        envMap["LD_LIBRARY_PATH"] = listOfNotNull(nativeLibDir.takeIf { it.isNotBlank() })
-            .filter { it.isNotBlank() }
-            .distinct()
-            .joinToString(":")
-        applyEnvironment(envMap, env)
-        // 设置工作目录（init-proot.sh 需要）
+        val envMap = baseEnvironment(env)
         envMap["WORK_DIR"] = mappedWorkDir
-        // 不把 LD_PRELOAD 直接带进外层 /system/bin/sh，实际 preload 由 init-proot.sh
-        // 在最终 exec proot/linker 前按启动模式注入。
-        envMap.remove("LD_PRELOAD")
-
-        sessionLogger?.apply {
-            envMap["PROOT_SESSION_LOG_FILE"] = sessionFile.absolutePath
-            envMap["PROOT_ERROR_LOG_FILE"] = errorFile.absolutePath
-            writeCommand(command.joinToString(" "))
-            writeInfo("workDir=${envMap["WORK_DIR"]}")
-        }
 
         // 选择并缓存可用的启动方式（避免在不同 ROM/架构上反复踩坑）
         // Android 15+ 必须使用 nativeLibraryDir 下的 libproot.so
@@ -372,23 +349,24 @@ class PRootManager internal constructor(
             applyLaunchConfig(envMap, cfg, overwrite = true)
         }
 
-        // 转换为环境变量数组
-        val envArray = envMap.map { "${it.key}=${it.value}" }.toTypedArray()
-
-        Timber.tag("PRootManager").d("Executing command: %s", prootCommand.joinToString(" "))
-        Timber.tag("PRootManager").d("LD_LIBRARY_PATH: %s", envMap["LD_LIBRARY_PATH"])
-        Timber.tag("PRootManager").d("PROOT_LOADER: %s", envMap["PROOT_LOADER"])
-
-        sessionLogger?.writeInfo("proot=${prootCommand.joinToString(" ")}")
-
+        val sessionLogger = PRootSessionLogger.create(context)
         try {
+            sessionLogger?.apply {
+                envMap["PROOT_SESSION_LOG_FILE"] = sessionFile.absolutePath
+                envMap["PROOT_ERROR_LOG_FILE"] = errorFile.absolutePath
+                writeCommand(command.firstOrNull().orEmpty())
+                writeInfo("workDir=$mappedWorkDir")
+            }
+            val envArray = envMap.map { "${it.key}=${it.value}" }.toTypedArray()
             val finalResult = try {
                 PRootProcessRunner.run(
                     startProcess = { startHostProcess(prootCommand.toTypedArray(), envArray) },
                     timeoutMs = timeout,
                     stdin = stdin,
-                    onStdout = { sessionLogger?.writeStdout(it) },
-                    onStderr = { sessionLogger?.writeStderr(it) },
+                    tailLines = if (onOutput != null) OUTPUT_TAIL_MAX_LINES else null,
+                    onProcessStarted = onProcessStarted,
+                    onStdout = { sessionLogger?.writeStdout(it); onOutput?.invoke(it) },
+                    onStderr = { sessionLogger?.writeStderr(it); onOutput?.invoke(it) },
                 )
             } catch (e: IOException) {
                 Timber.tag("PRootManager").e(e, "Failed to execute proot process")
@@ -425,74 +403,7 @@ class PRootManager internal constructor(
         timeout: Long? = null,
         onProcessStarted: ((Process) -> Unit)? = null,
         onOutput: (String) -> Unit = {}
-    ): PRootResult = withContext(Dispatchers.IO) {
-        ensureSupportedRuntime()
-        val startTime = System.currentTimeMillis()
-
-        val sessionLogger = PRootSessionLogger.create(context)
-
-        val prootCommand = buildPRootCommandLine(command, workDir)
-
-        // 构建环境变量
-        val envMap = mutableMapOf<String, String>()
-        envMap["LD_LIBRARY_PATH"] = listOfNotNull(nativeLibDir.takeIf { it.isNotBlank() })
-            .filter { it.isNotBlank() }
-            .distinct()
-            .joinToString(":")
-        applyEnvironment(envMap, env)
-        // 设置工作目录（init-proot.sh 需要）
-        envMap["WORK_DIR"] = toGuestPath(workDir)
-        // 不把 LD_PRELOAD 直接带进外层 /system/bin/sh，实际 preload 由 init-proot.sh
-        // 在最终 exec proot/linker 前按启动模式注入。
-        envMap.remove("LD_PRELOAD")
-
-        sessionLogger?.apply {
-            envMap["PROOT_SESSION_LOG_FILE"] = sessionFile.absolutePath
-            envMap["PROOT_ERROR_LOG_FILE"] = errorFile.absolutePath
-            writeCommand(command.joinToString(" "))
-            writeInfo("workDir=${envMap["WORK_DIR"]}")
-            writeInfo("proot=${prootCommand.joinToString(" ")}")
-        }
-
-        // Android 15+ 必须使用 nativeLibraryDir 下的 libproot.so
-        val launchConfig = if (env.containsKey("PROOT_LAUNCH_MODE")) {
-            null
-        } else {
-            ensureLaunchConfig(envMap)
-        }
-        launchConfig?.let { cfg ->
-            applyLaunchConfig(envMap, cfg, overwrite = true)
-        }
-
-        val envArray = envMap.map { "${it.key}=${it.value}" }.toTypedArray()
-
-        try {
-            val finalResult = try {
-                PRootProcessRunner.run(
-                    startProcess = { startHostProcess(prootCommand.toTypedArray(), envArray) },
-                    timeoutMs = timeout,
-                    tailLines = OUTPUT_TAIL_MAX_LINES,
-                    onProcessStarted = onProcessStarted,
-                    onStdout = { line -> sessionLogger?.writeStdout(line); onOutput(line) },
-                    onStderr = { line -> sessionLogger?.writeStderr(line); onOutput(line) },
-                )
-            } catch (e: IOException) {
-                Timber.tag("PRootManager").e(e, "Failed to execute proot process")
-                PRootResult(
-                    exitCode = -1,
-                    stdout = "",
-                    stderr = "Failed to execute PRoot process: ${e.message}",
-                    durationMs = System.currentTimeMillis() - startTime,
-                )
-            }
-
-            updateLaunchPolicyAfterExecution(finalResult, launchConfig, env, sessionLogger)
-            sessionLogger?.writeExit(finalResult.exitCode, finalResult.timedOut, finalResult.durationMs)
-            finalResult
-        } finally {
-            sessionLogger?.close()
-        }
-    }
+    ): PRootResult = runGuest(command, workDir, env, timeout, onProcessStarted = onProcessStarted, onOutput = onOutput)
 
     private fun updateLaunchPolicyAfterExecution(
         result: PRootResult,
@@ -539,20 +450,9 @@ class PRootManager internal constructor(
         workDir: String = "/",
         extraEnv: Map<String, String> = emptyMap()
     ): InteractiveProcess {
-        ensureSupportedRuntime()
-        val mappedWorkDir = validateAndMapWorkDir(workDir)
-        val prootCommand = buildPRootCommandLine(command, mappedWorkDir)
-
-        // 交互式进程和普通 execute() 共用同一套环境约定。
-        val envMap = buildExecEnvironment(extraEnv).toMutableMap()
-        // 设置工作目录（init-proot.sh 需要）
-        envMap["WORK_DIR"] = mappedWorkDir
-
-        val envArray = envMap.map { "${it.key}=${it.value}" }.toTypedArray()
-
-        Timber.tag("PRootManager").d("Starting interactive proot: %s", prootCommand.joinToString(" "))
-
-        val process = startHostProcess(prootCommand.toTypedArray(), envArray)
+        val plan = buildHostLaunchPlan(command, workDir, extraEnv)
+        val envArray = plan.environment.map { "${it.key}=${it.value}" }.toTypedArray()
+        val process = processStarter(plan.argv.toTypedArray(), envArray, File(plan.workingDirectory))
         return InteractiveProcessImpl(process)
     }
 
@@ -605,9 +505,19 @@ class PRootManager internal constructor(
     /**
      * 映射并校验 guest 工作目录，供 execute / startInteractive / buildPRootCommandLine 共用。
      */
-    private fun validateAndMapWorkDir(workDir: String): String {
+    fun validateAndMapWorkDir(workDir: String): String {
         val mapped = toGuestPath(workDir)
         pathValidator.validateGuestWorkDir(mapped)
+        return mapped
+    }
+
+    /** Only mounted project files are valid LLDB targets and source locations. */
+    fun toGuestProjectFile(path: String): String {
+        val mapped = toGuestPath(path)
+        require(
+            (mapped.startsWith("/projects/") || mapped.startsWith("/workspace/") || mapped.startsWith("/external-projects/")) &&
+                ".." !in mapped.split('/') && pathValidator.isGuestPathAllowed(mapped)
+        ) { Strings.debug_guest_path_unavailable.strOr(context) }
         return mapped
     }
 
@@ -750,7 +660,10 @@ class PRootManager internal constructor(
             applyTinaExecBridgeEnvironment(targetEnv)
         }
 
-        extraEnv.forEach { (key, value) -> targetEnv[key] = value }
+        // Run configuration variables cannot replace the validated mounts or the host launcher.
+        extraEnv.forEach { (key, value) ->
+            if (key !in HOST_LAUNCH_KEYS) targetEnv[key] = value
+        }
 
         logCompatOnceIfNeeded(
             kernelRelease = targetEnv["KERNEL_RELEASE"].orEmpty(),
@@ -810,17 +723,18 @@ class PRootManager internal constructor(
 
     private fun shouldEnableTinaExecBridge(extraEnv: Map<String, String>): Boolean = extraEnv[ENV_TINA_PROOT_ENABLE_TINA_EXEC] == "1"
 
-    fun buildExecEnvironment(extraEnv: Map<String, String> = emptyMap()): Map<String, String> {
-        val env = mutableMapOf<String, String>()
-        env["LD_LIBRARY_PATH"] = listOfNotNull(nativeLibDir.takeIf { it.isNotBlank() })
-            .filter { it.isNotBlank() }
-            .distinct()
-            .joinToString(":")
+    private fun baseEnvironment(extraEnv: Map<String, String>): MutableMap<String, String> {
+        val env = mutableMapOf("LD_LIBRARY_PATH" to nativeLibDir)
         applyEnvironment(env, extraEnv)
-        applyCachedLaunchConfig(env)
         // 不把 LD_PRELOAD 直接带进外层 /system/bin/sh，实际 preload 由 init-proot.sh
         // 在最终 exec proot/linker 前按启动模式注入。
         env.remove("LD_PRELOAD")
+        return env
+    }
+
+    fun buildExecEnvironment(extraEnv: Map<String, String> = emptyMap()): Map<String, String> {
+        val env = baseEnvironment(extraEnv)
+        applyCachedLaunchConfig(env)
         val filesDir = context.filesDir.absolutePath
         // HOME 保持为 /root（由 applyEnvironment 设置），不要覆盖为私有路径
         env["TINA_BASE"] = filesDir
@@ -906,12 +820,19 @@ class PRootManager internal constructor(
     }
 
     companion object {
+        private val HOST_LAUNCH_KEYS = setOf(
+            "ROOTFS_PATH", "NATIVE_LIB_DIR", "WORK_DIR", "WORKSPACE_HOST_DIR", "PROJECTS_HOST_DIR",
+            "PUBLIC_PROJECTS_HOST_DIR", "LINKER", "PROOT_BIN", "PROOT_LOADER", "PROOT_LOADER32",
+            "PROOT_TMP_DIR", "PROOT_LOG_DIR", "PROOT_SESSION_LOG_FILE", "PROOT_ERROR_LOG_FILE",
+            "TINA_PROOT__LD_PRELOAD_DIRECT", "TINA_PROOT__LD_PRELOAD_LINKER",
+        )
         private const val ENV_TINA_PROOT_LD_PRELOAD_DIRECT = "TINA_PROOT__LD_PRELOAD_DIRECT"
         private const val ENV_TINA_PROOT_LD_PRELOAD_LINKER = "TINA_PROOT__LD_PRELOAD_LINKER"
         private const val ENV_TINA_PROOT_ENABLE_TINA_EXEC = "TINA_PROOT_ENABLE_TINA_EXEC"
         private val initScriptLock = Any()
         internal const val LAUNCH_CONFIG_VERSION = "guest-child-probe-v3"
         private const val LAUNCH_PROBE_MARKER = "__TINA_PROOT_OK__"
+        internal val launchProbeCommand = listOf("/bin/sh", "-c", "/bin/true && echo $LAUNCH_PROBE_MARKER")
         internal fun isSuccessfulLaunchProbe(exitCode: Int?, stdout: String): Boolean =
             exitCode == 0 && stdout.lineSequence().any { it == LAUNCH_PROBE_MARKER }
         private const val OUTPUT_TAIL_MAX_LINES = 200
@@ -973,16 +894,7 @@ internal class InteractiveProcessImpl(
         process.waitFor()
     }
 
-    override fun destroy() {
-        // PRoot installs a SIGTERM handler that kills its traced guest processes.
-        // A direct SIGKILL skips that cleanup and can leave guest children running.
-        runCatching { process.destroy() }
-        val stopped = runCatching { process.waitFor(300, TimeUnit.MILLISECONDS) }.getOrDefault(false)
-        if (!stopped && process.isAlive) {
-            runCatching { process.destroyForcibly() }
-            runCatching { process.waitFor(300, TimeUnit.MILLISECONDS) }
-        }
-    }
+    override fun destroy() = PRootProcessRunner.terminate(process, graceMs = 300)
 }
 
 /**

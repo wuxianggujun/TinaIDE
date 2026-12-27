@@ -4,6 +4,7 @@ import android.content.Context
 import com.wuxianggujun.tinaide.core.linux.LinuxEnvironmentProvider
 import com.wuxianggujun.tinaide.core.linux.LinuxRunModePolicy
 import com.wuxianggujun.tinaide.core.lsp.CompileDatabaseProvider
+import com.wuxianggujun.tinaide.core.lsp.CxxCompileDatabaseSource
 import com.wuxianggujun.tinaide.project.ProjectCppStandardResolver
 import java.io.File
 import kotlinx.coroutines.CancellationException
@@ -44,7 +45,14 @@ internal class LspCompileSetupCache(
     data class Setup(
         val prepared: CompileDatabaseProvider.Prepared,
         val compileCommandsDir: File,
-    )
+    ) {
+        private val source = File(prepared.sourceCompileCommandsDir, "compile_commands.json")
+        private val modifiedAt = source.lastModified()
+        private val size = source.length()
+
+        fun hasCurrentDatabase(): Boolean = source.isFile && source.lastModified() == modifiedAt &&
+            source.length() == size && File(compileCommandsDir, "compile_commands.json").length() > 0L
+    }
 
     private data class PendingTask(
         val revision: Long,
@@ -215,12 +223,15 @@ internal class LspCompileSetupCache(
     ): Boolean = withContext(Dispatchers.IO) {
         runCatching {
             val currentProvider = getProvider(context)
+            if (!cached.hasCurrentDatabase()) return@runCatching false
             // 外部权威数据库过期后（CMakeLists 改过而未重新 configure），缓存冻结的 stale 标记会失真，
             // 需重新比一次 mtime；变过期就判定不新鲜，让 resolve() 重新 prepare() 刷新信号。
-            val staleChanged = currentProvider.isCompileDatabaseStale(
-                cached.prepared.workspaceRoot,
-                cached.compileCommandsDir,
-            ) != cached.prepared.compileDatabaseStale
+            val staleChanged = cached.prepared.compileDatabaseSource == CxxCompileDatabaseSource.EXTERNAL &&
+                cached.prepared.projectType == CompileDatabaseProvider.ProjectType.CMAKE_PROJECT &&
+                currentProvider.isCompileDatabaseStale(
+                    cached.prepared.workspaceRoot,
+                    cached.prepared.sourceCompileCommandsDir,
+                ) != cached.prepared.compileDatabaseStale
             if (staleChanged) return@runCatching false
             val currentFingerprint = currentProvider.computePackageFingerprint(cached.prepared.workspaceRoot)
             val currentRuntimeIdentity = currentProvider.resolveRuntimeIdentity(cached.prepared.workspaceRoot)

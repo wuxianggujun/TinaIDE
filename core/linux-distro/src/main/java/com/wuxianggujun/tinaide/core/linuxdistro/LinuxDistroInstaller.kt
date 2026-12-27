@@ -4,6 +4,8 @@ import java.io.File
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.io.path.ExperimentalPathApi
+import kotlin.io.path.deleteRecursively
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -23,6 +25,10 @@ private object LinuxDistroMutationLocks {
         return locks.computeIfAbsent(key) { Mutex() }
     }
 }
+
+// Guest directory symlinks can point outside this tree when resolved on the host.
+@OptIn(ExperimentalPathApi::class)
+internal fun File.deleteRootfsTree() = toPath().deleteRecursively()
 
 class LinuxDistroInstaller(
     private val catalog: LinuxDistroCatalog,
@@ -95,9 +101,7 @@ class LinuxDistroInstaller(
         }
 
         val stagingRootfsDir = request.layout.newStagingRootfsDir(resolved.distro.id)
-        check(!stagingRootfsDir.exists() || stagingRootfsDir.deleteRecursively()) {
-            "Failed to clean linux distro staging directory: ${stagingRootfsDir.absolutePath}"
-        }
+        stagingRootfsDir.deleteRootfsTree()
         try {
             progress(request.progress(LinuxDistroInstallPhase.EXTRACTING, 0.50f, resolved))
             archiveExtractor.extract(
@@ -141,7 +145,7 @@ class LinuxDistroInstaller(
                 installed = true,
             )
         } catch (throwable: Throwable) {
-            stagingRootfsDir.deleteRecursively()
+            runCatching { stagingRootfsDir.deleteRootfsTree() }.onFailure(throwable::addSuppressed)
             throw throwable
         }
     }
@@ -163,13 +167,11 @@ class LinuxDistroInstaller(
             check(stagingRootfsDir.renameTo(targetRootfsDir)) {
                 "Failed to move rootfs from ${stagingRootfsDir.absolutePath} to ${targetRootfsDir.absolutePath}"
             }
-
-            backupRootfsDir?.deleteRecursively()
         } catch (throwable: Throwable) {
             if (backupRootfsDir != null && backupRootfsDir.exists()) {
                 val restoreFailure = runCatching {
                     if (targetRootfsDir.exists()) {
-                        targetRootfsDir.deleteRecursively()
+                        targetRootfsDir.deleteRootfsTree()
                     }
                     check(backupRootfsDir.renameTo(targetRootfsDir)) {
                         "Failed to restore rootfs backup from ${backupRootfsDir.absolutePath} to ${targetRootfsDir.absolutePath}"
@@ -178,6 +180,15 @@ class LinuxDistroInstaller(
                 restoreFailure?.let(throwable::addSuppressed)
             }
             throw throwable
+        }
+        // The replacement is committed. A partially deleted backup is no longer safe to restore.
+        // Retry leftover backup cleanup during the next interrupted-replacement recovery.
+        if (backupRootfsDir != null) {
+            try {
+                backupRootfsDir.deleteRootfsTree()
+            } catch (_: java.io.IOException) {
+                // Keep the published rootfs intact.
+            }
         }
     }
 
@@ -203,9 +214,7 @@ class LinuxDistroInstaller(
             }
         }
         backups.filter(File::exists).forEach { staleBackup ->
-            check(staleBackup.deleteRecursively()) {
-                "Failed to clean interrupted linux distro backup"
-            }
+            staleBackup.deleteRootfsTree()
         }
     }
 
@@ -222,9 +231,7 @@ class LinuxDistroInstaller(
                     Files.isDirectory(candidate.toPath(), LinkOption.NOFOLLOW_LINKS)
             }
             .forEach { staleStaging ->
-                check(staleStaging.deleteRecursively()) {
-                    "Failed to clean interrupted linux distro staging directory"
-                }
+                staleStaging.deleteRootfsTree()
             }
     }
 

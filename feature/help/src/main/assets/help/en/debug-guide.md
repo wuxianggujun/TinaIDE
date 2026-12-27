@@ -12,7 +12,7 @@ Use a debug build to retain symbols. In custom CMake or Make configurations, inc
 
 ## Tablet layout and controls
 
-At 600 dp or wider, choose **Settings → Appearance → Tablet sidebar position** to dock the sidebar on the left or right. The menu button toggles it. Opening a file leaves it docked. Below 600 dp, swipe in from the left. The wide toolbar places **Run** to the left of **Debug**.
+At 600 dp or wider, choose **Settings → Appearance → Tablet sidebar position** to dock the sidebar on the left or right. The menu button toggles it. Opening a file leaves it docked. Below 600 dp, swipe in from the left. **Debug** appears next to **Run** whenever the toolbar has room.
 
 ## Current capabilities
 
@@ -45,7 +45,7 @@ Add a single-line expression such as `items[index]` under **Watch**. It is evalu
 1. Select the native toolchain and Android sysroot, then build the project successfully. PRoot is not required.
 2. For CMake, select the **Debug** build type. Custom Make/CMake settings should include `-g -O0` and avoid `strip`.
 3. Open the `.c` / `.cpp` file and tap a line number to add or remove a breakpoint.
-4. Tap the toolbar's debug icon. In a compact window, long-press Run and choose **Debug**. The action saves and builds the project before starting LLDB; the first session extracts the bundled debugger.
+4. Tap **Debug** on the toolbar. If the button is hidden, long-press **Run** and choose **Debug**. TinaIDE saves and builds the project before starting LLDB. The first session extracts the bundled debugger.
 5. Execution first stops at `main`. Choose **Continue** to reach your breakpoint, then inspect **Variables / Call stack / Console** in the debug panel.
 6. Or place the caret on a source line and choose **Run to cursor** to stop there temporarily. Use **Step over / Step into / Step out** to follow execution, and choose **Stop** when finished.
 

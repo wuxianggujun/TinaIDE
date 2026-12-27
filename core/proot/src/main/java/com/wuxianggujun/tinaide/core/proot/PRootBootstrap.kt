@@ -90,8 +90,11 @@ object PRootBootstrap {
         return rootfsDir.isDirectory && RootfsFileChecks.exists(rootfsDir, shellPath)
     }
 
-    private fun isProfileReady(profile: RootfsProfile): Boolean =
-        hasProfileShell(profile) && RootfsBootstrapStateStore.isComplete(File(profile.rootfsPath))
+    private fun isProfileReady(profile: RootfsProfile): Boolean {
+        val root = File(profile.rootfsPath)
+        return hasProfileShell(profile) && RootfsBootstrapStateStore.isComplete(root) &&
+            !UbuntuElfCompatibility.hasPageMismatch(root)
+    }
 
     private fun missingShellMessage(context: Context, profile: RootfsProfile): String {
         val shellPath = profile.shellPath.ifBlank { RootfsProfile.DEFAULT_SHELL_PATH }
