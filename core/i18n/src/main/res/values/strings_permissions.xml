@@ -1,13 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="settings_app_permissions">应用权限</string>
+    <string name="settings_desc_permissions">查看授权状态，按需开启权限</string>
+    <string name="permission_setup_description">以下权限均可选。点按需要的权限，或直接继续安装工具链。稍后可在“设置 → 应用权限”中调整。</string>
+    <string name="permission_setup_continue">继续安装工具链</string>
+    <string name="storage_permission_title">公共项目目录</string>
+    <string name="storage_permission_description">读写 Documents/TinaIDE 需要“所有文件访问权限”。这会允许访问其他共享文件，使用私有目录无需授权。</string>
     <string name="microphone_permission_title">麦克风与录音</string>
-    <string name="microphone_permission_description">用于 AI 语音输入和你运行的录音程序。只在使用时授权，拒绝不影响编辑与编译。</string>
-    <string name="microphone_permission_granted">已授权</string>
-    <string name="microphone_permission_not_granted">未授权</string>
-    <string name="microphone_permission_denied">未获得录音权限。你仍可继续使用其他功能；需要录音时，可以重新申请或在系统应用权限中开启麦克风。</string>
-    <string name="microphone_permission_open_settings">打开系统权限设置</string>
-    <string name="microphone_permission_settings_unavailable">无法打开系统权限设置，请在系统设置中找到 TinaIDE 并管理麦克风权限。</string>
+    <string name="microphone_permission_description">用于 AI 语音输入和你在 IDE 中运行的录音程序。</string>
+    <string name="camera_permission_title">相机</string>
+    <string name="camera_permission_description">用于聊天拍照和在 IDE 中运行的相机程序。</string>
+    <string name="notification_permission_title">通知</string>
+    <string name="notification_permission_description">在通知栏显示后台服务和任务状态。</string>
+    <string name="app_permission_granted">已授权</string>
+    <string name="app_permission_not_granted">未授权</string>
+    <string name="app_permission_denied">未获得此权限，其他功能仍可使用。你可以稍后重试，或在系统设置中授权。</string>
+    <string name="app_permission_open_settings">打开系统设置</string>
+    <string name="app_permission_settings_unavailable">无法打开权限页面，请在系统设置中找到 TinaIDE 并管理权限。</string>
     <string name="public_projects_access_title">显示公共目录中的项目</string>
     <string name="public_projects_access_explanation">要浏览和编辑 Documents/TinaIDE 中的项目，需要授予存储访问权限。只使用私有目录时无需授权。</string>
     <string name="public_projects_access_denied">未获得公共目录访问权限。你仍可使用私有目录，也可以稍后在系统设置中授权。</string>

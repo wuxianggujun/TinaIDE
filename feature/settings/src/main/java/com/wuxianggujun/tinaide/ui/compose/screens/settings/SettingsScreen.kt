@@ -44,6 +44,7 @@ import com.wuxianggujun.tinaide.ui.compose.components.TinaDropdownMenuSectionHea
 import com.wuxianggujun.tinaide.ui.compose.components.TinaDropdownMenuSectionTitle
 import com.wuxianggujun.tinaide.ui.compose.components.TinaTopBar
 import com.wuxianggujun.tinaide.ui.compose.screens.settings.sections.AboutSettingsSection
+import com.wuxianggujun.tinaide.ui.compose.screens.settings.sections.AppPermissionsSection
 import com.wuxianggujun.tinaide.ui.compose.screens.settings.sections.AppearanceSettingsSection
 import com.wuxianggujun.tinaide.ui.compose.screens.settings.sections.CompilerSettingsSection
 import com.wuxianggujun.tinaide.ui.compose.screens.settings.sections.DeveloperOptionsSection
@@ -80,6 +81,7 @@ sealed class SettingsRoute(val route: String, val title: Int) {
     data object Git : SettingsRoute("git", Strings.settings_title_git)
     data object Appearance : SettingsRoute("appearance", Strings.settings_title_appearance)
     data object Keyboard : SettingsRoute("keyboard", Strings.settings_title_keyboard)
+    data object Permissions : SettingsRoute("permissions", Strings.settings_app_permissions)
     data object Plugins : SettingsRoute("plugins", Strings.settings_title_plugins)
     data object Packages : SettingsRoute("packages", Strings.settings_title_packages)
     data object PluginMarketplace : SettingsRoute("plugin_marketplace", Strings.plugin_marketplace_title)
@@ -434,6 +436,7 @@ fun SettingsScreen(
                     )
                     SettingsScrollableContent.Appearance -> AppearanceSettingsSection(settingsViewModel)
                     SettingsScrollableContent.Keyboard -> KeyboardSettingsSection()
+                    SettingsScrollableContent.Permissions -> AppPermissionsSection()
                     SettingsScrollableContent.Developer -> DeveloperOptionsSection(
                         onNavigateBack = onNavigateBack
                     )

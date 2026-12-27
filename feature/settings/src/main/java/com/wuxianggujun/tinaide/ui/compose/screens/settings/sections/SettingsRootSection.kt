@@ -2,6 +2,8 @@ package com.wuxianggujun.tinaide.ui.compose.screens.settings.sections
 
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -15,7 +17,6 @@ import com.wuxianggujun.tinaide.core.i18n.Strings
 import com.wuxianggujun.tinaide.ui.compose.icons.TinaTabIcons
 import com.wuxianggujun.tinaide.ui.compose.screens.settings.SettingsRoute
 import com.wuxianggujun.tinaide.ui.compose.screens.settings.components.SettingsCard
-import com.wuxianggujun.tinaide.ui.compose.screens.settings.components.SettingsCategoryTitle
 import com.wuxianggujun.tinaide.ui.compose.screens.settings.components.SettingsMenuItemWithIcon
 
 // 定义图标颜色
@@ -29,6 +30,7 @@ private val AiIconColor = Color(0xFF6750A4)
 private val GitIconColor = Color(0xFF34A853)
 private val AppearanceIconColor = Color(0xFFE91E63)
 private val KeyboardIconColor = Color(0xFF9C27B0)
+private val PermissionsIconColor = Color(0xFF00897B)
 private val PluginsIconColor = Color(0xFF4A90D9)
 private val PackagesIconColor = Color(0xFF00BCD4)
 private val HelpIconColor = Color(0xFF2196F3)
@@ -142,13 +144,16 @@ internal fun SettingsRootSection(onNavigateTo: (SettingsRoute) -> Unit) {
             title = stringResource(Strings.settings_title_keyboard),
             subtitle = stringResource(Strings.settings_desc_keyboard),
             onClick = { onNavigateTo(SettingsRoute.Keyboard) },
+            showDivider = true
+        )
+        SettingsMenuItemWithIcon(
+            imageVector = Icons.Default.Security,
+            iconBackgroundColor = PermissionsIconColor,
+            title = stringResource(Strings.settings_app_permissions),
+            subtitle = stringResource(Strings.settings_desc_permissions),
+            onClick = { onNavigateTo(SettingsRoute.Permissions) },
             showDivider = false
         )
-    }
-
-    SettingsCategoryTitle(stringResource(Strings.settings_app_permissions))
-    SettingsCard {
-        MicrophonePermissionItem()
     }
 
     // 其他设置（帮助、开发者选项、关于）

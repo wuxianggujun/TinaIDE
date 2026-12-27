@@ -8,6 +8,7 @@ import com.wuxianggujun.tinaide.core.ndk.AndroidNativeToolchainManager
 import com.wuxianggujun.tinaide.core.ndk.AndroidSysrootManager
 import com.wuxianggujun.tinaide.core.proot.PRootBootstrap
 import com.wuxianggujun.tinaide.core.proot.ToolchainConfig
+import com.wuxianggujun.tinaide.ui.PermissionSetupActivity
 import com.wuxianggujun.tinaide.ui.workspace.DependencyInstallActivity
 import timber.log.Timber
 
@@ -36,29 +37,32 @@ class StartupFlowManager(
     fun checkStartupFlow(): Intent? {
         Timber.tag(TAG).d("Checking startup flow...")
         return runCatching {
-            if (requiresDependencyInstallation()) {
-                // 依赖未就绪：进入解压安装页（默认内置 Clang 资产）
-                Timber.tag(TAG).i("Dependency installation required, redirecting to installer")
-                DependencyInstallActivity.createIntent(
-                    context = context,
-                    config = ToolchainConfig.recommended(),
-                    installLinuxEnvironment = false
-                )
-            } else {
-                Timber.tag(TAG).d("Startup checks passed, entering main interface")
-                null
+            if (!configManager.get(ConfigKeys.PermissionSetupCompleted)) {
+                if (isFirstLaunch()) {
+                    return@runCatching Intent(context, PermissionSetupActivity::class.java)
+                }
+                // 旧版本已完成初始化。先迁移标记，避免修复缺失资产时再次引导。
+                configManager.set(ConfigKeys.PermissionSetupCompleted, true)
             }
+            if (requiresDependencyInstallation()) nativeInstallIntent() else null
         }.onFailure { error ->
             Timber.tag(TAG).e(error, "Startup check failed; redirecting to dependency installer")
         }.getOrElse {
             // 读取配置或资产状态异常时 fail-safe，避免停留在 Splash 或进入半初始化工作区。
-            DependencyInstallActivity.createIntent(
-                context = context,
-                config = ToolchainConfig.recommended(),
-                installLinuxEnvironment = false,
-            )
+            nativeInstallIntent()
         }
     }
+
+    fun completePermissionSetup(): Intent {
+        configManager.set(ConfigKeys.PermissionSetupCompleted, true)
+        return nativeInstallIntent()
+    }
+
+    private fun nativeInstallIntent(): Intent = DependencyInstallActivity.createIntent(
+        context = context,
+        config = ToolchainConfig.recommended(),
+        installLinuxEnvironment = false,
+    )
 
     /**
      * 是否需要先进入依赖安装流程

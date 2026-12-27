@@ -15,7 +15,9 @@ Settings is grouped into development, experience, app permissions, and other sec
 
 **Storage → MT access** exposes TinaIDE-owned directories through the system document picker; it does not give the IDE more access to your device. Turn it off if you do not need this entry.
 
-Microphone access is requested when needed, rather than on startup. The permission row refreshes when returning from system settings, including expired one-time grants and revocation. Tap an already granted row to manage access in Android settings.
+On first launch, **App permissions** appears before the toolchain is extracted. All permissions are optional. Tap **Continue to toolchain installation** to skip them. Later, open **Settings → App permissions** and tap a row to request or manage access. Status updates when you return from Android settings.
+
+On Android 11 and later, working directly in the public project folder requires All files access, which also covers other shared files. Private projects need no storage permission. Camera access lets you take photos in chat and use the camera in programs run in the IDE. On Android 13 and later, you can allow notifications for background services and tasks.
 
 ## Development
 

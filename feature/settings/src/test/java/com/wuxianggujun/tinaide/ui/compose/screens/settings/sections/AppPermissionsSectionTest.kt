@@ -12,22 +12,24 @@ import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
-class MicrophonePermissionItemTest {
+class AppPermissionsSectionTest {
     private val context = RuntimeEnvironment.getApplication()
 
     @Test
     fun reflectsGrantAndRevocationWithoutCachingThePermission() {
-        shadowOf(context).denyPermissions(Manifest.permission.RECORD_AUDIO)
-        assertThat(hasMicrophonePermission(context)).isFalse()
-        shadowOf(context).grantPermissions(Manifest.permission.RECORD_AUDIO)
-        assertThat(hasMicrophonePermission(context)).isTrue()
-        shadowOf(context).denyPermissions(Manifest.permission.RECORD_AUDIO)
-        assertThat(hasMicrophonePermission(context)).isFalse()
+        for (permission in listOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA, Manifest.permission.POST_NOTIFICATIONS)) {
+            shadowOf(context).denyPermissions(permission)
+            assertThat(hasRuntimePermission(context, permission)).isFalse()
+            shadowOf(context).grantPermissions(permission)
+            assertThat(hasRuntimePermission(context, permission)).isTrue()
+            shadowOf(context).denyPermissions(permission)
+            assertThat(hasRuntimePermission(context, permission)).isFalse()
+        }
     }
 
     @Test
     fun settingsIntentTargetsTheCurrentApplicationIncludingIsolatedTestPackages() {
-        val intent = microphonePermissionSettingsIntent(context)
+        val intent = appPermissionSettingsIntent(context)
         assertThat(intent.action).isEqualTo(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
         assertThat(intent.data.toString()).isEqualTo("package:${context.packageName}")
     }

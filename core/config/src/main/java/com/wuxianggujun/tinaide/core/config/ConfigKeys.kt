@@ -172,6 +172,12 @@ sealed class ConfigKey<T>(val key: String, val default: T) {
         default = false
     )
 
+    /** 用户已走过可选的权限引导。实际授权状态始终从 Android 读取。 */
+    object PermissionSetupCompleted : ConfigKey<Boolean>(
+        key = "startup.permission_setup_completed",
+        default = false
+    )
+
     /**
      * MT 管理器文件提供器开关
      * 默认开启，便于用户在日志上传失败或应用启动异常时通过 MT 管理器导出诊断文件。
@@ -217,5 +223,6 @@ object ConfigKeys {
     val SyncMode = ConfigKey.SyncMode
     val RootfsPath = ConfigKey.RootfsPath
     val WorkspaceSetupCompleted = ConfigKey.WorkspaceSetupCompleted
+    val PermissionSetupCompleted = ConfigKey.PermissionSetupCompleted
     val MTFileProviderEnabled = ConfigKey.MTFileProviderEnabled
 }

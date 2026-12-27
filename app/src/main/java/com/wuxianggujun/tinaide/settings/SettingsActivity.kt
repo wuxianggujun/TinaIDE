@@ -52,6 +52,7 @@ internal object SettingsActivitySupport {
         SettingsRoute.Git,
         SettingsRoute.Appearance,
         SettingsRoute.Keyboard,
+        SettingsRoute.Permissions,
         SettingsRoute.Plugins,
         SettingsRoute.Packages,
         SettingsRoute.PluginMarketplace,
