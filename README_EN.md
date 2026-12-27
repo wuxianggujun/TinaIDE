@@ -14,7 +14,7 @@
 
 1. Install the APK for your device on Android 9 or later. Choose `arm64-v8a` for ARM64 devices or `x86_64` for an x86_64 emulator. First launch verifies and extracts the bundled compiler and Android sysroot. The log icon shows progress.
 2. Download [Average-start.zip](docs/examples/Average-start.zip) without extracting it. Go to **Projects → ＋ → Import from Local**, pick a destination, then tap **Choose Archive** and select the ZIP. Open `Average-start` in the project list and run the `Average` target in **Debug** mode. It prints `Average: 7.0`.
-3. Tap line 5 to set a breakpoint. Choose **Debug** next to **Run** or long-press **Run** in a compact window. The first session unpacks LLDB. Choose **Continue** at `main`, then inspect `result` and the call stack.
+3. Tap line 5 to set a breakpoint. Choose **Debug** next to **Run**. If the button is hidden, long-press **Run** and choose **Debug**. The first session unpacks LLDB. Choose **Continue** at `main`, then inspect `result` and the call stack.
 4. Stop the session, change `/ 2` to `/ 2.0` on line 4 of `src/main.cpp` and repeat. Integer division discarded the fraction before assignment to `double`. The new value at the same breakpoint is `7.5`. Compare with [Average-fixed.zip](docs/examples/Average-fixed.zip) or [read the corrected source](docs/examples/android-cmake-debug/src/main.cpp).
 
 | Integer division | Floating-point division |

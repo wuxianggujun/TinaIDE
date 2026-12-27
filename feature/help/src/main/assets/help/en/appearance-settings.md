@@ -6,7 +6,7 @@ Open **Profile → Settings → Appearance** to change the app theme, tablet sid
 
 Select **Left** (the default) or **Right**. Return to the editor to see the project tree on that side. At widths of 600 dp or more, use the menu button to hide or reopen the docked sidebar. Below 600 dp, swipe from the left to open the drawer.
 
-In wide windows **Run** is next to **Debug**. Long-press **Run** in a compact window to choose **Debug**. The separate toolbar preference controls actions such as Continue and Step during an active [debug session](debug-guide.md).
+**Debug** appears next to **Run** whenever the toolbar has room. If the button is hidden, long-press **Run** and choose **Debug**. The separate toolbar preference controls actions such as Continue and Step during an active [debug session](debug-guide.md).
 
 ## Application theme
 

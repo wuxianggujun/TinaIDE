@@ -1,10 +1,15 @@
 package com.wuxianggujun.tinaide.ui.compose.screens.main
 
-import androidx.compose.foundation.layout.Box
+import androidx.annotation.StringRes
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
@@ -28,7 +33,6 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.annotation.StringRes
 import com.wuxianggujun.tinaide.core.commands.HostCommands
 import com.wuxianggujun.tinaide.core.compile.RunConfiguration
 import com.wuxianggujun.tinaide.core.compile.RunConfigurationManager
@@ -47,6 +51,8 @@ import com.wuxianggujun.tinaide.ui.compose.components.TinaDropdownMenuSectionHea
 import com.wuxianggujun.tinaide.ui.compose.components.TinaDropdownMenuSectionTitle
 import com.wuxianggujun.tinaide.ui.compose.icons.rememberTinaPainter
 import com.wuxianggujun.tinaide.ui.compose.state.editor.SplitEditorLayout
+
+private val TopBarButtonWidth = 40.dp
 
 internal data class TopBarCallbacks(
     val onOpenDrawer: () -> Unit,
@@ -128,27 +134,22 @@ internal fun MainActivityTopBar(
     TopAppBar(
         expandedHeight = 48.dp,
         title = {
-            val compactTitleWidthPx = with(LocalDensity.current) { 360.dp.toPx() }
-            val useCompactTitleLayout = screenWidthPx < compactTitleWidthPx
-            Box(
-                modifier = Modifier.fillMaxWidth(),
-                contentAlignment = Alignment.CenterEnd,
-            ) {
-                if (showDebugBarInTop) {
-                    DebugBar(
-                        debugStatus = debugStatus,
-                        canPause = debugViewModel.canPause.collectAsStateWithLifecycle().value,
-                        onContinue = { debugViewModel.continueExecution() },
-                        onStepOver = { debugViewModel.stepOver() },
-                        onStepInto = { debugViewModel.stepInto() },
-                        onStepOut = { debugViewModel.stepOut() },
-                        onPause = { debugViewModel.pauseExecution() },
-                        onStop = { debugViewModel.stopSession() },
-                        onRunToCursor = onRunToCursor,
-                        canRunToCursor = canRunToCursor,
-                        modifier = if (useCompactTitleLayout) Modifier.fillMaxWidth() else Modifier
-                    )
-                } else if (!isDebugActive) {
+            if (showDebugBarInTop) {
+                DebugBar(
+                    debugStatus = debugStatus,
+                    canPause = debugViewModel.canPause.collectAsStateWithLifecycle().value,
+                    onContinue = { debugViewModel.continueExecution() },
+                    onStepOver = { debugViewModel.stepOver() },
+                    onStepInto = { debugViewModel.stepInto() },
+                    onStepOut = { debugViewModel.stepOut() },
+                    onPause = { debugViewModel.pauseExecution() },
+                    onStop = { debugViewModel.stopSession() },
+                    onRunToCursor = onRunToCursor,
+                    canRunToCursor = canRunToCursor,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            } else if (!isDebugActive) {
+                EditorActionRow(callbacks, canUndo, canRedo, isDirty) {
                     val defaultRunConfigName = stringResource(Strings.run_config_default_name)
                     RunConfigSelector(
                         configManager = runConfigManager,
@@ -184,55 +185,20 @@ internal fun MainActivityTopBar(
                         debugIconRes = Drawables.ic_debug,
                         runTint = MaterialTheme.colorScheme.primary,
                         disabledTint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
-                        configSegmentMaxWidth = when {
-                            useCompactTitleLayout -> 72.dp
-                            isWideTopBar -> 140.dp
-                            else -> 110.dp
-                        },
+                        configSegmentMaxWidth = if (isWideTopBar) 140.dp else 110.dp,
                         showBuildButton = false,
-                        showDebugButton = isWideTopBar,
+                        showDebugButton = true,
                     )
                 }
             }
         },
         navigationIcon = {
-            // 左侧：文件树 + 撤销/重做（与右侧保存/溢出分开，降低误触）
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = callbacks.onOpenDrawer) {
-                    Icon(Icons.Default.Menu, stringResource(if (isWideTopBar) Strings.sidebar_toggle else Strings.content_desc_open_file_tree))
-                }
-                if (!isDebugActive) {
-                    EditHistoryActionButton(
-                        iconRes = Drawables.ic_undo,
-                        contentDescription = stringResource(Strings.content_desc_undo),
-                        enabled = canUndo,
-                        onClick = callbacks.onUndo,
-                    )
-                    EditHistoryActionButton(
-                        iconRes = Drawables.ic_redo,
-                        contentDescription = stringResource(Strings.content_desc_redo),
-                        enabled = canRedo,
-                        onClick = callbacks.onRedo,
-                    )
-                }
+            IconButton(onClick = callbacks.onOpenDrawer, modifier = Modifier.width(TopBarButtonWidth)) {
+                Icon(Icons.Default.Menu, stringResource(if (isWideTopBar) Strings.sidebar_toggle else Strings.content_desc_open_file_tree))
             }
         },
         actions = {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(end = 0.dp)
-            ) {
-                if (!isDebugActive) {
-                    SaveActionButton(
-                        isDirty = isDirty,
-                        onSave = callbacks.onSave
-                    )
-                }
-                MainActivityOverflowMenu(
-                    commands = overflowCommands,
-                    onExecuteCommand = onExecuteCommand
-                )
-            }
+            MainActivityOverflowMenu(commands = overflowCommands, onExecuteCommand = onExecuteCommand)
         },
         scrollBehavior = scrollBehavior
     )
@@ -246,7 +212,7 @@ private fun MainActivityOverflowMenu(
     val context = LocalContext.current
     var expanded by remember { mutableStateOf(false) }
 
-    IconButton(onClick = { expanded = true }) {
+    IconButton(onClick = { expanded = true }, modifier = Modifier.width(TopBarButtonWidth)) {
         Icon(
             imageVector = Icons.Default.MoreVert,
             contentDescription = stringResource(Strings.content_desc_more),
@@ -328,41 +294,48 @@ private fun MainActivityCommand.overflowSection(): OverflowMenuSection = when (i
 }
 
 @Composable
-private fun EditHistoryActionButton(
+private fun EditorActionRow(
+    callbacks: TopBarCallbacks,
+    canUndo: Boolean,
+    canRedo: Boolean,
+    isDirty: Boolean,
+    runSelector: @Composable () -> Unit,
+) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        // Reserve a full Run/Stop target even in a very narrow split window.
+        val editMaxWidth = (maxWidth - TopBarButtonWidth).coerceAtLeast(0.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(Modifier.widthIn(max = editMaxWidth).horizontalScroll(rememberScrollState())) {
+                EditorActionButton(Drawables.ic_undo, Strings.content_desc_undo, canUndo, callbacks.onUndo)
+                EditorActionButton(Drawables.ic_redo, Strings.content_desc_redo, canRedo, callbacks.onRedo)
+                EditorActionButton(Drawables.ic_save, Strings.content_desc_save, isDirty, callbacks.onSave)
+            }
+            runSelector()
+        }
+    }
+}
+
+@Composable
+private fun EditorActionButton(
     iconRes: Int,
-    contentDescription: String,
+    @StringRes descriptionRes: Int,
     enabled: Boolean,
     onClick: () -> Unit,
 ) {
-    IconButton(onClick = onClick, enabled = enabled) {
+    IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.width(TopBarButtonWidth)) {
         Icon(
             painter = rememberTinaPainter(iconRes),
-            contentDescription = contentDescription,
+            contentDescription = stringResource(descriptionRes),
             tint = if (enabled) {
                 MaterialTheme.colorScheme.onSurface
             } else {
                 MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
             },
-            modifier = Modifier.size(18.dp)
-        )
-    }
-}
-
-@Composable
-private fun SaveActionButton(
-    isDirty: Boolean,
-    onSave: () -> Unit
-) {
-    IconButton(onClick = onSave, enabled = isDirty) {
-        Icon(
-            painter = rememberTinaPainter(Drawables.ic_save),
-            contentDescription = stringResource(Strings.content_desc_save),
-            tint = if (isDirty) {
-                MaterialTheme.colorScheme.onSurface
-            } else {
-                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
-            },
-            modifier = Modifier.size(18.dp)
+            modifier = Modifier.size(22.dp)
         )
     }
 }

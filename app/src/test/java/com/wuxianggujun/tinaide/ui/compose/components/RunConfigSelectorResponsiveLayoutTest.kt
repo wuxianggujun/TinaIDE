@@ -122,10 +122,31 @@ class RunConfigSelectorResponsiveLayoutTest {
     @Test
     fun narrowSlotKeepsTheLongPressMenuWhenDebugDoesNotFit() {
         val context = RuntimeEnvironment.getApplication()
-        showSelector(60.dp, showDebug = true)
+        var debugClicks = 0
+        showSelector(60.dp, showDebug = true, onDebug = { debugClicks++ })
         composeRule.onAllNodesWithContentDescription(context.getString(Strings.content_desc_debug)).assertCountEquals(0)
         composeRule.onNodeWithContentDescription(context.getString(Strings.action_run)).performTouchInput { longClick() }
-        composeRule.onNodeWithText(context.getString(Strings.action_run)).assertIsDisplayed()
+        composeRule.onNodeWithText(context.getString(Strings.content_desc_debug)).assertIsDisplayed().performClick()
+        composeRule.runOnIdle { assertThat(debugClicks).isEqualTo(1) }
+    }
+
+    @Test
+    fun actionsOnlySlotKeepsConfigurationPickerInRunMenu() {
+        val context = RuntimeEnvironment.getApplication()
+        showSelector(80.dp, showDebug = true)
+        composeRule.onNodeWithContentDescription(context.getString(Strings.content_desc_debug)).assertIsDisplayed()
+        composeRule.onNodeWithContentDescription(context.getString(Strings.action_run)).performTouchInput { longClick() }
+        composeRule.onNodeWithText(context.getString(Strings.run_config_title)).performClick()
+        composeRule.onNodeWithText(context.getString(Strings.action_add_config)).assertIsDisplayed()
+    }
+
+    @Test
+    fun compactPickerRemainsAccessibleBesideBothButtons() {
+        val context = RuntimeEnvironment.getApplication()
+        showSelector(108.dp, showDebug = true)
+        composeRule.onNodeWithContentDescription(context.getString(Strings.content_desc_debug)).assertIsDisplayed()
+        composeRule.onNodeWithContentDescription(context.getString(Strings.run_config_title)).assertIsDisplayed().performClick()
+        composeRule.onNodeWithText(context.getString(Strings.action_add_config)).assertIsDisplayed()
     }
 
     private fun showSelector(
