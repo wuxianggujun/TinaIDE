@@ -276,7 +276,7 @@ private fun DebugListItemCard(
         onClick = onClick,
         modifier = modifier,
         shape = MaterialTheme.shapes.small,
-        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 3.dp),
         verticalArrangement = Arrangement.spacedBy(0.dp),
         unselectedColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.16f),
         unselectedBorder = BorderStroke(

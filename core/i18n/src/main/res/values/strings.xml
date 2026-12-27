@@ -2380,6 +2380,8 @@
   <string name="debug_write_watch_remove">移除写入断点 #%1$d · %2$s</string>
   <string name="debug_entry_unresolved">找不到 main 的可执行位置，请使用带调试符号的命令行程序。</string>
   <string name="debug_stdin_label">程序输入</string>
+  <string name="debug_console_input_mode">输入</string>
+  <string name="debug_console_eval_mode">求值</string>
   <string name="debug_stdin_send">发送</string>
   <string name="debug_stdin_eof">结束输入</string>
   <string name="debug_stdin_failed">发送失败，请检查单行输入是否超过 4095 字节，或等程序读取后重试。</string>

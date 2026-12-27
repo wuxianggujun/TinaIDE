@@ -1,7 +1,7 @@
 package com.wuxianggujun.tinaide.ui.compose.components
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,10 +22,14 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -123,6 +127,7 @@ internal fun DebugContentWithHorizontalTabs(
             pause = pause,
             refreshStatus = refreshStatus,
             onSelectThread = onSelectThread,
+            onRestart = onRestart.takeUnless { debugStatus == DebugStatus.STARTING },
             onOpenLocation = pauseLocation?.let { location ->
                 {
                     onStackFrameClick(
@@ -140,7 +145,7 @@ internal fun DebugContentWithHorizontalTabs(
         TinaOverlayPanelSurface(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp),
+                .padding(horizontal = 6.dp),
             shape = MaterialTheme.shapes.small,
             containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.36f),
             tonalElevation = 0.dp,
@@ -150,8 +155,8 @@ internal fun DebugContentWithHorizontalTabs(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState())
-                    .padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    .padding(2.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 tabs.forEachIndexed { index, tab ->
@@ -166,10 +171,10 @@ internal fun DebugContentWithHorizontalTabs(
                         } else {
                             MaterialTheme.colorScheme.surface.copy(alpha = 0.22f)
                         },
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 3.dp)
                     ) {
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
@@ -191,7 +196,7 @@ internal fun DebugContentWithHorizontalTabs(
                                         },
                                         shape = CircleShape,
                                     )
-                                    .padding(horizontal = 5.dp, vertical = 1.dp),
+                                    .padding(horizontal = 4.dp, vertical = 1.dp),
                             ) {
                                 Text(
                                     text = debugTabCount(tab.count),
@@ -230,7 +235,7 @@ internal fun DebugContentWithHorizontalTabs(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .padding(8.dp)
+                .padding(start = 6.dp, end = 6.dp, top = 2.dp)
         ) {
             val twoPane = shouldUseTwoPaneDebugLayout(
                 availableWidthDp = maxWidth.value.toInt(),
@@ -314,8 +319,8 @@ internal fun DebugContentWithHorizontalTabs(
                         onStackFrameClick = onStackFrameClick
                     )
                     3 -> DebugConsole(
-                        console, onClearConsole, onRestart.takeUnless { debugStatus == DebugStatus.STARTING },
-                        inputSession, onInput,
+                        console, onClearConsole, onRestart = null,
+                        inputSession = inputSession, onInput = onInput,
                         evaluationFrame = pause,
                         evaluationEnabled = refreshStatus == DebugRefreshStatus.IDLE,
                         evaluating = evaluatingExpression,
@@ -336,6 +341,7 @@ private fun DebugSessionHeader(
     pause: DebugState.Paused?,
     refreshStatus: DebugRefreshStatus,
     onSelectThread: (Int) -> Unit,
+    onRestart: (() -> Unit)?,
     onOpenLocation: (() -> Unit)?,
 ) {
     val title = pause?.let {
@@ -366,7 +372,7 @@ private fun DebugSessionHeader(
     TinaOverlayPanelSurface(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 8.dp, vertical = 6.dp),
+            .padding(horizontal = 6.dp, vertical = 2.dp),
         shape = MaterialTheme.shapes.small,
         containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f),
         tonalElevation = 0.dp,
@@ -375,9 +381,8 @@ private fun DebugSessionHeader(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable(enabled = onOpenLocation != null) { onOpenLocation?.invoke() }
-                .padding(horizontal = 10.dp, vertical = 7.dp),
-            horizontalArrangement = Arrangement.spacedBy(9.dp),
+                .padding(start = 8.dp, end = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
@@ -385,7 +390,11 @@ private fun DebugSessionHeader(
                     .size(8.dp)
                     .background(statusColor, CircleShape),
             )
-            Column(modifier = Modifier.weight(1f)) {
+            Column(
+                modifier = Modifier.weight(1f)
+                    .clickable(enabled = onOpenLocation != null) { onOpenLocation?.invoke() }
+                    .padding(vertical = 2.dp),
+            ) {
                 Text(
                     text = title,
                     style = MaterialTheme.typography.labelLarge,
@@ -443,6 +452,11 @@ private fun DebugSessionHeader(
                     modifier = Modifier.size(14.dp),
                     strokeWidth = 1.5.dp,
                 )
+            }
+            if (onRestart != null) {
+                IconButton(onClick = onRestart, modifier = Modifier.size(40.dp)) {
+                    Icon(Icons.Default.Refresh, stringResource(Strings.debug_restart), Modifier.size(20.dp))
+                }
             }
         }
     }
@@ -512,7 +526,7 @@ private fun RuntimeBreakpointControls(
     onRemoveWriteWatch: (Long) -> Unit,
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
+        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Checkbox(checked = points.cppThrowId != null, onCheckedChange = onCppThrow, enabled = enabled)
@@ -546,7 +560,7 @@ internal fun BreakpointsTabContent(
         runtimeControls?.invoke()
         if (persistenceEnabled != null) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Checkbox(checked = persistenceEnabled, onCheckedChange = onPersistenceChange)
@@ -587,7 +601,7 @@ internal fun BreakpointsTabContent(
             LazyColumn(
                 modifier = Modifier.fillMaxWidth().weight(1f),
                 contentPadding = PaddingValues(bottom = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 items(breakpoints, key = { it.id }) { bp ->
                     BreakpointItem(
@@ -669,7 +683,7 @@ internal fun VariablesTabContent(
             modifier = Modifier.fillMaxSize(),
             state = listState,
             contentPadding = PaddingValues(bottom = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             items(rows, key = { it.path }) { row ->
                 VariableItem(
@@ -758,7 +772,7 @@ internal fun CallStackTabContent(
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             items(callStack) { frame ->
                 StackFrameItem(
