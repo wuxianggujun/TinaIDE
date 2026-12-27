@@ -11,11 +11,14 @@ import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.WrapText
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ContentCopy
@@ -27,25 +30,37 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.wuxianggujun.tinaide.core.editorview.EditorColorScheme
 import com.wuxianggujun.tinaide.core.editorview.TinaCodeViewer
 import com.wuxianggujun.tinaide.core.i18n.Strings
+import com.wuxianggujun.tinaide.ui.runtime.GraphicalRuntimeLogSearch
 import com.wuxianggujun.tinaide.ui.runtime.LogDocument
 
 @Composable
@@ -124,13 +139,13 @@ fun OutputLogPanel(
     val iconSize = if (compact) 18.dp else 19.dp
     val toolbarPadding = if (compact) 2.dp else 4.dp
     Column(modifier.fillMaxSize()) {
-        if (search.active) {
-            GraphicalRuntimeLogSearchBar(search) {
-                search.close()
-                document.onUserScroll()
-            }
-        } else {
-            Row(Modifier.fillMaxWidth().padding(horizontal = toolbarPadding), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = toolbarPadding), verticalAlignment = Alignment.CenterVertically) {
+            if (search.active) {
+                InlineLogSearch(search, controlSize) {
+                    search.close()
+                    document.onUserScroll()
+                }
+            } else {
                 IconButton(onClick = { search.open(); document.onUserScroll() }, modifier = Modifier.size(controlSize)) {
                     Icon(Icons.Default.Search, stringResource(Strings.floating_overlay_log_search), Modifier.size(iconSize))
                 }
@@ -162,6 +177,53 @@ fun OutputLogPanel(
         }
         Box(Modifier.fillMaxWidth().weight(1f)) { LogViewer(document, onLineTap) }
     }
+}
+
+/** The panel already handles IME insets. Keep the query in the toolbar while browsing matches. */
+@Composable
+private fun RowScope.InlineLogSearch(
+    search: GraphicalRuntimeLogSearch,
+    controlSize: Dp,
+    onClose: () -> Unit,
+) {
+    val focus = remember(search) { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    TinaBackHandlers(tinaBackAction(enabled = true, onBack = onClose))
+    LaunchedEffect(search) {
+        // The viewer releases its selection when a tab leaves composition.
+        if (search.editingQuery) focus.requestFocus() else search.revealCurrent()
+    }
+    // Returning to this tab should preserve the query without stealing keyboard focus.
+    DisposableEffect(search) { onDispose { search.finishEditing() } }
+
+    IconButton(onClick = onClose, modifier = Modifier.size(controlSize)) {
+        Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(Strings.btn_close), Modifier.size(20.dp))
+    }
+    TinaSearchField(
+        value = search.query,
+        onValueChange = search::updateQuery,
+        placeholder = stringResource(Strings.floating_overlay_log_search),
+        leadingIcon = null,
+        onClearClick = {
+            search.updateQuery("")
+            focus.requestFocus()
+            keyboard?.show()
+        },
+        onSearch = {
+            // The first match may have arrived in a build batch after the user typed.
+            if (search.currentIndex < 0) search.move(true) else search.revealCurrent()
+            search.finishEditing()
+            focusManager.clearFocus()
+        },
+        modifier = Modifier.weight(1f).height(controlSize).padding(end = 4.dp)
+            .focusRequester(focus).onPreviewKeyEvent { event ->
+                if (event.key != Key.Escape || event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                onClose()
+                true
+            },
+    )
+    LogSearchNavigation(search, showCount = search.query.isNotEmpty())
 }
 
 private fun copyLog(context: Context, document: LogDocument, @StringRes label: Int) {

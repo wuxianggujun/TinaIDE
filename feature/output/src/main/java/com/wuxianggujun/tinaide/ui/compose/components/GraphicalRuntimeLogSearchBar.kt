@@ -110,6 +110,16 @@ private fun LogSearchRow(
                 overflow = TextOverflow.Ellipsis,
             )
         }
+        LogSearchNavigation(search)
+        IconButton(onClick = onClose, modifier = Modifier.size(32.dp).testTag("graphical-log-search-close")) {
+            Icon(Icons.Default.Close, stringResource(Strings.btn_close), Modifier.size(20.dp))
+        }
+    }
+}
+
+@Composable
+internal fun LogSearchNavigation(search: GraphicalRuntimeLogSearch, showCount: Boolean = true) {
+    if (showCount) {
         Text(
             stringResource(
                 if (search.capped) Strings.floating_overlay_log_search_count_capped else Strings.floating_overlay_log_search_count,
@@ -120,16 +130,13 @@ private fun LogSearchRow(
             color = if (search.matchCount == 0 && search.query.isNotEmpty()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
         )
-        IconButton(onClick = { search.move(false) }, enabled = search.matchCount > 0,
-            modifier = Modifier.size(32.dp).testTag("graphical-log-search-previous")) {
-            Icon(Icons.Default.KeyboardArrowUp, stringResource(Strings.content_desc_previous), Modifier.size(20.dp))
-        }
-        IconButton(onClick = { search.move(true) }, enabled = search.matchCount > 0,
-            modifier = Modifier.size(32.dp).testTag("graphical-log-search-next")) {
-            Icon(Icons.Default.KeyboardArrowDown, stringResource(Strings.content_desc_next), Modifier.size(20.dp))
-        }
-        IconButton(onClick = onClose, modifier = Modifier.size(32.dp).testTag("graphical-log-search-close")) {
-            Icon(Icons.Default.Close, stringResource(Strings.btn_close), Modifier.size(20.dp))
-        }
+    }
+    IconButton(onClick = { search.move(false) }, enabled = search.matchCount > 0,
+        modifier = Modifier.size(32.dp).testTag("graphical-log-search-previous")) {
+        Icon(Icons.Default.KeyboardArrowUp, stringResource(Strings.content_desc_previous), Modifier.size(20.dp))
+    }
+    IconButton(onClick = { search.move(true) }, enabled = search.matchCount > 0,
+        modifier = Modifier.size(32.dp).testTag("graphical-log-search-next")) {
+        Icon(Icons.Default.KeyboardArrowDown, stringResource(Strings.content_desc_next), Modifier.size(20.dp))
     }
 }

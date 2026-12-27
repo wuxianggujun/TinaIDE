@@ -8,7 +8,9 @@ Save, select a run configuration, build, check success, then run. Native CMake r
 
 On failure read the first relevant error in **Build log**. Language-server diagnostics may lag. Old terminal output is not evidence that the latest build ran. Check saved files, the selected target, and the build result.
 
-**Build Log** is a read-only editor. Search for the first error, toggle wrapping, copy a selection or tap a recognized compiler diagnostic to open the source location in this project. Scrolling up or selecting text pauses automatic following. For unexpected results, try the [breakpoint exercise](debug-guide.md).
+In **Build Log**, tap the magnifying glass and type in the toolbar. Use the up and down arrows to jump between matches. Tap × to clear the query or the back arrow to leave search. You can then tap a recognized compiler diagnostic to open its source location in this project.
+
+You can also toggle line wrapping and copy selected text. Searching, scrolling up or selecting text pauses automatic following. For unexpected results, try the [breakpoint exercise](debug-guide.md).
 
 - CMake supports Debug, Release, RelWithDebInfo, and MinSizeRel.
 - Console executables use terminal output. Configure arguments, environment, and working directory there.
