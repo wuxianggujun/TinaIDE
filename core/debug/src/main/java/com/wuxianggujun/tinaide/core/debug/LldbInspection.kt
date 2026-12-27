@@ -12,7 +12,30 @@ internal fun parseThreads(output: String): List<DebugThread> = output.lineSequen
     DebugThread(index, match.groupValues[3].take(256))
 }.distinctBy { it.index }.toList()
 
-internal data class LldbStop(val reason: PauseReason, val detail: String?, val thread: Int)
+internal data class LldbStop(val reason: PauseReason, val detail: String?, val thread: Int) {
+    fun faultStack(frames: List<StackFrame>): DebugFaultStack? {
+        if (frames.isEmpty() || (reason != PauseReason.SIGNAL && reason != PauseReason.EXCEPTION)) return null
+        return DebugFaultStack(reason, detail, thread, frames.take(64))
+    }
+}
+
+// LLDB on Linux/Android can print only the signal number on exit. A program may also
+// return that number itself, so this is evidence of a preceding stop, not proof of a crash.
+internal fun DebugFaultStack.matchesExit(signal: String?, exitCode: Int?): Boolean {
+    if (reason != PauseReason.SIGNAL || detail == null) return false
+    if (signal != null) return detail == signal
+    val number = when (detail) {
+        "SIGILL" -> 4
+        "SIGTRAP" -> 5
+        "SIGABRT" -> 6
+        "SIGBUS" -> 7
+        "SIGFPE" -> 8
+        "SIGSEGV" -> 11
+        "SIGSYS" -> 31
+        else -> return false
+    }
+    return exitCode == number
+}
 
 internal fun parseLldbStop(
     output: String,
@@ -62,9 +85,46 @@ internal fun parseLldbStop(
 
 private val identifier = Regex("""[\p{L}_][\p{L}\p{N}_]*""")
 private val subscript = Regex("""\[\d+]""")
+private val fixedArray = Regex("""[^\[\]()]+\[([0-9]+)]""")
+private const val MAX_ARRAY_PAGE = 24
+
+/** Only a unique local with a contiguous, indexed preview can be addressed unambiguously. */
+internal fun parseVariables(output: String): List<Variable> {
+    val variables = parseVariableTree(output)
+    val counts = variables.groupingBy { it.name }.eachCount()
+    return variables.map { variable ->
+        val preview = variable.children
+        if (preview.isEmpty() || variable.expression != variable.name || counts[variable.name] != 1) return@map variable
+        val total = fixedArray.matchEntire(variable.type)?.groupValues?.get(1)?.toIntOrNull() ?: return@map variable
+        if (total <= preview.size || preview.indices.any { preview[it].name != "[$it]" }) return@map variable
+        if (variable.name.length + "[${total - 1}]".length > MAX_DEBUG_EXPRESSION_LENGTH) return@map variable
+        val page = DebugArrayPage(0, minOf(preview.size, MAX_ARRAY_PAGE), total)
+        // LLDB omits child types in the preview but prints them for explicitly requested indices.
+        val elementType = variable.type.substringBefore('[').trim()
+        val elements = preview.take(page.pageSize).map { if (it.type.isEmpty()) it.copy(type = elementType) else it }
+        variable.copy(children = elements, arrayPage = page)
+    }
+}
+
+/** Use LLDB's variable paths only. A range such as a[1-3] denotes a bitfield, not an array slice. */
+internal fun Variable.arrayPageCommand(first: Int): String? {
+    val page = arrayPage ?: return null
+    if (expression != name || !identifier.matches(name) || page.pageSize !in 1..MAX_ARRAY_PAGE) return null
+    if (first == page.first || first !in 0 until page.total || first % page.pageSize != 0) return null
+    val last = page.copy(first = first).last
+    return (first..last).joinToString(" ", prefix = "frame variable -T -D 2 -- ") { "$name[$it]" }
+}
+
+internal fun Variable.withArrayPage(first: Int, output: String): Variable? {
+    val page = arrayPage?.copy(first = first) ?: return null
+    val elements = parseVariableTree(output, array = this)
+    if (elements.size != page.last - first + 1) return null
+    if (elements.indices.any { elements[it].expression != "$name[${first + it}]" }) return null
+    return copy(children = elements, arrayPage = page)
+}
 
 /** Parse only data already printed by LLDB. Never evaluate a member while expanding it. */
-internal fun parseVariables(output: String): List<Variable> {
+private fun parseVariableTree(output: String, array: Variable? = null): List<Variable> {
     val roots = mutableListOf<Variable>()
     val parents = ArrayDeque<Variable>()
     val children = ArrayDeque<MutableList<Variable>>()
@@ -92,10 +152,14 @@ internal fun parseVariables(output: String): List<Variable> {
         }
         val left = line.substring(0, split).trim()
         val typed = left.startsWith('(') && ") " in left
-        val name = if (typed) left.substringAfterLast(") ").trim() else left.substringAfterLast(' ')
+        val printed = if (typed) left.substringAfterLast(") ").trim() else left.substringAfterLast(' ')
+        val name = if (parents.isEmpty() && array != null) {
+            if (!printed.startsWith(array.name)) return emptyList()
+            printed.removePrefix(array.name)
+        } else printed
         if (name.isEmpty()) continue
         val type = if (typed) left.substringBeforeLast(") ").drop(1) else left.substringBeforeLast(' ', "")
-        val parent = parents.lastOrNull()
+        val parent = parents.lastOrNull() ?: array
         val expression = when {
             parent == null -> name.takeIf(identifier::matches)
             parent.expression == null -> null
@@ -109,6 +173,7 @@ internal fun parseVariables(output: String): List<Variable> {
             children.addLast(mutableListOf())
         } else append(variable)
     }
+    if (array != null && parents.isNotEmpty()) return emptyList()
     while (parents.isNotEmpty()) closeParent()
     return roots
 }

@@ -441,6 +441,7 @@ internal fun TerminalSettingsSection(linuxEnvironmentEnabled: Boolean) {
                 onClick = { showLinuxToolsActions = true },
                 showDivider = true
             )
+            GuestToolchainCheckItem(activeLinuxProfile)
             SettingsDisplayItem(
                 title = stringResource(Strings.settings_linux_tools_system_name),
                 value = activeLinuxProfile?.displayName ?: stringResource(Strings.value_not_installed),

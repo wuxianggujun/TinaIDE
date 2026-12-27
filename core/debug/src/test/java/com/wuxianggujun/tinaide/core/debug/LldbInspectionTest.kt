@@ -4,6 +4,42 @@ import com.google.common.truth.Truth.assertThat
 import org.junit.Test
 
 class LldbInspectionTest {
+    @Test fun pagesUseOnlyVerifiedFixedArrayPathsAndPreserveMemberExpressions() {
+        val preview = "(Point[5]) points = {\n  [0] = {\n x = 2\n }\n  [1] = {\n x = 3\n }\n ...\n}"
+        val array = parseVariables(preview).single()
+        assertThat(array.arrayPage).isEqualTo(DebugArrayPage(0, 2, 5))
+        assertThat(array.arrayPageCommand(2)).isEqualTo("frame variable -T -D 2 -- points[2] points[3]")
+        assertThat(array.arrayPageCommand(4)).isEqualTo("frame variable -T -D 2 -- points[4]")
+        listOf(-2, 0, 1, 5, 6, Int.MAX_VALUE).forEach { assertThat(array.arrayPageCommand(it)).isNull() }
+        val last = checkNotNull(array.withArrayPage(4, "(Point) points[4] = {\n (int) x = 11\n}"))
+        assertThat(last.children.single().name).isEqualTo("[4]")
+        assertThat(last.children.single().children.single().expression).isEqualTo("points[4].x")
+        assertThat(last.arrayPage?.last).isEqualTo(4)
+        assertThat(last.arrayPageCommand(0)).isEqualTo("frame variable -T -D 2 -- points[0] points[1]")
+        assertThat(array.withArrayPage(2, "(Point) points[2] = 1")).isNull()
+        assertThat(array.withArrayPage(4, "(Point) points[3] = 1")).isNull()
+        assertThat(array.withArrayPage(4, "(Point) other[4] = 1")).isNull()
+        assertThat(array.withArrayPage(4, "(Point) points[4] = {\n x = 1")).isNull()
+    }
+
+    @Test fun skipsNonArraysAmbiguousOrUnsafePathsAndCapsLargePages() {
+        val root = "(int[5]) a = {\n [0] = 7\n [1] = 9\n}"
+        for (type in listOf("int[2]", "int[]", "int[5][2]", "int (*)[5]", "int *", "int[99999999999]")) {
+            assertThat(parseVariables(root.replace("int[5]", type)).single().arrayPage).isNull()
+        }
+        for (path in listOf("f()", "a.b", "a[1]", "a;f()", "--help", "a".repeat(512))) {
+            assertThat(parseVariables(root.replace(" a =", " $path =")).single().arrayPage).isNull()
+        }
+        assertThat(parseVariables("$root\n$root").any { it.arrayPage != null }).isFalse()
+        assertThat(parseVariables(root.replace("[1]", "[2]")).single().arrayPage).isNull()
+        val many = (0..99).joinToString("\n") { " [$it] = $it" }
+        val huge = parseVariables("(int[2147483647]) a = {\n$many\n}").single()
+        val page = checkNotNull(huge.arrayPage)
+        assertThat(huge.children).hasSize(24)
+        assertThat(page.copy(first = page.lastPageStart).last).isEqualTo(Int.MAX_VALUE - 1)
+        assertThat(huge.arrayPageCommand(page.lastPageStart)).endsWith("a[2147483646]")
+    }
+
     @Test fun classifiesRuntimeBreakpointsFromThreadBacktrace() {
         val runtime = RuntimeBreakpoints(cppThrowId = 3, writes = mapOf(1L to "value"))
         fun parse(reason: String) = parseLldbStop(

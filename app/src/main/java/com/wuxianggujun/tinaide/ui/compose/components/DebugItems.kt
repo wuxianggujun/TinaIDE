@@ -11,10 +11,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.LastPage
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -26,12 +28,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.wuxianggujun.tinaide.core.debug.DebugArrayPage
 import com.wuxianggujun.tinaide.core.i18n.Strings
 
 @Composable
@@ -40,11 +47,15 @@ internal fun VariableItem(
     onClick: () -> Unit,
     expanded: Boolean,
     onToggle: () -> Unit,
+    onArrayPage: ((Int) -> Unit)?,
+    onGoToIndex: () -> Unit,
+    highlighted: Boolean,
     modifier: Modifier = Modifier
 ) {
     DebugListItemCard(
         onClick = onClick,
-        modifier = modifier
+        selected = highlighted,
+        modifier = if (highlighted) modifier.semantics { selected = true } else modifier,
     ) {
         Column(
             modifier = Modifier.fillMaxWidth(),
@@ -57,7 +68,7 @@ internal fun VariableItem(
                 if (variable.children.isNotEmpty()) {
                     IconButton(onClick = onToggle, modifier = Modifier.size(36.dp)) {
                         Icon(
-                            if (expanded) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowRight,
+                            if (expanded) Icons.Default.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight,
                             stringResource(if (expanded) Strings.debug_variable_collapse else Strings.debug_variable_expand),
                         )
                     }
@@ -84,8 +95,9 @@ internal fun VariableItem(
                     )
                 }
             }
+            val page = variable.arrayPage
             Text(
-                text = variable.value,
+                text = if (page == null) variable.value else stringResource(Strings.debug_array_range, page.first, page.last, page.total),
                 color = MaterialTheme.colorScheme.onSurface,
                 fontSize = 12.sp,
                 fontFamily = FontFamily.Monospace,
@@ -93,7 +105,39 @@ internal fun VariableItem(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.fillMaxWidth(),
             )
+            if (expanded && page != null) ArrayPageButtons(page, onArrayPage, onGoToIndex)
         }
+    }
+}
+
+@Composable
+private fun ArrayPageButtons(page: DebugArrayPage, onPage: ((Int) -> Unit)?, onGoToIndex: () -> Unit) {
+    @Composable
+    fun PageButton(icon: ImageVector, label: Int, first: Int, iconModifier: Modifier = Modifier) {
+        IconButton(
+            onClick = { onPage?.invoke(first) },
+            enabled = onPage != null && first != page.first && first in 0 until page.total,
+            modifier = Modifier.size(36.dp),
+        ) {
+            Icon(icon, stringResource(label), iconModifier.size(20.dp))
+        }
+    }
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        // Material provides an auto-mirrored LastPage only. Reflect it to keep both ends RTL-aware.
+        PageButton(Icons.AutoMirrored.Filled.LastPage, Strings.debug_array_first, 0, Modifier.scale(-1f, 1f))
+        PageButton(Icons.AutoMirrored.Filled.KeyboardArrowLeft, Strings.debug_array_previous, page.first - page.pageSize)
+        TinaTextButton(
+            text = stringResource(Strings.btn_goto),
+            enabled = onPage != null,
+            onClick = onGoToIndex,
+            contentPadding = PaddingValues(horizontal = 4.dp),
+        )
+        PageButton(Icons.AutoMirrored.Filled.KeyboardArrowRight, Strings.debug_array_next, page.last + 1)
+        PageButton(Icons.AutoMirrored.Filled.LastPage, Strings.debug_array_last, page.lastPageStart)
     }
 }
 
@@ -224,10 +268,11 @@ internal fun BreakpointItem(
 private fun DebugListItemCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    selected: Boolean = false,
     content: @Composable () -> Unit
 ) {
     TinaDialogSelectableCard(
-        selected = false,
+        selected = selected,
         onClick = onClick,
         modifier = modifier,
         shape = MaterialTheme.shapes.small,

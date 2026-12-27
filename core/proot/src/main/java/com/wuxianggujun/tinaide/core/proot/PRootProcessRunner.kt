@@ -16,6 +16,35 @@ internal object PRootProcessRunner {
     private const val MAX_LINE_CHARS = 16 * 1024
     private const val MAX_TAIL_CHARS = 256 * 1024
 
+    /** Allow PRoot's --kill-on-exit event loop to reap the guest even if the caller is cancelled. */
+    fun terminate(process: Process, graceMs: Long = KILL_GRACE_MS) {
+        if (!process.isAlive) return
+        var interrupted = false
+        fun awaitExit(): Boolean {
+            val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(graceMs)
+            while (process.isAlive) {
+                val remaining = deadline - System.nanoTime()
+                if (remaining <= 0) return false
+                try {
+                    return process.waitFor(remaining, TimeUnit.NANOSECONDS)
+                } catch (_: InterruptedException) {
+                    // Do not turn an interrupt during cleanup into an immediate SIGKILL.
+                    interrupted = true
+                }
+            }
+            return true
+        }
+        try {
+            runCatching { process.destroy() }
+            if (!awaitExit() && process.isAlive) {
+                runCatching { process.destroyForcibly() }
+                awaitExit()
+            }
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt()
+        }
+    }
+
     suspend fun run(
         startProcess: () -> Process,
         timeoutMs: Long?,
@@ -38,14 +67,8 @@ internal object PRootProcessRunner {
         val ioDone = CountDownLatch(3)
         val workers = mutableListOf<Thread>()
 
-        fun terminate() {
-            if (!terminating.compareAndSet(false, true)) return
-            // SIGTERM lets PRoot's signal handler reap its tracees before a forced kill.
-            runCatching { process.destroy() }
-            if (!runCatching { process.waitFor(KILL_GRACE_MS, TimeUnit.MILLISECONDS) }.getOrDefault(false)) {
-                runCatching { process.destroyForcibly() }
-                runCatching { process.waitFor(KILL_GRACE_MS, TimeUnit.MILLISECONDS) }
-            }
+        fun terminateOnce() {
+            if (terminating.compareAndSet(false, true)) terminate(process)
         }
 
         fun reader(stream: InputStream, output: Output, callback: (String) -> Unit) = thread(
@@ -83,7 +106,7 @@ internal object PRootProcessRunner {
                 if (!stopped.get()) {
                     failure.compareAndSet(null, error)
                     // A failed callback must not leave the child blocked on a full pipe.
-                    terminate()
+                    terminateOnce()
                 }
             } finally {
                 ioDone.countDown()
@@ -97,8 +120,10 @@ internal object PRootProcessRunner {
             // Start draining BOTH pipes before writing stdin. A child may write before it reads.
             workers += thread(name = "PRoot-stdin", isDaemon = true) {
                 try {
-                    process.outputStream.bufferedWriter(Charsets.UTF_8).use { writer ->
-                        if (stdin != null) writer.write(stdin)
+                    if (stdin == null) {
+                        process.outputStream.close()
+                    } else {
+                        process.outputStream.bufferedWriter(Charsets.UTF_8).use { it.write(stdin) }
                     }
                 } catch (_: Exception) {
                     // Early child exit may close stdin without consuming the whole input.
@@ -114,7 +139,7 @@ internal object PRootProcessRunner {
                 val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt)
                 process.waitFor((timeoutMs - elapsedMs).coerceAtLeast(0), TimeUnit.MILLISECONDS)
             }
-            if (!finished) terminate()
+            if (!finished) terminateOnce()
             // Descendants may keep stdout/stderr open after the direct process exits.
             // Never join a blocking pipe reader indefinitely, even for timeoutMs == null.
             val drained = ioDone.await(drainTimeoutMs, TimeUnit.MILLISECONDS)
@@ -138,14 +163,16 @@ internal object PRootProcessRunner {
             )
         } finally {
             stopped.set(true)
-            if (process.isAlive) terminate()
-            workers.forEach { it.interrupt() }
-            // Closing a Java pipe can itself wait for a read/write monitor held by a
-            // descendant. Do not block the command/cancellation path on that monitor.
-            thread(name = "PRoot-close-pipes", isDaemon = true) {
-                runCatching { process.outputStream.close() }
-                runCatching { process.inputStream.close() }
-                runCatching { process.errorStream.close() }
+            if (process.isAlive) terminateOnce()
+            // Each worker closes its own stream before counting down. Only unfinished I/O
+            // needs an asynchronous close, since a descendant may still hold the pipe.
+            if (ioDone.count != 0L) {
+                workers.forEach { it.interrupt() }
+                thread(name = "PRoot-close-pipes", isDaemon = true) {
+                    runCatching { process.outputStream.close() }
+                    runCatching { process.inputStream.close() }
+                    runCatching { process.errorStream.close() }
+                }
             }
         }
     }

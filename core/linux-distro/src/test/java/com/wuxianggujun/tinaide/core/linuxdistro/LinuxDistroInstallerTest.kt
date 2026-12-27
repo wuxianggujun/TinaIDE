@@ -2,13 +2,35 @@ package com.wuxianggujun.tinaide.core.linuxdistro
 
 import com.google.common.truth.Truth.assertThat
 import java.io.File
+import java.nio.file.Files
 import java.security.MessageDigest
 import kotlin.io.path.createTempDirectory
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertThrows
+import org.junit.Assume.assumeNoException
 import org.junit.Test
 
 class LinuxDistroInstallerTest {
+    @Test
+    fun cleanupDeletesGuestLinksWithoutTraversingTheirTargets() {
+        val temp = createTempDirectory("linux-distro-links")
+        val rootfs = Files.createDirectory(temp.resolve("rootfs"))
+        val outside = Files.createDirectory(temp.resolve("other-installation"))
+        val marker = outside.resolve("keep.txt").toFile().apply { writeText("keep") }
+        try {
+            try {
+                Files.createSymbolicLink(rootfs.resolve("guest-link"), outside)
+            } catch (error: java.nio.file.FileSystemException) {
+                assumeNoException("Host does not permit symbolic links", error)
+            }
+            rootfs.toFile().deleteRootfsTree()
+            assertThat(rootfs.toFile().exists()).isFalse()
+            assertThat(marker.readText()).isEqualTo("keep")
+        } finally {
+            temp.toFile().deleteRootfsTree()
+        }
+    }
+
 
     @Test
     fun manifestParser_shouldResolveArtifactByArchitecture() {

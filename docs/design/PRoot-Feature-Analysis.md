@@ -1,6 +1,6 @@
 # PRoot 与自研 Linux 发行版运行时设计说明
 
-> 更新日期：2026-12-20
+> 更新日期：2026-12-26
 
 本文替代旧 PRoot 阶段性分析稿，只记录当前仍有效的运行时边界。
 历史 rootfs 下载器、历史镜像源设置、历史发行版管理器和编译包装均不再作为当前入口。
@@ -36,6 +36,30 @@
 [`PRootManager`](../../core/proot/src/main/java/com/wuxianggujun/tinaide/core/proot/PRootManager.kt) 负责校验工作目录、提供环境变量和选择启动方式；[`init-proot.sh`](../../core/proot/src/main/assets/proot/init-proot.sh) 是唯一构造 bind 参数的地方。脚本由 Android mksh 读取，用参数数组传递路径，不能拼成字符串再拆分。脚本与随包资产有差异时才在同目录原子替换，终端、构建和后台进程不会互相截断脚本。
 
 探测 direct / Android linker 只执行无副作用的 guest 命令。必须由 `/bin/true` 成功返回、shell 在标准输出写出单独的标记行且以 0 退出，才缓存该模式。旧探测缓存不沿用。普通 Ubuntu 命令不需要 Shizuku；系统子进程设置与 Linux 运行时是两个独立功能。
+
+## 手动检查 Ubuntu 编译与调试工具
+
+终端设置中的 **Ubuntu 编译与调试自检** 调用 [GuestToolchainCheck](../../core/proot/src/main/java/com/wuxianggujun/tinaide/core/proot/GuestToolchainCheck.kt)。一次自检固定使用同一个 profile 的 PRootManager。切换配置或关闭对话框会取消正在运行的检查。自检不参与应用启动、安装或默认 native 编译。
+
+1. 检查运行时兼容性与 bootstrap 标记，执行 shell 和子进程探针。失败时停止，避免将 guest 启动故障误报成多个工具缺失。
+2. 分别检查 APT、Clang、CMake 和 LLDB 的版本。调试启动与自检共用 LLDB 探针，启动时直接使用检查过的路径。缺失、执行失败、超时和没有预期输出分别报告。
+3. 在工作区独立临时目录编译运行固定 C 示例。LLDB 批处理必须依次报告断点暂停、独立的 `(int) argc = 1` 变量行、完整的示例输出行和状态码为 0 的退出行。命令回显和栈帧中的参数摘要不计入变量读取。缺少前置能力时明确标记跳过。
+4. 使用相同的 Clang 和示例源码，分别验证 CMake 配置、构建和运行。生成物放在独立的 `cmake-out` 目录，运行结果必须与示例输出匹配。缺少 LLDB 不会阻断 CMake 检查。清理临时目录时不跟随符号链接。
+
+自检共 9 项，最多等待 55 秒，每项完成后更新一次可滚动的报告。直接编译和 CMake 两条路径都会区分构建失败与程序运行失败。超时或出错时保留前面各项的结果。自检不访问 APT 网络源。
+
+### 验证范围
+
+2026-12-26 在 Android 14、x86_64、4 KiB 页的模拟器上，使用[独立测试包](../../tools/debugger/README.md)和带编译工具的 Ubuntu Base 24.04.4 目录验证了以下行为。
+
+- 正式自检入口会拒绝缺少 bootstrap 完成标记的目录。Debug 测试入口在同一目录运行全部九项检查并核对进度顺序，检查后没有残留样例目录，也没有写入安装标记。
+- 通过交互式 LLDB 调试含空格路径下的 CMake 程序。程序直接执行返回 42，暂停后修改局部变量，输入一行并发送 EOF，继续执行返回 43。
+- 原生和 Ubuntu 用例都检查 259 项数组翻页、末页赋值后的刷新，以及旧页请求失效。Ubuntu 另验证主动取消、命令超时和停止交互会话都会回收 PRoot、shell 和子进程，随后仍可执行新命令。
+- 程序因 `SIGABRT` 暂停后继续执行，LLDB 最终返回退出码 6。会话结束后仍能从异常线程的栈中找到 `main` 的完整源码路径。
+
+Android 15、x86_64、16 KiB 页的模拟器验证了原生调试、无 rootfs 的 PRoot shell 与子进程，以及当前 amd64 Ubuntu Base 镜像会因 ELF 段对齐不兼容而被拒绝。该结果只覆盖拒绝路径。
+
+从下载到首次安装的完整流程、ARM64 真机和 X11 桌面仍待验证。
 
 ## uProot 是否可以替换 PRoot？
 

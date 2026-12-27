@@ -6,10 +6,13 @@ import androidx.lifecycle.viewModelScope
 import com.wuxianggujun.tinaide.core.config.IConfigManager
 import com.wuxianggujun.tinaide.core.debug.BreakpointStore
 import com.wuxianggujun.tinaide.core.debug.DebugEvent
+import com.wuxianggujun.tinaide.core.debug.DebugRefreshStatus
 import com.wuxianggujun.tinaide.core.debug.DebugSessionService
 import com.wuxianggujun.tinaide.core.debug.DebugState
+import com.wuxianggujun.tinaide.core.debug.isValidDebugExpression
 import com.wuxianggujun.tinaide.core.i18n.Strings
 import com.wuxianggujun.tinaide.core.i18n.str
+import com.wuxianggujun.tinaide.core.i18n.strOr
 import com.wuxianggujun.tinaide.core.proot.PRootEnvironment
 import com.wuxianggujun.tinaide.core.textengine.TextChange
 import com.wuxianggujun.tinaide.file.IProjectContext
@@ -17,6 +20,7 @@ import com.wuxianggujun.tinaide.ui.compose.components.BreakpointInfo
 import com.wuxianggujun.tinaide.ui.compose.components.DebugStatus
 import com.wuxianggujun.tinaide.ui.compose.components.DebugVariable
 import com.wuxianggujun.tinaide.ui.compose.components.StackFrame
+import com.wuxianggujun.tinaide.ui.compose.components.toUiFrame
 import com.wuxianggujun.tinaide.ui.runtime.LogDocument
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -49,12 +53,13 @@ class DebugViewModel(
     application: Application,
     private val breakpointStore: BreakpointStore,
     private val projectContext: IProjectContext,
-    private val configManager: IConfigManager,
+    configManager: IConfigManager,
+    private val debugSessionService: DebugSessionService = DebugSessionService(
+        application,
+        PRootEnvironment(application, configManager),
+        breakpointStore,
+    ),
 ) : AndroidViewModel(application) {
-
-    // 调试服务实例
-    private val prootEnv by lazy { PRootEnvironment(getApplication(), configManager) }
-    private val debugSessionService = DebugSessionService(getApplication(), prootEnv, breakpointStore)
 
     // ============ UI 状态 ============
 
@@ -92,7 +97,8 @@ class DebugViewModel(
     private val _executionSource = MutableStateFlow<EditorSource?>(null)
     internal val executionSource = _executionSource.asStateFlow()
 
-    internal fun isCurrentPause(expected: DebugState.Paused) = debugSessionService.state.value === expected
+    internal fun isCurrentPause(expected: DebugState.Paused) =
+        (debugSessionService.state.value as? DebugState.Paused)?.hasSameThreadAs(expected) == true
 
     val canPause = debugSessionService.state
         .map { (it as? DebugState.Running)?.canPause == true }
@@ -104,7 +110,7 @@ class DebugViewModel(
     val breakpointSyncPending = debugSessionService.breakpointSyncPending
 
     val endedSession = debugSessionService.state
-        .map { (it as? DebugState.Terminated)?.sessionId }
+        .map { it as? DebugState.Terminated }
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     /**
@@ -133,6 +139,13 @@ class DebugViewModel(
     val variables: StateFlow<List<DebugVariable>> = debugSessionService.variables
     val topFrame = debugSessionService.topFrame
 
+    fun requestArrayPage(variable: DebugVariable, first: Int, frame: DebugState.Paused, onComplete: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            val loaded = debugSessionService.readArrayPage(variable, first, frame)
+            if (debugSessionService.state.value.isSameFrameAs(frame)) onComplete(loaded)
+        }
+    }
+
     fun selectThread(index: Int) = debugSessionService.selectThread(index)
     val runtimeBreakpoints = debugSessionService.runtimeBreakpoints
     fun setCppThrow(enabled: Boolean) = debugSessionService.setCppThrow(enabled)
@@ -143,17 +156,7 @@ class DebugViewModel(
      * 调用栈（转换为 UI 数据类）
      */
     val callStack: StateFlow<List<StackFrame>> = debugSessionService.callStack
-        .map { list ->
-            list.map { f ->
-                StackFrame(
-                    id = f.id,
-                    name = f.name,
-                    file = f.file ?: "",
-                    line = f.line ?: 0,
-                    column = f.column,
-                )
-            }
-        }
+        .map { list -> list.map { it.toUiFrame() } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     /**
@@ -169,6 +172,57 @@ class DebugViewModel(
     private var lastLaunch: (suspend () -> Unit)? = null
     val inputSession = debugSessionService.inputSession
     fun sendInput(session: String, line: String?) = debugSessionService.sendInput(session, line)
+
+    private val _evaluating = MutableStateFlow(false)
+    val evaluating: StateFlow<Boolean> = _evaluating.asStateFlow()
+    private var evaluationTarget: DebugState.Paused? = null
+
+    /**
+     * Evaluate [expression] in the paused frame and append the result to the debug console.
+     *
+     * Returns false when the expression is invalid, the target is not paused, or an evaluation
+     * is already in flight. The response is shown only if the same stop and session are current.
+     */
+    fun evaluate(
+        expression: String,
+        target: DebugState.Paused? = debugSessionService.state.value as? DebugState.Paused,
+        onResult: ((Result<String>) -> Unit)? = null,
+    ): Boolean {
+        val trimmed = expression.trim()
+        if (!isValidDebugExpression(trimmed) || target == null) return false
+        if (!debugSessionService.state.value.isSameFrameAs(target) || refreshStatus.value != DebugRefreshStatus.IDLE) return false
+        if (!_evaluating.compareAndSet(false, true)) return false
+        evaluationTarget = target
+        viewModelScope.launch {
+            try {
+                if (evaluationTarget !== target || !debugSessionService.state.value.isSameFrameAs(target)) return@launch
+                val result = debugSessionService.evaluate(trimmed, target)
+                // A user can leave this frame and return to it before an earlier reply arrives.
+                if (evaluationTarget !== target) return@launch
+                if (consoleSession != target.sessionId || !debugSessionService.state.value.isSameFrameAs(target)) return@launch
+                appendEvent(Strings.debug_evaluate_command.str(trimmed))
+                result.fold(
+                    onSuccess = { appendEvent(Strings.debug_evaluate_result.str(it)) },
+                    onFailure = {
+                        appendEvent(
+                            Strings.debug_evaluate_failed.strOr(getApplication(), it.message.orEmpty()),
+                            'E',
+                        )
+                    },
+                )
+                onResult?.invoke(result)
+            } finally {
+                if (evaluationTarget === target) clearEvaluation()
+            }
+        }
+        return true
+    }
+
+    private fun clearEvaluation() {
+        evaluationTarget = null
+        _evaluating.value = false
+    }
+
     private var projectStorage: ProjectBreakpointStorage? = null
     private val _breakpointPersistenceEnabled = MutableStateFlow(true)
     val breakpointPersistenceEnabled: StateFlow<Boolean> = _breakpointPersistenceEnabled.asStateFlow()
@@ -176,6 +230,7 @@ class DebugViewModel(
     init {
         viewModelScope.launch {
             pause.collectLatest { stopped ->
+                evaluationTarget?.let { if (!debugSessionService.state.value.isSameFrameAs(it)) clearEvaluation() }
                 _executionSource.value = null
                 val location = stopped?.location ?: return@collectLatest
                 val root = projectContext.getCurrentProject()?.rootPath
@@ -192,7 +247,7 @@ class DebugViewModel(
                 startJob?.cancel()
                 projectJob?.cancel()
                 consoleSession = null
-                clearConsole()
+                clearOutput()
                 breakpointStore.restore(emptyList())
                 projectStorage = null
                 _breakpointPersistenceEnabled.value = true
@@ -213,14 +268,16 @@ class DebugViewModel(
             debugSessionService.events.collect { event ->
                 when (event) {
                     is DebugEvent.SessionStarting -> {
-                        clearConsole()
+                        clearOutput()
                         consoleSession = event.sessionId
                         appendEvent(Strings.debug_session_started.str(event.sessionId))
                     }
                     is DebugEvent.OutputReceived -> if (event.sessionId == consoleSession) {
                         queueOutput(event.text, if (event.isStderr) 'E' else 'I')
                     }
-                    is DebugEvent.Error -> if (consoleSession != null) appendEvent(event.message, 'E')
+                    is DebugEvent.Error -> if (consoleSession != null && (event.sessionId == null || event.sessionId == consoleSession)) {
+                        appendEvent(event.message, 'E')
+                    }
                     is DebugEvent.TargetReady -> if (event.sessionId == consoleSession) {
                         appendEvent(Strings.debug_target_paused.str())
                     }
@@ -345,6 +402,11 @@ class DebugViewModel(
     }
 
     fun clearConsole() {
+        debugSessionService.clearEndedStack()
+        clearOutput()
+    }
+
+    private fun clearOutput() {
         flushJob?.cancel()
         flushJob = null
         pendingOutput.clear()

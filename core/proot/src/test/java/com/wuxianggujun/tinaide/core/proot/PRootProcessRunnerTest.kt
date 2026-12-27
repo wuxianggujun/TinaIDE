@@ -17,6 +17,30 @@ import org.junit.Test
 
 class PRootProcessRunnerTest {
     @Test
+    fun successfulProbeClosesAllPipesWithoutWritingEmptyInput() = runBlocking {
+        var inputCloses = 0
+        val input = object : ByteArrayOutputStream() {
+            override fun close() { inputCloses++ }
+        }
+        class ProbeOutput(text: String) : ByteArrayInputStream(text.toByteArray()) {
+            var closes = 0
+            override fun close() { closes++ }
+        }
+        val stdout = ProbeOutput("ok")
+        val stderr = ProbeOutput("")
+        val process = object : FakeProcess(stdout, stderr, input) {
+            override fun isAlive(): Boolean = false
+        }
+        val result = PRootProcessRunner.run({ process }, timeoutMs = 1_000)
+        assertThat(result.isSuccess).isTrue()
+        assertThat(result.stdout).isEqualTo("ok")
+        assertThat(input.size()).isEqualTo(0)
+        assertThat(inputCloses).isEqualTo(1)
+        assertThat(stdout.closes).isEqualTo(1)
+        assertThat(stderr.closes).isEqualTo(1)
+    }
+
+    @Test
     fun stdinWritingAndOutputDrainingRunConcurrently() = runBlocking {
         val process = WriteBeforeReadProcess()
         val result = withTimeout(5_000) {
@@ -101,6 +125,38 @@ class PRootProcessRunnerTest {
 
         assertThat(process.gracefulDestroyCalled).isTrue()
         assertThat(process.forceDestroyCalled).isFalse()
+    }
+
+    @Test
+    fun interruptedCleanupPreservesTheGracePeriodAndRestoresTheInterrupt() {
+        val process = object : FakeProcess() {
+            var waits = 0
+            override fun destroy() { gracefulDestroyCalled = true }
+            override fun waitFor(timeout: Long, unit: TimeUnit): Boolean {
+                if (++waits == 1) throw InterruptedException()
+                destroyed = true
+                return true
+            }
+        }
+        try {
+            InteractiveProcessImpl(process).destroy()
+            assertThat(Thread.currentThread().isInterrupted).isTrue()
+        } finally {
+            Thread.interrupted()
+        }
+        assertThat(process.waits).isEqualTo(2)
+        assertThat(process.forceDestroyCalled).isFalse()
+        assertThat(process.isAlive).isFalse()
+    }
+
+    @Test
+    fun timedCommandAlsoForcesAStubbornProcessAfterGracePeriod() = runBlocking {
+        val process = StubbornProcess()
+        val result = PRootProcessRunner.run(startProcess = { process }, timeoutMs = 10)
+        assertThat(result.timedOut).isTrue()
+        assertThat(process.gracefulDestroyCalled).isTrue()
+        assertThat(process.forceDestroyCalled).isTrue()
+        assertThat(process.isAlive).isFalse()
     }
 
     @Test

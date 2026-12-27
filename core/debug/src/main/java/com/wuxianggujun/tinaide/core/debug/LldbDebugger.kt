@@ -1,9 +1,7 @@
 package com.wuxianggujun.tinaide.core.debug
 
-import android.content.Context
 import com.wuxianggujun.tinaide.core.proot.InteractiveProcess
 import com.wuxianggujun.tinaide.core.proot.PRootManager
-import com.wuxianggujun.tinaide.core.proot.ToolchainPathResolver
 import java.io.Closeable
 import java.io.IOException
 import java.io.InputStream
@@ -33,8 +31,8 @@ class LldbDebugger internal constructor(
     private val stockPipe: Boolean = false,
     private val launchProcess: suspend (List<String>, String) -> InteractiveProcess,
 ) : Closeable {
-    constructor(context: Context, prootManager: PRootManager) : this(
-        ToolchainPathResolver(context).getLldb(),
+    internal constructor(prootManager: PRootManager, verifiedExecutable: String) : this(
+        verifiedExecutable,
         stockPipe = true,
         launchProcess = { command, directory ->
             // Merge guest diagnostics before LLDB writes the reply marker. Keep all argv separate.
@@ -47,10 +45,9 @@ class LldbDebugger internal constructor(
 
     data class OutputChunk(val text: String, val isStderr: Boolean)
 
-    private class Session(val process: InteractiveProcess, stockPipe: Boolean) {
+    private class Session(val process: InteractiveProcess, stockPipe: Boolean, val token: String) {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val startup = CompletableDeferred<Unit>()
-        val token = "__tina_lldb_${UUID.randomUUID()}__"
         val decoder = if (stockPipe) LldbPromptDecoder("prompt (string) = \"$token\"\n") else LldbPromptDecoder()
         val markerEcho = if (stockPipe) LldbPromptDecoder("$token$MARKER_COMMAND\n") else null
         var commandEcho: LldbPromptDecoder? = null
@@ -78,23 +75,32 @@ class LldbDebugger internal constructor(
             var started: Session? = null
             try {
                 check(synchronized(lock) { active == null }) { "Debugger already started" }
-                val command = listOf(executable, "--no-use-colors", "--no-lldbinit", "--file", programPath, "--") + arguments
+                val token = "__tina_lldb_${UUID.randomUUID()}__"
+                val setPrompt = "settings set prompt \"$token\""
+                val command = buildList {
+                    add(executable)
+                    if (stockPipe) {
+                        // Read commands synchronously so run/continue cannot consume the reply marker
+                        // as target input. Source captures the prompt once and must survive command errors.
+                        addAll(listOf("--batch", "-o", setPrompt, "-o", SOURCE_STDIN))
+                    }
+                    addAll(listOf("--no-use-colors", "--no-lldbinit", "--file", programPath, "--"))
+                    addAll(arguments)
+                }
                 val targetEnvironment = environment.filterKeys { ENV_NAME.matches(it) }
                     .map { (key, value) -> quoted("$key=$value") }
                 val process = launchProcess(command, workingDirectory)
-                val session = Session(process, stockPipe)
+                val session = Session(process, stockPipe, token)
                 started = session
                 synchronized(lock) { active = session; _failure.value = null }
                 session.scope.launch { pump(session, process.stdout, false) }
                 session.scope.launch { pump(session, process.stderr, true) }
-                // Stock LLDB on pipes may only print a prompt when echoing a *received* line.
-                // Request the prompt setting after each command instead of waiting for an idle prompt.
                 if (!stockPipe) {
                     withTimeout(15_000) { session.startup.await() }
-                    synchronized(lock) { session.decoder.prompt = session.token }
+                    synchronized(lock) { session.decoder.prompt = token }
+                    val handshake = sendUnlocked(session, setPrompt, 15_000)
+                    if (ERROR.containsMatchIn(handshake)) throw IOException(handshake.trim())
                 }
-                val handshake = sendUnlocked(session, "settings set prompt \"${session.token}\"", 15_000)
-                if (ERROR.containsMatchIn(handshake)) throw IOException(handshake.trim())
                 // LLDB defaults to source basenames; editor navigation needs the full path.
                 val frameFormat = "frame #\${frame.index}: \${frame.pc}{ \${module.file.basename}{`\${function.name-with-args}{\${frame.no-debug}\${function.pc-offset}}}}{ at \${line.file.fullpath}:\${line.number}{:\${line.column}}}\\n"
                 val initializationCommands = listOf(
@@ -230,6 +236,7 @@ class LldbDebugger internal constructor(
         private val EXECUTION_COMMANDS = setOf("run", "continue", "next", "step", "finish")
         private val ERROR = Regex("(?m)^\\s*error:")
         private const val MARKER_COMMAND = "settings show prompt"
+        private const val SOURCE_STDIN = "command source -c false -e false -s false /proc/self/fd/0"
         private val ENV_NAME = Regex("[A-Za-z_][A-Za-z0-9_]*")
         private const val MAX_RESPONSE_CHARS = 4 * 1024 * 1024
     }

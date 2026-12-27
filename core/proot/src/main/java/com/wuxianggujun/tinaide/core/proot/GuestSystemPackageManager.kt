@@ -191,6 +191,8 @@ object GuestSystemPackageManager {
             env = spec.environment,
         )
 
+        // dpkg-query may return a nonzero status for a partial match, but timed-out output is incomplete.
+        if (result.timedOut) return requested.associateWith { null }
         val versions = mutableMapOf<String, String?>()
         result.stdout.lineSequence()
             .map { it.trim() }
@@ -339,7 +341,7 @@ object GuestSystemPackageManager {
             RootfsPackageManager.APT ->
                 result.isSuccess && result.stdout.lineSequence()
                     .any { line -> line.trim() == "Package: $normalized" }
-            else -> result.exitCode == 0
+            else -> result.isSuccess
         }
     }
 
@@ -393,7 +395,7 @@ object GuestSystemPackageManager {
             command = probeCommand,
             workDir = "/",
             timeout = timeoutMs,
-        ).exitCode == 0
+        ).isSuccess
     }
 
     private fun shellEscape(value: String): String = "'" + value.replace("'", "'\\''") + "'"

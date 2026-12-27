@@ -1,6 +1,7 @@
 package com.wuxianggujun.tinaide.core.debug
 
 import com.google.common.truth.Truth.assertThat
+import com.wuxianggujun.tinaide.core.i18n.Strings
 import com.wuxianggujun.tinaide.core.proot.PRootEnvironment
 import io.mockk.Called
 import io.mockk.coEvery
@@ -10,7 +11,14 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -73,6 +81,22 @@ class DebugSessionServiceTest {
         } finally { service.close() }
     }
 
+    @Test fun cancelledInputSetupStopsSessionInsteadOfContinuingWithoutInput() = runBlocking {
+        val dialogue = Dialogue()
+        val service = DebugSessionService(
+            RuntimeEnvironment.getApplication(), mockk<PRootEnvironment>(), BreakpointStore(),
+            debuggerFactory = { _, _ -> dialogue.debugger },
+            inputFactory = { throw CancellationException("input setup cancelled") },
+        )
+        try {
+            val result = runCatching { service.startSession("/main") }
+            assertThat(result.exceptionOrNull()).isInstanceOf(CancellationException::class.java)
+            assertThat(service.state.value).isInstanceOf(DebugState.Terminated::class.java)
+            verify(exactly = 1) { dialogue.debugger.close() }
+            coVerify(exactly = 0) { dialogue.debugger.sendCommand("run", any()) }
+        } finally { service.close() }
+    }
+
     @Test fun firstStopBeforeMainPreservesSignalAndCrash() = runBlocking {
         val dialogue = Dialogue()
         coEvery { dialogue.debugger.sendCommand("thread backtrace", any()) } returns Result.success(
@@ -91,6 +115,92 @@ class DebugSessionServiceTest {
             val exit = withTimeout(5_000) { service.state.first { it is DebugState.Terminated } } as DebugState.Terminated
             assertThat(exit.reason).isEqualTo(TerminateReason.CRASH)
             assertThat(exit.message).isEqualTo("SIGSEGV")
+            assertThat(exit.faultStack?.threadId).isEqualTo(2)
+            assertThat(exit.faultStack?.frames?.single()?.file).isEqualTo("/projects/init.cpp")
+            withTimeout(5_000) { service.callStack.first { it.isEmpty() } }
+            assertThat(service.state.value.faultStack).isEqualTo(exit.faultStack)
+            service.stopSession()
+            assertThat(service.state.value).isEqualTo(exit)
+            service.clearEndedStack()
+            assertThat(service.state.value).isEqualTo(exit.copy(faultStack = null))
+            service.reset()
+            service.stopSession()
+            assertThat(service.state.value).isEqualTo(DebugState.Idle)
+        } finally { service.close() }
+    }
+
+    @Test fun quickContinueWaitsForFaultStackAndNumericExitDoesNotClaimConfirmedCrash() = runBlocking {
+        val dialogue = Dialogue()
+        val pending = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        coEvery { dialogue.debugger.sendCommand("thread backtrace", any()) } coAnswers {
+            pending.complete(Unit)
+            release.await()
+            Result.success(
+                "* thread #3, stop reason = signal SIGILL: illegal operand\n" +
+                    "  * frame #0: 0x10 app`trap at /workspace/test dir/main.c:4:1\n" +
+                    "    frame #1: 0x20 app`main at /workspace/test dir/main.c:8:2\n",
+            )
+        }
+        coEvery { dialogue.debugger.sendCommand("continue", any()) } coAnswers {
+            dialogue.output.emit(LldbDebugger.OutputChunk("Process 42 exited with status = 4 (0x00000004) \n", false))
+            Result.success("")
+        }
+        val service = service { dialogue.debugger }
+        try {
+            service.startSession("/main").getOrThrow()
+            withTimeout(5_000) { pending.await() }
+            service.continueExecution()
+            release.complete(Unit)
+            val exit = withTimeout(5_000) { service.state.first { it is DebugState.Terminated } } as DebugState.Terminated
+            assertThat(exit.reason).isEqualTo(TerminateReason.EXIT_AFTER_SIGNAL)
+            assertThat(exit.exitCode).isEqualTo(4)
+            assertThat(exit.faultStack?.detail).isEqualTo("SIGILL")
+            assertThat(exit.faultStack?.frames?.map { it.line }).containsExactly(4, 8).inOrder()
+        } finally { service.close() }
+    }
+
+    @Test fun stoppingOnAnotherThreadKeepsOnlyTheOriginalExceptionStack() = runBlocking {
+        val dialogue = Dialogue()
+        coEvery { dialogue.debugger.sendCommand("thread list", any()) } returns Result.success("* thread #1: main\n  thread #2: other\n")
+        coEvery { dialogue.debugger.sendCommand("thread backtrace", any()) } returnsMany listOf(
+            Result.success("* thread #1, stop reason = exception EXC_BAD_ACCESS\n  * frame #0: 0x10 app`init at /main.c:9\n"),
+            Result.success("* thread #2\n  * frame #0: 0x20 app`worker at /other.c:4\n"),
+        )
+        val service = service { dialogue.debugger }
+        try {
+            service.startSession("/main").getOrThrow()
+            awaitPaused(service)
+            service.selectThread(2)
+            withTimeout(5_000) { service.callStack.first { it.firstOrNull()?.file == "/other.c" } }
+            service.stopSession()
+            val exit = service.state.value as DebugState.Terminated
+            assertThat(exit.reason).isEqualTo(TerminateReason.USER_STOP)
+            assertThat(exit.faultStack?.threadId).isEqualTo(1)
+            assertThat(exit.faultStack?.frames?.single()?.file).isEqualTo("/main.c")
+            assertThat(service.variables.value).isEmpty()
+        } finally { service.close() }
+    }
+
+    @Test fun laterBreakpointDiscardsSignalStackEvenWhenExitCodeMatches() = runBlocking {
+        val dialogue = Dialogue()
+        coEvery { dialogue.debugger.sendCommand("thread backtrace", any()) } returnsMany listOf(
+            Result.success("* thread #1, stop reason = signal SIGSEGV\n  * frame #0: 0x10 app`init at /main.c:9\n"),
+            Result.success("* thread #1, stop reason = breakpoint 2.1\n  * frame #0: 0x20 app`main at /main.c:14\n"),
+        )
+        val service = service { dialogue.debugger }
+        try {
+            service.startSession("/main").getOrThrow()
+            awaitPaused(service)
+            assertThat(service.state.value.faultStack).isNotNull()
+            service.continueExecution()
+            withTimeout(5_000) { service.state.first { it is DebugState.Running } }
+            dialogue.output.emit(LldbDebugger.OutputChunk("Process 42 stopped\n", false))
+            withTimeout(5_000) { service.callStack.first { it.firstOrNull()?.line == 14 } }
+            dialogue.output.emit(LldbDebugger.OutputChunk("Process 42 exited with status = 11 (0x0000000b)\n", false))
+            val exit = withTimeout(5_000) { service.state.first { it is DebugState.Terminated } } as DebugState.Terminated
+            assertThat(exit.reason).isEqualTo(TerminateReason.NORMAL_EXIT)
+            assertThat(exit.faultStack).isNull()
         } finally { service.close() }
     }
 
@@ -505,6 +615,149 @@ class DebugSessionServiceTest {
     }
 
     @Test
+    fun staleFrameCannotExecuteExpressionAfterSelection() = runBlocking {
+        val dialogue = Dialogue()
+        val service = service { dialogue.debugger }
+        try {
+            service.startSession("/main").getOrThrow()
+            awaitPaused(service)
+            val first = service.state.value as DebugState.Paused
+            service.requestVariables(1)
+            withTimeout(5_000) { service.state.first { it is DebugState.Paused && it.frameId == 1 } }
+
+            assertThat(service.evaluate("current++", first).isFailure).isTrue()
+            coVerify(exactly = 0) { dialogue.debugger.sendCommand("expression -- current++", any()) }
+            assertThat(service.evaluate("current", first.copy(threadId = 9, frameId = 1)).isFailure).isTrue()
+            coVerify(exactly = 0) { dialogue.debugger.sendCommand("expression -- current", any()) }
+        } finally {
+            service.close()
+        }
+    }
+
+    @Test
+    fun arrayPageReadRejectsStaleAndPartialRepliesAndDoesNotReplayWatches() = runBlocking {
+        val dialogue = Dialogue()
+        val service = service { dialogue.debugger }
+        val preview = "(int[4]) data = {\n  [0] = 1\n  [1] = 2\n}\n(int) other = 42"
+        val command = "frame variable -T -D 2 -- data[2] data[3]"
+        coEvery { dialogue.debugger.sendCommand("frame variable", any()) } returns Result.success(preview)
+        coEvery { dialogue.debugger.sendCommand("expression -- f()", any()) } returns Result.success("42")
+        coEvery { dialogue.debugger.sendCommand(command, any()) } returnsMany listOf(
+            Result.success("(int) data[2] = 3"), Result.success("error: no variable"),
+            Result.success("(int) data[2] = 3\n(int) data[3] = 4"),
+        )
+        try {
+            service.addWatch("f()")
+            service.startSession("/main").getOrThrow()
+            awaitPaused(service)
+            val pause = service.state.value as DebugState.Paused
+            val (data, other) = service.variables.value
+            assertThat(service.readArrayPage(data.copy(), 2, pause)).isFalse()
+            assertThat(service.readArrayPage(data, 2, pause.copy(frameId = 1))).isFalse()
+            assertThat(service.readArrayPage(data, 2, pause.copy(threadId = 99))).isFalse()
+            assertThat(service.readArrayPage(data, 2, pause.copy(stopId = -1))).isFalse()
+            repeat(2) {
+                assertThat(service.readArrayPage(data, 2, pause)).isFalse()
+                assertThat(service.variables.value.first()).isSameInstanceAs(data)
+                assertThat(service.refreshStatus.value).isEqualTo(DebugRefreshStatus.IDLE)
+            }
+            assertThat(service.readArrayPage(data, 2, pause)).isTrue()
+            assertThat(service.variables.value.first().children.map { it.value }).containsExactly("3", "4").inOrder()
+            assertThat(service.variables.value.last()).isSameInstanceAs(other)
+            assertThat(service.readArrayPage(data, 2, pause)).isFalse()
+            coVerify(exactly = 3) { dialogue.debugger.sendCommand(command, any()) }
+            coVerify(exactly = 1) { dialogue.debugger.sendCommand("expression -- f()", any()) }
+            coVerify(exactly = 1) { dialogue.debugger.sendCommand("frame variable", any()) }
+        } finally {
+            service.close()
+        }
+    }
+
+    @Test
+    fun assignmentReloadsTheSelectedArrayPageAndFallsBackToFreshPreviewOnFailure() = runBlocking {
+        val dialogue = Dialogue()
+        val service = service { dialogue.debugger }
+        val command = "frame variable -T -D 2 -- a[2]"
+        coEvery { dialogue.debugger.sendCommand("frame variable", any()) } returns Result.success("(int[3]) a = {\n[0] = 1\n}")
+        coEvery { dialogue.debugger.sendCommand(command, any()) } returnsMany listOf(
+            Result.success("(int) a[2] = 2"), Result.success("(int) a[2] = 7"), Result.success("error: unavailable"),
+        )
+        try {
+            service.startSession("/main").getOrThrow()
+            awaitPaused(service)
+            val pause = service.state.value as DebugState.Paused
+            fun array() = service.variables.value.single()
+            assertThat(service.readArrayPage(array(), 2, pause)).isTrue()
+            service.evaluate("a[2] = 7", pause).getOrThrow()
+            assertThat(array().arrayPage?.first).isEqualTo(2)
+            assertThat(array().children.single().value).isEqualTo("7")
+            val warning = async(start = CoroutineStart.UNDISPATCHED) {
+                withTimeout(2_000) { service.events.first { it is DebugEvent.Error } as DebugEvent.Error }
+            }
+            service.evaluate("a[2] = 8", pause).getOrThrow()
+            assertThat(array().arrayPage?.first).isEqualTo(0)
+            assertThat(array().children.single().value).isEqualTo("1")
+            val expected = RuntimeEnvironment.getApplication().getString(Strings.debug_array_preview_restored, "a")
+            assertThat(warning.await()).isEqualTo(DebugEvent.Error(expected, pause.sessionId))
+            assertThat(service.refreshStatus.value).isEqualTo(DebugRefreshStatus.IDLE)
+            coVerify(exactly = 1) { dialogue.debugger.sendCommand("expression -- a[2] = 8", any()) }
+        } finally {
+            service.close()
+        }
+    }
+
+    @Test
+    fun delayedArrayPageCannotReplaceLocalsAfterRestart() = runBlocking {
+        val first = Dialogue()
+        val second = Dialogue()
+        val dialogues = ArrayDeque(listOf(first, second))
+        val service = service { dialogues.removeFirst().debugger }
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        coEvery { first.debugger.sendCommand("frame variable", any()) } returns Result.success("(int[3]) a = {\n[0] = 0\n}")
+        coEvery { first.debugger.sendCommand("frame variable -T -D 2 -- a[2]", any()) } coAnswers {
+            entered.complete(Unit)
+            release.await()
+            Result.success("(int) a[2] = 9")
+        }
+        try {
+            service.startSession("/main").getOrThrow()
+            awaitPaused(service)
+            val read = async { service.readArrayPage(service.variables.value.single(), 2, service.state.value as DebugState.Paused) }
+            withTimeout(5_000) { entered.await() }
+            service.stopSession()
+            service.startSession("/main").getOrThrow()
+            awaitPaused(service)
+            release.complete(Unit)
+            assertThat(read.await()).isFalse()
+            assertThat(service.variables.value.single().name).isEqualTo("current")
+        } finally {
+            release.complete(Unit)
+            service.close()
+        }
+    }
+
+    @Test
+    fun consoleAssignmentRefreshesLocalsWithoutRepeatingWatches() = runBlocking {
+        val dialogue = Dialogue()
+        val service = service { dialogue.debugger }
+        coEvery { dialogue.debugger.sendCommand("expression -- f()", any()) } returns Result.success("42")
+        coEvery { dialogue.debugger.sendCommand("expression -- current = 9", any()) } returns Result.success("9")
+        try {
+            service.addWatch("f()")
+            service.startSession("/main").getOrThrow()
+            awaitPaused(service)
+            withTimeout(5_000) { service.watches.first { it.single().result == "42" } }
+            coEvery { dialogue.debugger.sendCommand("frame variable", any()) } returns Result.success("(int) current = 9")
+            assertThat(service.evaluate("current = 9").getOrThrow()).isEqualTo("9")
+            assertThat(service.variables.value.single().value).isEqualTo("9")
+            coVerify(exactly = 1) { dialogue.debugger.sendCommand("expression -- f()", any()) }
+        } finally {
+            service.close()
+        }
+    }
+
+    @Test
     fun queuedThreadSelectionSurvivesEquivalentPauseRefresh() = runBlocking {
         val dialogue = Dialogue()
         val stateFlow = MutableStateFlow<DebugState>(DebugState.Idle)
@@ -546,6 +799,20 @@ class DebugSessionServiceTest {
             if (!releaseFrameSelect.isCompleted) releaseFrameSelect.complete(Unit)
             service.close()
         }
+    }
+
+    @Test
+    fun guestStdioLaunchFailureExplainsRecoveryAndDoesNotReplayTheProgram() = runBlocking {
+        val dialogue = Dialogue()
+        coEvery { dialogue.debugger.sendCommand("run", any()) } returns Result.success("error: dup2 failed: Invalid argument\n")
+        val service = service { dialogue.debugger }
+        try {
+            val result = service.startSession("/host/main", "/host", backend = DebugBackend.PROOT)
+            val expected = RuntimeEnvironment.getApplication().getString(Strings.debug_guest_lldb_stdio_failed)
+            assertThat(result.exceptionOrNull()).hasMessageThat().isEqualTo(expected)
+            assertThat((service.state.value as DebugState.Terminated).message).isEqualTo(expected)
+            coVerify(exactly = 1) { dialogue.debugger.sendCommand("run", any()) }
+        } finally { service.close() }
     }
 
     @Test
@@ -830,6 +1097,120 @@ class DebugSessionServiceTest {
             coVerify(exactly = 0) { dialogue.debugger.sendCommand("continue", any()) }
             coVerify(exactly = 1) { dialogue.debugger.sendCommand("breakpoint delete 9", any()) }
         } finally {
+            service.close()
+        }
+    }
+
+    @Test
+    fun frameWithoutVariableDebugInfoStillHasAUsableStack() = runBlocking {
+        val dialogue = Dialogue()
+        coEvery { dialogue.debugger.sendCommand("thread backtrace", any()) } returns Result.success(
+            "* thread #1, stop reason = breakpoint 1.1\n  * frame #0: 0x12 app`main at /empty.c:2\n",
+        )
+        coEvery { dialogue.debugger.sendCommand("frame variable", any()) } returns Result.success(
+            "error: no variable information is available in debug info for this compile unit\n",
+        )
+        val service = service { dialogue.debugger }
+        try {
+            service.startSession("/empty").getOrThrow()
+            withTimeout(5_000) {
+                service.callStack.first { it.firstOrNull()?.file == "/empty.c" }
+                service.refreshStatus.first { it != DebugRefreshStatus.REFRESHING }
+            }
+            assertThat(service.refreshStatus.value).isEqualTo(DebugRefreshStatus.IDLE)
+            assertThat(service.variables.value).isEmpty()
+        } finally { service.close() }
+    }
+
+    @Test
+    fun closingExitedDebuggerCannotEraseNewSessionsLiveFrames() = runBlocking {
+        val first = Dialogue()
+        val second = Dialogue()
+        val closing = CompletableDeferred<Unit>()
+        val release = CountDownLatch(1)
+        val closed = CompletableDeferred<Unit>()
+        every { first.debugger.close() } answers {
+            closing.complete(Unit)
+            release.await(5, TimeUnit.SECONDS)
+            closed.complete(Unit)
+            Unit
+        }
+        coEvery { second.debugger.sendCommand("thread backtrace", any()) } returns Result.success(
+            "* thread #1, stop reason = breakpoint 1.1\n  * frame #0: 0x12 app`main at /second.c:9\n",
+        )
+        val sessions = ArrayDeque(listOf(first, second))
+        val service = service { sessions.removeFirst().debugger }
+        try {
+            service.startSession("/first").getOrThrow()
+            awaitPaused(service)
+            first.output.emit(LldbDebugger.OutputChunk("Process 42 exited with status = 0\n", false))
+            withTimeout(5_000) { closing.await() }
+            assertThat(service.state.value).isInstanceOf(DebugState.Terminated::class.java)
+            assertThat(service.variables.value).isEmpty()
+            val id = service.startSession("/second").getOrThrow()
+            awaitPaused(service)
+            release.countDown()
+            withTimeout(5_000) { closed.await() }
+            assertThat((service.state.value as DebugState.Paused).sessionId).isEqualTo(id)
+            assertThat(service.callStack.value.single().file).isEqualTo("/second.c")
+            assertThat(service.variables.value.single().value).isEqualTo("1")
+        } finally {
+            release.countDown()
+            service.close()
+        }
+    }
+
+    @Test
+    fun stepOutFallbackTextErrorRestoresOriginalStopAndReportsFailureOnce() = runBlocking {
+        val dialogue = Dialogue()
+        coEvery { dialogue.debugger.sendCommand("finish", any()) } returns
+            Result.success("error: could not set return address breakpoint")
+        coEvery { dialogue.debugger.sendCommand("continue", any()) } returns Result.success("error: resume refused")
+        val service = service { dialogue.debugger }
+        try {
+            val id = service.startSession("/main").getOrThrow()
+            awaitPaused(service)
+            val before = service.state.value as DebugState.Paused
+            val failure = async(start = CoroutineStart.UNDISPATCHED) {
+                withTimeout(5_000) {
+                    service.events.first { it is DebugEvent.Error && "resume refused" in it.message } as DebugEvent.Error
+                }
+            }
+            service.stepOut()
+            assertThat(failure.await().sessionId).isEqualTo(id)
+            assertThat(service.state.value.isSamePauseAs(before)).isTrue()
+            coVerify(exactly = 1) { dialogue.debugger.sendCommand("continue", any()) }
+            coVerify(timeout = 5_000, exactly = 2) { dialogue.debugger.sendCommand("thread backtrace", any()) }
+        } finally { service.close() }
+    }
+
+    @Test
+    fun delayedFinishErrorCannotContinuePastANewerStopInTheSameSession() = runBlocking {
+        val dialogue = Dialogue()
+        val service = service { dialogue.debugger }
+        val finishJob = CompletableDeferred<Job>()
+        val release = CompletableDeferred<Unit>()
+        coEvery { dialogue.debugger.sendCommand("finish", any()) } coAnswers {
+            finishJob.complete(currentCoroutineContext()[Job]!!)
+            release.await()
+            Result.success("error: could not set return address breakpoint")
+        }
+        try {
+            service.startSession("/main").getOrThrow()
+            awaitPaused(service)
+            val before = service.state.value as DebugState.Paused
+            service.stepOut()
+            withTimeout(5_000) {
+                val job = finishJob.await()
+                dialogue.output.emit(LldbDebugger.OutputChunk("Process 42 stopped\n", false))
+                service.state.first { it is DebugState.Paused && !it.hasSameStopAs(before) }
+                release.complete(Unit)
+                job.join()
+            }
+            coVerify(exactly = 0) { dialogue.debugger.sendCommand("continue", any()) }
+            assertThat(service.state.value).isInstanceOf(DebugState.Paused::class.java)
+        } finally {
+            release.complete(Unit)
             service.close()
         }
     }

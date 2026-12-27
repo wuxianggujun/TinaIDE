@@ -573,6 +573,36 @@ class LspToolchainInstallerTest {
     }
 
     @Test
+    fun `installation and verification use the same environment even if provider changes`(): Unit = runBlocking {
+        val first = RecordingLinuxEnvironment(
+            executionResults = listOf(LinuxExecutionResult(0, "", "", 1), LinuxExecutionResult(0, "pylsp 1.0", "", 1)),
+        )
+        val other = RecordingLinuxEnvironment()
+        var calls = 0
+        val provider = object : LinuxEnvironmentProvider {
+            override fun get(): LinuxEnvironment = if (calls++ == 0) first else other
+        }
+        val installer = LspToolchainInstaller(context, provider)
+        assertThat(installer.install(pipToolchainConfig()) {}.isSuccess).isTrue()
+        assertThat(calls).isEqualTo(1)
+        assertThat(first.commands).hasSize(2)
+        assertThat(other.commands).isEmpty()
+    }
+
+    @Test
+    fun `timed out pip cannot trigger fallback or verify a partial installation`(): Unit = runBlocking {
+        val timeout = LinuxExecutionResult(0, "pylsp", "no such option: --break-system-packages", 1, timedOut = true)
+        for (successfulCommands in 0..1) {
+            val environment = RecordingLinuxEnvironment(
+                executionResults = List(successfulCommands) { LinuxExecutionResult(0, "", "", 1) } + timeout,
+            )
+            val installer = LspToolchainInstaller(context, StaticLinuxEnvironmentProvider(environment))
+            assertThat(installer.install(pipToolchainConfig()) {}.isFailure).isTrue()
+            assertThat(environment.commands).hasSize(successfulCommands + 1)
+        }
+    }
+
+    @Test
     fun `pip install and verification should share user executable path and home`(): Unit = runBlocking {
         val environment = RecordingLinuxEnvironment(
             executionResults = listOf(

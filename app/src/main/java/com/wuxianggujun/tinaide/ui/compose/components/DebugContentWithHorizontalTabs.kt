@@ -18,8 +18,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -28,7 +30,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -39,6 +43,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -50,6 +55,10 @@ import com.wuxianggujun.tinaide.core.debug.RuntimeBreakpoints
 import com.wuxianggujun.tinaide.core.debug.WatchExpression
 import com.wuxianggujun.tinaide.core.i18n.Strings
 import com.wuxianggujun.tinaide.ui.runtime.LogDocument
+
+internal typealias ArrayPageLoader = (DebugVariable, Int, DebugState.Paused, (Boolean) -> Unit) -> Unit
+
+private data class ArrayPageRequest(val row: VariableRow, val first: Int, val focus: Int? = null)
 
 /**
  * 调试内容 - 水平标签页布局
@@ -89,10 +98,13 @@ internal fun DebugContentWithHorizontalTabs(
     breakpointSyncPending: Boolean = false,
     canPauseForBreakpointSync: Boolean = false,
     onPauseForBreakpointSync: () -> Unit = {},
-    onVariableClick: (DebugVariable) -> Unit = {},
+    onVariableClick: (VariableRow) -> Unit = {},
+    onArrayPage: ArrayPageLoader,
     onSelectThread: (Int) -> Unit = {},
     onStackFrameClick: (StackFrame) -> Unit = {},
-    onClearConsole: () -> Unit = {}
+    onClearConsole: () -> Unit = {},
+    evaluatingExpression: Boolean = false,
+    onEvaluateExpression: ((String, DebugState.Paused) -> Boolean)? = null,
 ) {
     var selectedTabIndex by rememberSaveable { mutableIntStateOf(3) }
 
@@ -262,8 +274,10 @@ internal fun DebugContentWithHorizontalTabs(
                         } else {
                             VariablesTabContent(
                                 variables = variables,
-                                refreshing = refreshStatus == DebugRefreshStatus.REFRESHING,
+                                pause = pause,
+                                refreshStatus = refreshStatus,
                                 onVariableClick = onVariableClick,
+                                onArrayPage = onArrayPage,
                             )
                         }
                     }
@@ -290,8 +304,10 @@ internal fun DebugContentWithHorizontalTabs(
                     )
                     1 -> VariablesTabContent(
                         variables = variables,
-                        refreshing = refreshStatus == DebugRefreshStatus.REFRESHING,
-                        onVariableClick = onVariableClick
+                        pause = pause,
+                        refreshStatus = refreshStatus,
+                        onVariableClick = onVariableClick,
+                        onArrayPage = onArrayPage,
                     )
                     2 -> CallStackTabContent(
                         callStack = callStack,
@@ -300,6 +316,12 @@ internal fun DebugContentWithHorizontalTabs(
                     3 -> DebugConsole(
                         console, onClearConsole, onRestart.takeUnless { debugStatus == DebugStatus.STARTING },
                         inputSession, onInput,
+                        evaluationFrame = pause,
+                        evaluationEnabled = refreshStatus == DebugRefreshStatus.IDLE,
+                        evaluating = evaluatingExpression,
+                        onEvaluate = if (pause != null && onEvaluateExpression != null) {
+                            { expression -> onEvaluateExpression(expression, pause) }
+                        } else null,
                     )
                     4 -> WatchesTab(watches, onAddWatch, onRemoveWatch)
                 }
@@ -471,7 +493,7 @@ private fun DebugRecoveryBanner(
     }
 }
 
-private fun pauseReasonResource(reason: PauseReason): Int = when (reason) {
+internal fun pauseReasonResource(reason: PauseReason): Int = when (reason) {
     PauseReason.ENTRY -> Strings.debug_pause_entry
     PauseReason.BREAKPOINT -> Strings.debug_pause_breakpoint
     PauseReason.STEP -> Strings.debug_pause_step
@@ -585,23 +607,67 @@ internal fun BreakpointsTabContent(
  * 变量标签页内容
  */
 @Composable
-private fun VariablesTabContent(
+internal fun VariablesTabContent(
     variables: List<DebugVariable>,
-    refreshing: Boolean,
-    onVariableClick: (DebugVariable) -> Unit
+    pause: DebugState.Paused?,
+    refreshStatus: DebugRefreshStatus,
+    onVariableClick: (VariableRow) -> Unit,
+    onArrayPage: ArrayPageLoader,
 ) {
     if (variables.isEmpty()) {
         EmptyStateText(
             message = stringResource(
-                if (refreshing) Strings.debug_refreshing else Strings.debug_empty_variables
+                if (refreshStatus == DebugRefreshStatus.REFRESHING) Strings.debug_refreshing else Strings.debug_empty_variables
             ),
             modifier = Modifier.fillMaxSize(),
         )
-    } else {
-        val expanded = remember(variables) { mutableStateMapOf<String, Boolean>() }
+    } else key(pause?.sessionId, pause?.stopId, pause?.threadId, pause?.frameId) {
+        val expanded = remember { mutableStateMapOf<String, Boolean>() }
+        val listState = rememberLazyListState()
+        var goTo by remember(refreshStatus) { mutableStateOf<VariableRow?>(null) }
+        var highlightedPath by remember { mutableStateOf<String?>(null) }
+        var pending by remember { mutableStateOf<ArrayPageRequest?>(null) }
+        var failed by remember(variables) { mutableStateOf<ArrayPageRequest?>(null) }
+        val canRead = pause != null && pending == null && refreshStatus == DebugRefreshStatus.IDLE
+        fun requestPage(request: ArrayPageRequest) {
+            if (pause == null || pending != null || refreshStatus != DebugRefreshStatus.IDLE) return
+            val array = request.row.resolve(variables) ?: return
+            highlightedPath = null
+            failed = null
+            pending = request
+            onArrayPage(array, request.first, pause) { loaded ->
+                if (pending === request) {
+                    pending = null
+                    if (loaded) {
+                        highlightedPath = request.focus?.let { "${request.row.path}/$it" }
+                    } else {
+                        failed = request
+                    }
+                }
+            }
+        }
         val rows = visibleVariables(variables, expanded.keys)
+        // A cross-page jump must wait for the requested absolute index, never the old page's offset.
+        highlightedPath?.let { path ->
+            val position = rows.indexOfFirst { it.path == path }
+            if (position >= 0) LaunchedEffect(path) { listState.scrollToItem(position) }
+        }
+        goTo?.let { row ->
+            val array = row.resolve(variables) ?: return@let
+            val page = array.arrayPage ?: return@let
+            if (pause == null) return@let
+            ArrayIndexDialog(array.name, page.total, onDismiss = { goTo = null }) { index ->
+                goTo = null
+                if (index in page.first..page.last) {
+                    highlightedPath = "${row.path}/$index"
+                } else {
+                    requestPage(ArrayPageRequest(row, index / page.pageSize * page.pageSize, index))
+                }
+            }
+        }
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
+            state = listState,
             contentPadding = PaddingValues(bottom = 4.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -611,30 +677,75 @@ private fun VariablesTabContent(
                     modifier = Modifier.padding(start = (row.depth.coerceAtMost(6) * 12).dp),
                     expanded = row.path in expanded,
                     onToggle = {
+                        if (highlightedPath?.startsWith("${row.path}/") == true) highlightedPath = null
+                        if (pending?.row?.path == row.path) pending = null
+                        if (failed?.row?.path == row.path) failed = null
                         if (expanded.remove(row.path) == null) expanded[row.path] = true
                     },
-                    onClick = { onVariableClick(row.variable) },
+                    onClick = { onVariableClick(row) },
+                    highlighted = row.path == highlightedPath,
+                    onGoToIndex = { highlightedPath = null; failed = null; goTo = row },
+                    onArrayPage = if (canRead) {
+                        { first -> requestPage(ArrayPageRequest(row, first)) }
+                    } else null,
                 )
+                val retry = failed
+                if (canRead && retry != null && retry.row.path == row.path) {
+                    val page = row.variable.arrayPage?.copy(first = retry.first) ?: return@items
+                    DebugRecoveryBanner(
+                        message = stringResource(Strings.debug_array_page_failed, row.variable.name, page.first, page.last),
+                        primaryLabel = stringResource(Strings.action_retry),
+                        onPrimary = { requestPage(retry) },
+                    )
+                }
             }
         }
     }
 }
 
-internal data class VariableRow(val variable: DebugVariable, val path: String, val depth: Int)
+@Composable
+private fun ArrayIndexDialog(name: String, total: Int, onDismiss: () -> Unit, onGoTo: (Int) -> Unit) {
+    val range = stringResource(Strings.editor_lsp_error_number_range, 0, total - 1)
+    fun parse(text: String) = text.trim().toIntOrNull()?.takeIf { it in 0 until total }
+    TinaValidatedInputDialog(
+        title = stringResource(Strings.btn_goto),
+        label = name,
+        initialValue = "",
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        hint = { range },
+        validator = { if (it.isNotEmpty() && parse(it) == null) range else null },
+        onConfirm = { parse(it)?.let(onGoTo) },
+        onDismiss = onDismiss,
+    )
+}
+
+internal data class VariableRow(val variable: DebugVariable, val path: String, val depth: Int) {
+    // Reuse the tree's positional key so repeated names select the same member after an assignment.
+    fun resolve(variables: List<DebugVariable>): DebugVariable? {
+        var siblings = variables
+        var current: DebugVariable? = null
+        for (part in path.removePrefix("/").split('/')) {
+            val offset = current?.arrayPage?.first ?: 0
+            current = siblings.getOrNull(part.toInt() - offset) ?: return null
+            siblings = current.children
+        }
+        return current?.takeIf { it.name == variable.name && it.type == variable.type && it.expression == variable.expression }
+    }
+}
 
 internal fun visibleVariables(variables: List<DebugVariable>, expanded: Set<String>): List<VariableRow> = buildList {
-    fun visit(nodes: List<DebugVariable>, prefix: String, depth: Int) {
+    fun visit(nodes: List<DebugVariable>, prefix: String, depth: Int, offset: Int = 0) {
         nodes.forEachIndexed { index, variable ->
-            val path = "$prefix/$index"
+            val path = "$prefix/${offset + index}"
             add(VariableRow(variable, path, depth))
-            if (path in expanded) visit(variable.children, path, depth + 1)
+            if (path in expanded) visit(variable.children, path, depth + 1, variable.arrayPage?.first ?: 0)
         }
     }
     visit(variables, "", 0)
 }
 
 @Composable
-private fun CallStackTabContent(
+internal fun CallStackTabContent(
     callStack: List<StackFrame>,
     onStackFrameClick: (StackFrame) -> Unit
 ) {

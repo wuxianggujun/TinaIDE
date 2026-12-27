@@ -18,6 +18,7 @@ import com.wuxianggujun.tinaide.core.proot.RootfsPackageManager
 import com.wuxianggujun.tinaide.core.proot.displayName
 import com.wuxianggujun.tinaide.core.proot.resolveGuestPackageManager
 import com.wuxianggujun.tinaide.core.proot.toHealthSummary
+import com.wuxianggujun.tinaide.core.proot.withRootfsOperationLock
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -86,26 +87,25 @@ class LspToolchainInstaller(
         Timber.tag(TAG).i("Installing toolchain: ${config.id} (${config.type})")
 
         val linuxEnvironment = linuxEnvironmentProvider.get()
-        if (!linuxEnvironment.isAvailable()) {
-            return@withContext Result.failure(IllegalStateException(Strings.lsp_toolchain_error_linux_unavailable.strOr(context)))
-        }
-        validateLinuxDistroHealth(linuxEnvironment)?.let { failure ->
-            return@withContext failure
-        }
-
-        try {
-            when (config.normalizedType()) {
-                "system" -> installSystemPackages(config, progress)
-                "download" -> installDownload(config, progress)
-                "pip" -> installPip(config, progress)
-                "npm" -> installNpm(config, progress)
-                else -> Result.failure(IllegalArgumentException(Strings.lsp_toolchain_error_unknown_type.strOr(context, config.type)))
+        linuxEnvironment.withRootfsOperationLock {
+            try {
+                if (!linuxEnvironment.isAvailable()) {
+                    return@withRootfsOperationLock Result.failure(IllegalStateException(Strings.lsp_toolchain_error_linux_unavailable.strOr(context)))
+                }
+                validateLinuxDistroHealth(linuxEnvironment)?.let { return@withRootfsOperationLock it }
+                when (config.normalizedType()) {
+                    "system" -> installSystemPackages(linuxEnvironment, config, progress)
+                    "download" -> installDownload(linuxEnvironment, config, progress)
+                    "pip" -> installPip(linuxEnvironment, config, progress)
+                    "npm" -> installNpm(linuxEnvironment, config, progress)
+                    else -> Result.failure(IllegalArgumentException(Strings.lsp_toolchain_error_unknown_type.strOr(context, config.type)))
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (e: Exception) {
+                Timber.tag(TAG).e(e, "Failed to install toolchain: ${config.id}")
+                Result.failure(e)
             }
-        } catch (error: CancellationException) {
-            throw error
-        } catch (e: Exception) {
-            Timber.tag(TAG).e(e, "Failed to install toolchain: ${config.id}")
-            Result.failure(e)
         }
     }
 
@@ -151,18 +151,19 @@ class LspToolchainInstaller(
      * 检查工具链是否已安装
      */
     suspend fun isInstalled(config: LspToolchainConfig): Boolean = withContext(Dispatchers.IO) {
-        if (config.verifyCommand.isNullOrBlank()) return@withContext false
-        val linuxEnvironment = linuxEnvironmentProvider.get()
-        if (!linuxEnvironment.isAvailable()) return@withContext false
+        isInstalled(linuxEnvironmentProvider.get(), config)
+    }
 
-        try {
+    private suspend fun isInstalled(linuxEnvironment: LinuxEnvironment, config: LspToolchainConfig): Boolean {
+        if (config.verifyCommand.isNullOrBlank() || !linuxEnvironment.isAvailable()) return false
+        return try {
             // A runtime version check alone cannot prove that every declared system package is present.
             if (config.normalizedType() == "system") {
                 val packageManager = packageManagerResolver(linuxEnvironment)
                 val packages = config.resolvePackages(packageManager)
                 if (packageManager == RootfsPackageManager.UNKNOWN || packages.isEmpty() ||
                     !LspToolchainPackagePolicy.areValid("system", packages)
-                ) return@withContext false
+                ) return false
                 val packageNames = packages.map { it.substringBefore('=') }
                 val installedVersions = GuestSystemPackageManager.queryInstalledVersions(
                     linuxEnvironment = linuxEnvironment,
@@ -170,7 +171,7 @@ class LspToolchainInstaller(
                     packages = packageNames,
                     timeoutMs = VERIFY_TIMEOUT_MS,
                 )
-                if (packageNames.any { installedVersions[it].isNullOrBlank() }) return@withContext false
+                if (packageNames.any { installedVersions[it].isNullOrBlank() }) return false
             }
             val result = linuxEnvironment.execute(
                 command = listOf("/bin/sh", "-c", config.verifyCommand),
@@ -179,12 +180,12 @@ class LspToolchainInstaller(
                 timeout = VERIFY_TIMEOUT_MS
             )
 
-            if (result.exitCode != 0) return@withContext false
+            if (!result.isSuccess) return false
 
             if (config.verifyPattern != null) {
                 val pattern = Regex(config.verifyPattern)
                 val output = (result.stdout + "\n" + result.stderr).take(MAX_VERIFY_OUTPUT_CHARS)
-                return@withContext pattern.containsMatchIn(output)
+                return pattern.containsMatchIn(output)
             }
 
             true
@@ -197,10 +198,10 @@ class LspToolchainInstaller(
     }
 
     private suspend fun installSystemPackages(
+        linuxEnvironment: LinuxEnvironment,
         config: LspToolchainConfig,
         progress: (LspInstallProgress) -> Unit
     ): Result<Unit> {
-        val linuxEnvironment = linuxEnvironmentProvider.get()
         val packageManager = packageManagerResolver(linuxEnvironment)
         if (packageManager == RootfsPackageManager.UNKNOWN) {
             return Result.failure(IllegalStateException(Strings.lsp_toolchain_error_unknown_package_manager.strOr(context)))
@@ -240,7 +241,8 @@ class LspToolchainInstaller(
             timeoutMs = PACKAGE_UPDATE_TIMEOUT_MS,
         )
 
-        if (updateResult.exitCode != 0) {
+        if (updateResult.timedOut) return commandTimeout()
+        if (!updateResult.isSuccess) {
             return Result.failure(
                 RuntimeException(
                     Strings.lsp_toolchain_error_index_update_failed.strOr(
@@ -271,7 +273,8 @@ class LspToolchainInstaller(
             timeoutMs = PACKAGE_INSTALL_TIMEOUT_MS,
         )
 
-        if (installResult.exitCode != 0) {
+        if (installResult.timedOut) return commandTimeout()
+        if (!installResult.isSuccess) {
             if (!config.fallbackVersions.isNullOrEmpty() && packageManager.supportsEqualsVersionFallback()) {
                 for (fallback in config.fallbackVersions) {
                     Timber.tag(TAG).i("Trying fallback version: $fallback")
@@ -284,8 +287,9 @@ class LspToolchainInstaller(
                         packages = fallbackPackages,
                         timeoutMs = PACKAGE_INSTALL_TIMEOUT_MS,
                     )
-                    if (fallbackResult.exitCode == 0) {
-                        return verifyAndReturn(config, progress)
+                    if (fallbackResult.timedOut) return commandTimeout()
+                    if (fallbackResult.isSuccess) {
+                        return verifyAndReturn(linuxEnvironment, config, progress)
                     }
                 }
             }
@@ -300,10 +304,11 @@ class LspToolchainInstaller(
             )
         }
 
-        return verifyAndReturn(config, progress)
+        return verifyAndReturn(linuxEnvironment, config, progress)
     }
 
     private suspend fun installDownload(
+        linuxEnvironment: LinuxEnvironment,
         config: LspToolchainConfig,
         progress: (LspInstallProgress) -> Unit
     ): Result<Unit> {
@@ -390,7 +395,7 @@ class LspToolchainInstaller(
             TarExtractor.extract(tempFile, stagingDir, limits = DOWNLOAD_EXTRACTION_LIMITS)
             transaction.publish()
 
-            val verifyResult = verifyAndReturn(config, progress)
+            val verifyResult = verifyAndReturn(linuxEnvironment, config, progress)
             if (verifyResult.isSuccess) {
                 if (!transaction.commit()) {
                     Timber.tag(TAG).w("Failed to delete previous toolchain backup for %s", config.id)
@@ -412,6 +417,7 @@ class LspToolchainInstaller(
     }
 
     private suspend fun installPip(
+        linuxEnvironment: LinuxEnvironment,
         config: LspToolchainConfig,
         progress: (LspInstallProgress) -> Unit
     ): Result<Unit> {
@@ -434,7 +440,6 @@ class LspToolchainInstaller(
             )
         )
 
-        val linuxEnvironment = linuxEnvironmentProvider.get()
         val command = mutableListOf("pip3", "install", "--user", "--break-system-packages")
         command.addAll(packages)
 
@@ -445,7 +450,8 @@ class LspToolchainInstaller(
             timeout = PIP_INSTALL_TIMEOUT_MS
         )
 
-        if (result.exitCode != 0) {
+        if (result.timedOut) return commandTimeout()
+        if (!result.isSuccess) {
             if (!isUnsupportedBreakSystemPackagesOption(result.combinedOutput)) {
                 return pipInstallFailure(result.combinedOutput)
             }
@@ -461,7 +467,8 @@ class LspToolchainInstaller(
                 timeout = PIP_INSTALL_TIMEOUT_MS
             )
 
-            if (fallbackResult.exitCode != 0) {
+            if (fallbackResult.timedOut) return commandTimeout()
+            if (!fallbackResult.isSuccess) {
                 val attemptDetails = listOf(result.combinedOutput, fallbackResult.combinedOutput)
                     .filter(String::isNotBlank)
                     .joinToString("\n")
@@ -469,7 +476,7 @@ class LspToolchainInstaller(
             }
         }
 
-        return verifyAndReturn(config, progress)
+        return verifyAndReturn(linuxEnvironment, config, progress)
     }
 
     private fun isUnsupportedBreakSystemPackagesOption(output: String): Boolean {
@@ -482,6 +489,9 @@ class LspToolchainInstaller(
         ).any { marker -> output.contains(marker, ignoreCase = true) }
     }
 
+    private fun commandTimeout(): Result<Unit> =
+        Result.failure(IllegalStateException(Strings.pkg_manager_error_command_timeout.strOr(context)))
+
     private fun pipInstallFailure(details: String): Result<Unit> = Result.failure(
         RuntimeException(
             Strings.lsp_toolchain_error_pip_failed.strOr(
@@ -492,6 +502,7 @@ class LspToolchainInstaller(
     )
 
     private suspend fun installNpm(
+        linuxEnvironment: LinuxEnvironment,
         config: LspToolchainConfig,
         progress: (LspInstallProgress) -> Unit
     ): Result<Unit> {
@@ -514,7 +525,6 @@ class LspToolchainInstaller(
             )
         )
 
-        val linuxEnvironment = linuxEnvironmentProvider.get()
         val command = mutableListOf("npm", "install", "-g")
         command.addAll(packages)
 
@@ -525,7 +535,8 @@ class LspToolchainInstaller(
             timeout = PIP_INSTALL_TIMEOUT_MS
         )
 
-        if (result.exitCode != 0) {
+        if (result.timedOut) return commandTimeout()
+        if (!result.isSuccess) {
             return Result.failure(
                 RuntimeException(
                     Strings.lsp_toolchain_error_npm_failed.strOr(
@@ -536,10 +547,11 @@ class LspToolchainInstaller(
             )
         }
 
-        return verifyAndReturn(config, progress)
+        return verifyAndReturn(linuxEnvironment, config, progress)
     }
 
     private suspend fun verifyAndReturn(
+        linuxEnvironment: LinuxEnvironment,
         config: LspToolchainConfig,
         progress: (LspInstallProgress) -> Unit
     ): Result<Unit> {
@@ -551,7 +563,7 @@ class LspToolchainInstaller(
             )
         )
 
-        if (!isInstalled(config)) {
+        if (!isInstalled(linuxEnvironment, config)) {
             return Result.failure(RuntimeException(Strings.lsp_toolchain_error_verify_failed.strOr(context, config.id)))
         }
 

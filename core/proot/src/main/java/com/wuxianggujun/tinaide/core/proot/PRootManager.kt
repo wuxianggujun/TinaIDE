@@ -30,8 +30,8 @@ import timber.log.Timber
  * 如果从可写目录执行，会因为 W^X 保护而失败。
  */
 class PRootManager internal constructor(
-    private val context: Context,
-    private val rootfsPath: String,
+    internal val context: Context,
+    internal val rootfsPath: String,
     private val processStarter: (Array<String>, Array<String>, File) -> Process,
 ) {
     constructor(context: Context, rootfsPath: String) : this(
@@ -110,7 +110,7 @@ class PRootManager internal constructor(
      *
      * 这里做“快速失败”，引导用户安装匹配架构的 APK 或换 arm64 设备/模拟器。
      */
-    private fun ensureSupportedRuntime() {
+    internal fun ensureSupportedRuntime() {
         UbuntuElfCompatibility.requireCompatible(context, File(rootfsPath))
         val libDir = nativeLibDir
         val deviceAbis = Build.SUPPORTED_ABIS.toList()
@@ -120,23 +120,7 @@ class PRootManager internal constructor(
 
         // x86_64 设备上运行 arm64 变体：大概率是翻译层环境，PRoot 执行不可靠
         if (deviceSupportsX8664Abi && appUsesArm64Libs) {
-            throw AbiMismatchException(
-                """
-                |架构不匹配错误：
-                |
-                |检测到当前设备/模拟器支持 x86_64，但应用正在使用 arm64 原生库（可能处于 native bridge/翻译层环境）。
-                |该环境下 PRoot 通常无法正确启动，安装会卡住或失败。
-                |
-                |? 设备支持 ABI：${deviceAbis.joinToString()}
-                |? 应用 nativeLibraryDir：$libDir
-                |
-                |请使用以下任一方式：
-                |1) arm64 设备/模拟器 → 安装 arm64 版本 APK（app-arm64-v8a-*.apk）
-                |2) x86_64 设备/模拟器 → 安装 x86_64 版本 APK（app-x86_64-*.apk）
-                |
-                |提示：如已安装错误 variant，请先卸载再安装正确的 APK。
-                """.trimMargin()
-            )
+            throw AbiMismatchException(Strings.proot_guest_abi_mismatch.strOr(context))
         }
     }
 
@@ -266,7 +250,7 @@ class PRootManager internal constructor(
 
         // Use a real child process so a launch mode is not cached merely because
         // the initial guest shell and its builtins can run.
-        val probeCmd = listOf("/bin/sh", "-c", "/bin/true && echo $LAUNCH_PROBE_MARKER")
+        val probeCmd = launchProbeCommand
         // Android 15+ 必须使用 nativeLibraryDir，只需探测启动模式（direct/linker）
         val candidates = listOf(
             LaunchConfig(mode = "direct"),
@@ -848,6 +832,7 @@ class PRootManager internal constructor(
         private val initScriptLock = Any()
         internal const val LAUNCH_CONFIG_VERSION = "guest-child-probe-v3"
         private const val LAUNCH_PROBE_MARKER = "__TINA_PROOT_OK__"
+        internal val launchProbeCommand = listOf("/bin/sh", "-c", "/bin/true && echo $LAUNCH_PROBE_MARKER")
         internal fun isSuccessfulLaunchProbe(exitCode: Int?, stdout: String): Boolean =
             exitCode == 0 && stdout.lineSequence().any { it == LAUNCH_PROBE_MARKER }
         private const val OUTPUT_TAIL_MAX_LINES = 200
@@ -909,16 +894,7 @@ internal class InteractiveProcessImpl(
         process.waitFor()
     }
 
-    override fun destroy() {
-        // PRoot installs a SIGTERM handler that kills its traced guest processes.
-        // A direct SIGKILL skips that cleanup and can leave guest children running.
-        runCatching { process.destroy() }
-        val stopped = runCatching { process.waitFor(300, TimeUnit.MILLISECONDS) }.getOrDefault(false)
-        if (!stopped && process.isAlive) {
-            runCatching { process.destroyForcibly() }
-            runCatching { process.waitFor(300, TimeUnit.MILLISECONDS) }
-        }
-    }
+    override fun destroy() = PRootProcessRunner.terminate(process, graceMs = 300)
 }
 
 /**

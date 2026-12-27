@@ -5,6 +5,9 @@ import com.wuxianggujun.tinaide.core.config.ConfigKeys
 import com.wuxianggujun.tinaide.core.config.IConfigManager
 import com.wuxianggujun.tinaide.storage.ProjectPaths
 import java.io.File
+import java.nio.file.Files
+import kotlin.io.path.ExperimentalPathApi
+import kotlin.io.path.deleteRecursively
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -203,19 +206,20 @@ class RootfsProfileStore(
         syncActiveRootfsPathLocked(state)
     }
 
+    @OptIn(ExperimentalPathApi::class)
     private fun deleteProfileRootfsDirIfManaged(profile: RootfsProfile) {
-        val installedRootfsRoot = File(
-            ProjectPaths.getPRootRoot(appContext),
-            "linux-distro/installed-rootfs",
-        )
-        val profileRoot = File(profile.rootfsPath)
-        val managedDir = runCatching { profileRoot.canonicalFile }.getOrElse { profileRoot.absoluteFile }
-        val managedRoot = runCatching { installedRootfsRoot.canonicalFile }
-            .getOrElse { installedRootfsRoot.absoluteFile }
-        val isManagedChild = managedDir.path.startsWith(managedRoot.path + File.separator)
-        if (isManagedChild && managedDir.exists()) {
-            managedDir.deleteRecursively()
+        val runtime = SelfHostedLinuxDistroRuntime.defaultRuntimeDir(appContext).toPath().toAbsolutePath().normalize()
+        val managedRoot = runtime.resolve("installed-rootfs")
+        val target = File(profile.rootfsPath).toPath().toAbsolutePath()
+        if (target != target.normalize() || target == managedRoot || !target.startsWith(managedRoot)) return
+
+        // Never resolve a profile link into another installation or traverse a linked parent.
+        var parent = target.parent
+        while (parent != null && parent.startsWith(runtime)) {
+            if (Files.isSymbolicLink(parent)) return
+            parent = parent.parent
         }
+        target.deleteRecursively()
     }
 
     private fun syncActiveRootfsPathLocked(state: RootfsProfilesState) {

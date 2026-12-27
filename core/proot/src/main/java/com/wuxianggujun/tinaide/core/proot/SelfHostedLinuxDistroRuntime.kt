@@ -376,6 +376,9 @@ class SelfHostedLinuxDistroRuntime(
 
         private val operationMutexes = ConcurrentHashMap<String, Mutex>()
 
+        internal suspend fun <T> withRuntimeOperationLock(runtimeDir: File, block: suspend () -> T): T =
+            operationMutexFor(runtimeDir).withLock { block() }
+
         private fun operationMutexFor(runtimeDir: File): Mutex {
             val key = runtimeDir.toPath().toAbsolutePath().normalize().toString()
             return operationMutexes.computeIfAbsent(key) { Mutex() }
