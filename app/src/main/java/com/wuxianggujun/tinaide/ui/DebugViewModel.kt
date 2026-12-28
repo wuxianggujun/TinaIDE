@@ -32,6 +32,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -97,14 +98,14 @@ class DebugViewModel(
     private val _executionSource = MutableStateFlow<EditorSource?>(null)
     internal val executionSource = _executionSource.asStateFlow()
 
-    internal fun isCurrentPause(expected: DebugState.Paused) =
-        (debugSessionService.state.value as? DebugState.Paused)?.hasSameThreadAs(expected) == true
+    internal fun isCurrentPause(expected: DebugState.Paused) = debugSessionService.state.value.isSameFrameAs(expected)
 
     val canPause = debugSessionService.state
         .map { (it as? DebugState.Running)?.canPause == true }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
     val refreshStatus = debugSessionService.refreshStatus
+    val selectingThreadId = debugSessionService.selectingThreadId
     val pauseRequestTimedOut = debugSessionService.pauseRequestTimedOut
 
     val breakpointSyncPending = debugSessionService.breakpointSyncPending
@@ -390,11 +391,18 @@ class DebugViewModel(
         startJob?.cancel()
     }
 
-    /**
-     * 请求指定栈帧的变量
-     */
-    fun requestVariables(frameId: Int) {
-        debugSessionService.requestVariables(frameId)
+    /** A failed selection can be retried. A new navigation cancels the wait in the panel. */
+    internal suspend fun selectFrameForNavigation(target: DebugState.Paused): Boolean {
+        val state = debugSessionService.state
+        val current = state.value as? DebugState.Paused ?: return false
+        if (!current.hasSameThreadAs(target) || target.frameId < 0) return false
+
+        // The previous selection may already have the same frame number (e.g. 0 → 1 → 0).
+        val request = debugSessionService.requestVariables(target.frameId, target) ?: return false
+        val selected = state.first { pause ->
+            pause !is DebugState.Paused || !pause.hasSameThreadAs(target) || pause.frameSelectionId >= request
+        }
+        return selected is DebugState.Paused && selected.frameSelectionId == request && selected.isSameFrameAs(target)
     }
 
     fun retryPausedRefresh() {

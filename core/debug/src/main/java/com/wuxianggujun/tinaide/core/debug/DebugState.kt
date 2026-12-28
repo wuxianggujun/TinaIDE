@@ -45,6 +45,8 @@ sealed class DebugState {
         val threads: List<DebugThread> = emptyList(),
         val frameId: Int = 0,
         override val faultStack: DebugFaultStack? = null,
+        /** Last confirmed frame click. Selecting the same frame again still needs a fresh LLDB reply. */
+        val frameSelectionId: Long = 0,
     ) : DebugState() {
         fun hasSameStopAs(other: Paused): Boolean = sessionId == other.sessionId && stopId == other.stopId
         fun hasSameThreadAs(other: Paused): Boolean = hasSameStopAs(other) && threadId == other.threadId

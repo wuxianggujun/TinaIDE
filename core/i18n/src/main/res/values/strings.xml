@@ -4070,6 +4070,7 @@ kept=%3$d bytes
   <string name="debug_status_terminated">调试已结束</string>
   <string name="debug_error_set_breakpoint_failed">设置断点失败: %1$s</string>
   <string name="debug_error_run_to_cursor_no_location">光标所在行没有可执行代码位置</string>
+  <string name="debug_error_run_to_cursor_missing_id">LLDB 未返回临时断点编号</string>
   <string name="debug_session_ended_exit">程序退出，返回码: %1$d</string>
 
   <!-- Toolchain Packages -->

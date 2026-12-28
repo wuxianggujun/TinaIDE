@@ -12,6 +12,21 @@ export PROOT_TMP_DIR="$base/tmp" LINKER="$base/mock linker" TZ=UTC
 mkdir -p "$NATIVE_LIB_DIR" "$ROOTFS_PATH" "$WORKSPACE_HOST_DIR" "$PROJECTS_HOST_DIR" "$PUBLIC_PROJECTS_HOST_DIR"
 shell=/bin/bash
 [ ! -x /system/bin/sh ] || shell=/system/bin/sh
+# Force both launches to use the same timestamp regardless of how long the test takes.
+mkdir -p "$base/bin"
+printf '#!%s\n' "$shell" > "$base/bin/date"
+cat >> "$base/bin/date" <<'STUB'
+case "$1" in
+    '+%Y-%m-%d_%H%M%S') echo 2026-12-27_120000 ;;
+    '+%Y-%m-%d') echo 2026-12-27 ;;
+    '+%Y-%m-%d %H:%M:%S') echo '2026-12-27 12:00:00' ;;
+    *) exit 1 ;;
+esac
+STUB
+chmod +x "$base/bin/date"
+export PATH="$base/bin:$PATH"
+unset PROOT_SESSION_LOG_FILE PROOT_ERROR_LOG_FILE
+
 printf '#!%s\n' "$shell" > "$PROOT_BIN"
 cat >> "$PROOT_BIN" <<'STUB'
 set -eu
@@ -41,3 +56,10 @@ for mode in direct linker; do
     PROOT_LAUNCH_MODE="$mode" "$shell" "$wrapper" /bin/test '' 'literal * [?]' 'two words'
     echo "$mode: argv OK"
 done
+
+set -- "$PROOT_LOG_DIR"/session_*.log
+[ "$#" -eq 2 ] || { echo 'Expected separate session logs for the two launches' >&2; exit 1; }
+for session_log do
+    [ "$(grep -c '\[CMD\]' "$session_log")" -eq 1 ]
+done
+echo 'fallback session logs: OK'

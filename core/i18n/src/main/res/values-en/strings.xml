@@ -2796,6 +2796,7 @@ kept=%3$d bytes
   <string name="debug_status_terminated">Debug session ended</string>
   <string name="debug_error_set_breakpoint_failed">Set breakpoint failed: %1$s</string>
   <string name="debug_error_run_to_cursor_no_location">The cursor line has no executable code location</string>
+  <string name="debug_error_run_to_cursor_missing_id">LLDB did not return a temporary breakpoint ID</string>
   <string name="debug_session_ended_exit">Program exited, return code: %1$d</string>
 
   <!-- Toolchain Packages -->

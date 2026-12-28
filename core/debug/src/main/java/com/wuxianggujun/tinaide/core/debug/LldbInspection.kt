@@ -6,8 +6,32 @@ private val breakpointId = Regex("""^breakpoint (\d+)\b""", RegexOption.IGNORE_C
 private val entryFunction = Regex("""(?:^|`)main(?:\(|\s|$)""")
 private val signalName = Regex("""\bSIG[A-Z0-9]+\b""")
 
-internal fun parseThreads(output: String): List<DebugThread> = output.lineSequence().mapNotNull { line ->
-    val match = threadLine.matchEntire(line) ?: return@mapNotNull null
+private fun threadHeaders(output: String) = output.lineSequence().mapNotNull { threadLine.matchEntire(it) }
+
+internal fun selectedThreadIndex(output: String): Int? = threadHeaders(output)
+    .firstOrNull { it.groupValues[1] == "*" }?.groupValues?.get(2)?.toIntOrNull()
+
+/** LLDB can print several threads in one stop. Keep headerless replies usable as well. */
+internal fun selectedThreadLines(
+    output: String,
+    fallbackThread: Int,
+    marked: Int? = selectedThreadIndex(output),
+): Sequence<String> = sequence {
+    // A partial stop can precede 'thread list'. Never guess between unmarked threads.
+    val target = marked ?: fallbackThread.takeIf { it > 0 } ?: threadHeaders(output)
+        .mapNotNull { it.groupValues[2].toIntOrNull() }.distinct().singleOrNull()
+    var include = marked == null
+    for (line in output.lineSequence()) {
+        val header = threadLine.matchEntire(line)
+        if (header != null) {
+            val index = header.groupValues[2].toIntOrNull()
+            include = target != null && index == target && (marked == null || header.groupValues[1] == "*")
+        }
+        if (include) yield(line)
+    }
+}
+
+internal fun parseThreads(output: String): List<DebugThread> = threadHeaders(output).mapNotNull { match ->
     val index = match.groupValues[2].toIntOrNull()?.takeIf { it > 0 } ?: return@mapNotNull null
     DebugThread(index, match.groupValues[3].take(256))
 }.distinctBy { it.index }.toList()
@@ -44,10 +68,13 @@ internal fun parseLldbStop(
     function: String? = null,
     runtime: RuntimeBreakpoints = RuntimeBreakpoints(),
 ): LldbStop {
-    val selected = output.lineSequence().mapNotNull { threadLine.matchEntire(it) }
-        .firstOrNull { it.groupValues[1] == "*" }
-    val thread = selected?.groupValues?.get(2)?.toIntOrNull() ?: fallback.thread
-    val reason = stopReason.find(selected?.value ?: output)?.groupValues?.get(1)?.trim()?.removePrefix("one-shot ")
+    val marked = selectedThreadIndex(output)
+    val thread = marked ?: fallback.thread
+    // Once a thread header is present, source excerpts below it cannot supply a stop reason.
+    val summary = selectedThreadLines(output, fallback.thread, marked)
+        .firstOrNull { threadLine.matches(it) || stopReason.containsMatchIn(it) }
+        ?: return fallback.copy(thread = thread)
+    val reason = stopReason.find(summary)?.groupValues?.get(1)?.trim()?.removePrefix("one-shot ")
         ?: return fallback.copy(thread = thread)
     val signal = signalName.find(reason)?.value
     val kind = when {

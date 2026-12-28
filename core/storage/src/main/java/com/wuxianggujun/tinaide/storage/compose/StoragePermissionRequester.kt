@@ -36,13 +36,20 @@ import timber.log.Timber
 @Composable
 fun rememberStoragePermissionRequester(
     storageManager: StorageManager = koinInject(),
+    onSettingsUnavailable: (() -> Unit)? = null,
     onResult: (granted: Boolean) -> Unit
 ): StoragePermissionRequester {
     val currentOnResult = rememberUpdatedState(onResult)
+    val currentOnSettingsUnavailable = rememberUpdatedState(onSettingsUnavailable)
     val settingsLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) {
         currentOnResult.value(storageManager.refreshPermissionStatus() == PermissionStatus.GRANTED)
+    }
+    val managementLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        storageManager.refreshPermissionStatus()
     }
 
     val runtimeLauncher = rememberLauncherForActivityResult(
@@ -57,7 +64,13 @@ fun rememberStoragePermissionRequester(
             storageManager = storageManager,
             launchSettings = { settingsLauncher.launch(it) },
             launchRuntime = { runtimeLauncher.launch(it) },
-            onResult = { granted -> currentOnResult.value(granted) }
+            onResult = { granted -> currentOnResult.value(granted) },
+            launchManagementSettings = { managementLauncher.launch(it) },
+            onSettingsUnavailable = {
+                val callback = currentOnSettingsUnavailable.value
+                val granted = storageManager.refreshPermissionStatus() == PermissionStatus.GRANTED
+                if (callback != null) callback() else currentOnResult.value(granted)
+            }
         )
     }
 }
@@ -66,28 +79,37 @@ class StoragePermissionRequester internal constructor(
     private val storageManager: StorageManager,
     private val launchSettings: (Intent) -> Unit,
     private val launchRuntime: (Array<String>) -> Unit,
-    private val onResult: (Boolean) -> Unit
+    private val onResult: (Boolean) -> Unit,
+    private val launchManagementSettings: (Intent) -> Unit = launchSettings,
+    private val onSettingsUnavailable: () -> Unit = {
+        onResult(storageManager.refreshPermissionStatus() == PermissionStatus.GRANTED)
+    }
 ) {
     /** 无条件申请权限（已授权时立即回调 granted=true） */
     fun request() {
         when (val next = storageManager.nextPermissionRequest()) {
             is StoragePermissionRequest.AlreadyGranted -> onResult(true)
             is StoragePermissionRequest.OpenSettings -> {
-                // Some ROMs only provide the global all-files access list.
-                if (!tryLaunchSettings(next.intent) &&
-                    !tryLaunchSettings(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
-                ) {
-                    onResult(storageManager.refreshPermissionStatus() == PermissionStatus.GRANTED)
-                }
+                if (!launchAllFilesSettings(next.intent, launchSettings)) onSettingsUnavailable()
             }
             is StoragePermissionRequest.RequestRuntime -> launchRuntime(next.permissions)
             is StoragePermissionRequest.NoActionNeeded -> onResult(true)
         }
     }
 
-    private fun tryLaunchSettings(intent: Intent): Boolean {
+    /** Opens the Android 11+ management screen without reporting a permission request result. */
+    fun openSettingsForManagement(): Boolean {
+        val intent = storageManager.createPermissionRequestIntent() ?: return false
+        return launchAllFilesSettings(intent, launchManagementSettings)
+    }
+
+    // Some ROMs only provide the global all-files access list.
+    private fun launchAllFilesSettings(intent: Intent, launch: (Intent) -> Unit): Boolean =
+        tryLaunchSettings(intent, launch) || tryLaunchSettings(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION), launch)
+
+    private fun tryLaunchSettings(intent: Intent, launch: (Intent) -> Unit): Boolean {
         try {
-            launchSettings(intent)
+            launch(intent)
             return true
         } catch (error: ActivityNotFoundException) {
             Timber.w(error, "Storage settings screen unavailable: %s", intent.action)
