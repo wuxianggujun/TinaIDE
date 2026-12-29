@@ -104,6 +104,7 @@ internal fun DebugContentWithHorizontalTabs(
     onPauseForBreakpointSync: () -> Unit = {},
     onVariableClick: (VariableRow) -> Unit = {},
     onArrayPage: ArrayPageLoader,
+    selectingThreadId: Int? = null,
     onSelectThread: (Int) -> Unit = {},
     onStackFrameClick: (StackFrame) -> Unit = {},
     onClearConsole: () -> Unit = {},
@@ -126,6 +127,7 @@ internal fun DebugContentWithHorizontalTabs(
             debugStatus = debugStatus,
             pause = pause,
             refreshStatus = refreshStatus,
+            selectingThreadId = selectingThreadId,
             onSelectThread = onSelectThread,
             onRestart = onRestart.takeUnless { debugStatus == DebugStatus.STARTING },
             onOpenLocation = pauseLocation?.let { location ->
@@ -258,6 +260,7 @@ internal fun DebugContentWithHorizontalTabs(
                         Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
                             CallStackTabContent(
                                 callStack = callStack,
+                                selectedFrameId = pause?.frameId,
                                 onStackFrameClick = onStackFrameClick,
                             )
                         }
@@ -316,7 +319,8 @@ internal fun DebugContentWithHorizontalTabs(
                     )
                     2 -> CallStackTabContent(
                         callStack = callStack,
-                        onStackFrameClick = onStackFrameClick
+                        selectedFrameId = pause?.frameId,
+                        onStackFrameClick = onStackFrameClick,
                     )
                     3 -> DebugConsole(
                         console, onClearConsole, onRestart = null,
@@ -340,6 +344,7 @@ private fun DebugSessionHeader(
     debugStatus: DebugStatus,
     pause: DebugState.Paused?,
     refreshStatus: DebugRefreshStatus,
+    selectingThreadId: Int?,
     onSelectThread: (Int) -> Unit,
     onRestart: (() -> Unit)?,
     onOpenLocation: (() -> Unit)?,
@@ -414,12 +419,9 @@ private fun DebugSessionHeader(
                 }
             }
             if (pause != null && pause.threads.size > 1) {
-                var expanded by remember(pause) { mutableStateOf(false) }
+                var expanded by remember(pause.sessionId, pause.stopId) { mutableStateOf(false) }
                 Box {
-                    TextButton(
-                        enabled = refreshStatus != DebugRefreshStatus.REFRESHING,
-                        onClick = { expanded = true },
-                    ) {
+                    TextButton(onClick = { expanded = true }) {
                         Text(
                             if (pause.threadId > 0) stringResource(Strings.debug_thread_index, pause.threadId)
                             else stringResource(Strings.debug_threads),
@@ -440,7 +442,7 @@ private fun DebugSessionHeader(
                                         )
                                     }
                                 },
-                                enabled = thread.index != pause.threadId,
+                                enabled = thread.index != (selectingThreadId ?: pause.threadId),
                                 onClick = { expanded = false; onSelectThread(thread.index) },
                             )
                         }
@@ -761,7 +763,8 @@ internal fun visibleVariables(variables: List<DebugVariable>, expanded: Set<Stri
 @Composable
 internal fun CallStackTabContent(
     callStack: List<StackFrame>,
-    onStackFrameClick: (StackFrame) -> Unit
+    onStackFrameClick: (StackFrame) -> Unit,
+    selectedFrameId: Int? = null,
 ) {
     if (callStack.isEmpty()) {
         EmptyStateText(
@@ -774,10 +777,11 @@ internal fun CallStackTabContent(
             contentPadding = PaddingValues(bottom = 4.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            items(callStack) { frame ->
+            items(callStack, key = { it.id }) { frame ->
                 StackFrameItem(
                     frame = frame,
-                    onClick = { onStackFrameClick(frame) }
+                    onClick = { onStackFrameClick(frame) },
+                    isSelected = selectedFrameId?.let { it == frame.id },
                 )
             }
         }

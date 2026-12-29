@@ -18,11 +18,14 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.takeWhile
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -35,6 +38,8 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class DebugSessionServiceTest {
+    private val cppThrowCommand = "breakpoint set --language-exception c++ --on-throw true --on-catch false"
+
     @Test fun inputAndEofBelongToOneSessionAndNeverEnterTheCommandChannel() = runBlocking {
         val dialogue = Dialogue()
         val first = mockk<DebugTargetInput>(relaxed = true)
@@ -126,6 +131,30 @@ class DebugSessionServiceTest {
             service.reset()
             service.stopSession()
             assertThat(service.state.value).isEqualTo(DebugState.Idle)
+        } finally { service.close() }
+    }
+
+    @Test fun mixedThreadBacktraceKeepsOnlyTheFaultingThreadsLocationAndFrames() = runBlocking {
+        val dialogue = Dialogue()
+        coEvery { dialogue.debugger.sendCommand("thread backtrace", any()) } returns Result.success(
+            "  thread #1, stop reason = breakpoint 1.1\n" +
+                "  * frame #0: 0x10 main at /main.cpp:9\n" +
+                "* thread #3, stop reason = signal SIGBUS\n" +
+                "  * frame #0: 0x20 worker at /work.cpp:12:4\n" +
+                "    frame #1: 0x30 caller at /work.cpp:28\n" +
+                "    frame #1: 0x30 caller at /work.cpp:28\n" +
+                "  thread #4, name = 'other'\n" +
+                "    frame #2: 0x40 other at /other.cpp:5\n",
+        )
+        val service = service { dialogue.debugger }
+        try {
+            service.startSession("/main").getOrThrow()
+            awaitPaused(service)
+            val paused = service.state.value as DebugState.Paused
+            assertThat(paused.threadId).isEqualTo(3)
+            assertThat(paused.location).isEqualTo(SourceLocation("/work.cpp", 12, 4, "worker", 0x20))
+            assertThat(service.callStack.value.map { it.name }).containsExactly("worker", "caller").inOrder()
+            assertThat(paused.faultStack).isEqualTo(DebugFaultStack(PauseReason.SIGNAL, "SIGBUS", 3, service.callStack.value))
         } finally { service.close() }
     }
 
@@ -232,6 +261,271 @@ class DebugSessionServiceTest {
             assertThat(pause.location?.line).isEqualTo(4)
             assertThat(service.variables.value.single().value).isEqualTo("4")
             coVerify(exactly = 0) { dialogue.debugger.sendCommand("thread select 100", any()) }
+        } finally { service.close() }
+    }
+
+    @Test
+    fun rapidThreadClicksCanReturnToTheOriginalThreadWithoutReadingIntermediateThreads() = runBlocking {
+        val selectingWorker = CompletableDeferred<Unit>()
+        val releaseWorker = CompletableDeferred<Unit>()
+        val nextSelection = CompletableDeferred<Int>()
+        val releaseSelection = CompletableDeferred<Unit>()
+        val dialogue = Dialogue()
+        dialogue.enableThreads { index ->
+            if (index == 4) {
+                selectingWorker.complete(Unit)
+                releaseWorker.await()
+            } else {
+                nextSelection.complete(index)
+                releaseSelection.await()
+            }
+            ""
+        }
+        val service = service { dialogue.debugger }
+        try {
+            service.addWatch("x")
+            service.startSession("/main").getOrThrow()
+            withTimeout(5_000) { service.watches.first { it.single().result == "1" } }
+            service.selectThread(4)
+            withTimeout(5_000) { selectingWorker.await() }
+            service.selectThread(5)
+            service.selectThread(1)
+            service.selectThread(100)
+            releaseWorker.complete(Unit)
+
+            assertThat(withTimeout(5_000) { nextSelection.await() }).isEqualTo(1)
+            assertThat((service.state.value as DebugState.Paused).threadId).isEqualTo(1)
+            assertThat(service.refreshStatus.value).isEqualTo(DebugRefreshStatus.REFRESHING)
+            coVerify(exactly = 1) { dialogue.debugger.sendCommand("thread backtrace", any()) }
+            coVerify(exactly = 1) { dialogue.debugger.sendCommand("expression -- x", any()) }
+
+            releaseSelection.complete(Unit)
+            withTimeout(5_000) { service.refreshStatus.first { it == DebugRefreshStatus.IDLE } }
+            assertThat((service.state.value as DebugState.Paused).threadId).isEqualTo(1)
+            assertThat(service.callStack.value.single().line).isEqualTo(1)
+            assertThat(service.variables.value.single().value).isEqualTo("1")
+            assertThat(service.watches.value.single().result).isEqualTo("1")
+            coVerify(exactly = 0) { dialogue.debugger.sendCommand("thread select 5", any()) }
+            coVerify(exactly = 0) { dialogue.debugger.sendCommand("thread select 100", any()) }
+            coVerify(exactly = 2) { dialogue.debugger.sendCommand("frame variable", any()) }
+            coVerify(exactly = 2) { dialogue.debugger.sendCommand("expression -- x", any()) }
+        } finally {
+            releaseWorker.complete(Unit)
+            releaseSelection.complete(Unit)
+            service.close()
+        }
+    }
+
+    @Test
+    fun failedLatestThreadKeepsTheLastConfirmedThreadAndRetriesOnlyTheLatestTarget() = runBlocking {
+        val selecting = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        var attempts = 0
+        val dialogue = Dialogue()
+        dialogue.enableThreads { index ->
+            if (index == 4) {
+                selecting.complete(Unit)
+                release.await()
+            }
+            if (index == 5 && ++attempts == 1) "error: latest thread failed" else ""
+        }
+        val service = service { dialogue.debugger }
+        try {
+            service.addWatch("x")
+            service.startSession("/main").getOrThrow()
+            awaitPaused(service)
+            service.selectThread(4)
+            withTimeout(5_000) { selecting.await() }
+            service.selectThread(5)
+            release.complete(Unit)
+            withTimeout(5_000) { service.refreshStatus.first { it == DebugRefreshStatus.FAILED } }
+
+            assertThat((service.state.value as DebugState.Paused).threadId).isEqualTo(4)
+            assertThat(service.callStack.value).isEmpty()
+            assertThat(service.variables.value).isEmpty()
+            assertThat(service.watches.value).containsExactly(WatchExpression("x"))
+            coVerify(exactly = 1) { dialogue.debugger.sendCommand("frame variable", any()) }
+
+            service.retryPausedRefresh()
+            withTimeout(5_000) { service.refreshStatus.first { it == DebugRefreshStatus.IDLE } }
+            assertThat((service.state.value as DebugState.Paused).threadId).isEqualTo(5)
+            assertThat(service.variables.value.single().value).isEqualTo("5")
+            assertThat(service.watches.value.single().result).isEqualTo("5")
+            coVerify(exactly = 1) { dialogue.debugger.sendCommand("thread select 4", any()) }
+            coVerify(exactly = 2) { dialogue.debugger.sendCommand("thread select 5", any()) }
+        } finally {
+            release.complete(Unit)
+            service.close()
+        }
+    }
+
+    @Test
+    fun threadSwitchDuringWatchDiscardsTheReplyAndSkipsRemainingExpressions() = runBlocking {
+        val evaluating = CompletableDeferred<Unit>()
+        val releaseWatch = CompletableDeferred<Unit>()
+        val selecting = CompletableDeferred<Unit>()
+        val releaseSelection = CompletableDeferred<Unit>()
+        val dialogue = Dialogue()
+        dialogue.enableThreads { index ->
+            if (index == 5) {
+                selecting.complete(Unit)
+                releaseSelection.await()
+            }
+            ""
+        }
+        coEvery { dialogue.debugger.sendCommand("expression -- x", any()) } coAnswers {
+            if (dialogue.activeThread == 4) {
+                evaluating.complete(Unit)
+                releaseWatch.await()
+            }
+            Result.success(dialogue.activeThread.toString())
+        }
+        val service = service { dialogue.debugger }
+        try {
+            service.addWatch("x")
+            service.addWatch("f()")
+            service.startSession("/main").getOrThrow()
+            withTimeout(5_000) { service.watches.first { it.last().result != null } }
+            service.selectThread(4)
+            withTimeout(5_000) { evaluating.await() }
+            service.selectThread(5)
+            releaseWatch.complete(Unit)
+            withTimeout(5_000) { selecting.await() }
+
+            assertThat(service.watches.value).containsExactly(WatchExpression("x"), WatchExpression("f()"))
+            coVerify(exactly = 1) { dialogue.debugger.sendCommand("expression -- f()", any()) }
+            releaseSelection.complete(Unit)
+            withTimeout(5_000) { service.refreshStatus.first { it == DebugRefreshStatus.IDLE } }
+            assertThat(service.watches.value.first().result).isEqualTo("5")
+            coVerify(exactly = 2) { dialogue.debugger.sendCommand("expression -- f()", any()) }
+        } finally {
+            releaseWatch.complete(Unit)
+            releaseSelection.complete(Unit)
+            service.close()
+        }
+    }
+
+    @Test
+    fun lateThreadReadFailureDoesNotReplaceTheLatestSelectionErrorOrItsRetry() = runBlocking {
+        val reading = CompletableDeferred<Unit>()
+        val releaseRead = CompletableDeferred<Unit>()
+        val dialogue = Dialogue()
+        var attempts = 0
+        dialogue.enableThreads { index ->
+            if (index == 5 && ++attempts == 1) "error: latest thread failed" else ""
+        }
+        coEvery { dialogue.debugger.sendCommand("frame variable", any()) } coAnswers {
+            if (dialogue.activeThread == 4) {
+                reading.complete(Unit)
+                releaseRead.await()
+                Result.failure(IOException("obsolete read failed"))
+            } else Result.success("(int) x = ${dialogue.activeThread}")
+        }
+        val service = service { dialogue.debugger }
+        try {
+            service.startSession("/main").getOrThrow()
+            awaitPaused(service)
+            val failure = async(start = CoroutineStart.UNDISPATCHED) {
+                withTimeout(5_000) { service.events.first { it is DebugEvent.Error } as DebugEvent.Error }
+            }
+            service.selectThread(4)
+            withTimeout(5_000) { reading.await() }
+            service.selectThread(5)
+            assertThat(service.selectingThreadId.value).isEqualTo(5)
+            releaseRead.complete(Unit)
+
+            assertThat(failure.await().message).contains("latest thread failed")
+            assertThat(service.selectingThreadId.value).isNull()
+            assertThat(service.refreshStatus.value).isEqualTo(DebugRefreshStatus.FAILED)
+            assertThat(service.variables.value).isEmpty()
+            service.retryPausedRefresh()
+            withTimeout(5_000) { service.refreshStatus.first { it == DebugRefreshStatus.IDLE } }
+            assertThat(service.variables.value.single().value).isEqualTo("5")
+            coVerify(exactly = 2) { dialogue.debugger.sendCommand("thread select 5", any()) }
+        } finally {
+            releaseRead.complete(Unit)
+            service.close()
+        }
+    }
+
+    @Test
+    fun retryAfterThreadSelectionFailureLoadsVariablesFromTheRequestedThread() = runBlocking {
+        val dialogue = Dialogue()
+        var activeThread = 1
+        var selectionAttempts = 0
+        coEvery { dialogue.debugger.sendCommand("thread list", any()) } coAnswers {
+            Result.success(
+                if (activeThread == 1) "* thread #1: tid = 10, main\n  thread #4: tid = 24, worker\n"
+                else "  thread #1: tid = 10, main\n* thread #4: tid = 24, worker\n"
+            )
+        }
+        coEvery { dialogue.debugger.sendCommand("thread select 4", any()) } coAnswers {
+            if (++selectionAttempts == 1) {
+                Result.success("error: temporary selection failure")
+            } else {
+                activeThread = 4
+                Result.success("")
+            }
+        }
+        coEvery { dialogue.debugger.sendCommand("thread backtrace", any()) } coAnswers {
+            Result.success("* thread #$activeThread\n  * frame #0: 0x0010 app`work at /project/main.c:$activeThread:3\n")
+        }
+        coEvery { dialogue.debugger.sendCommand("frame variable", any()) } coAnswers {
+            Result.success("(int) selected = $activeThread")
+        }
+        val service = service { dialogue.debugger }
+        try {
+            service.startSession("/main").getOrThrow()
+            awaitPaused(service)
+            service.selectThread(4)
+            withTimeout(5_000) { service.refreshStatus.first { it == DebugRefreshStatus.FAILED } }
+            assertThat((service.state.value as DebugState.Paused).threadId).isEqualTo(1)
+            assertThat(service.variables.value.single().value).isEqualTo("1")
+
+            service.retryPausedRefresh()
+            withTimeout(5_000) { service.refreshStatus.first { it == DebugRefreshStatus.IDLE } }
+
+            coVerify(exactly = 2) { dialogue.debugger.sendCommand("thread select 4", any()) }
+            assertThat((service.state.value as DebugState.Paused).threadId).isEqualTo(4)
+            assertThat(service.variables.value.single().value).isEqualTo("4")
+        } finally { service.close() }
+    }
+
+    @Test
+    fun retryAfterSelectedThreadRefreshFailureDoesNotReselectTheThread() = runBlocking {
+        val dialogue = Dialogue()
+        var workerSelected = false
+        var workerReadAttempts = 0
+        coEvery { dialogue.debugger.sendCommand("thread list", any()) } coAnswers {
+            Result.success(if (workerSelected) "* thread #4: worker" else "* thread #1: main\n  thread #4: worker\n")
+        }
+        coEvery { dialogue.debugger.sendCommand("thread select 4", any()) } coAnswers {
+            workerSelected = true
+            Result.success("")
+        }
+        coEvery { dialogue.debugger.sendCommand("frame variable", any()) } coAnswers {
+            Result.success(
+                when {
+                    !workerSelected -> "(int) current = 1"
+                    ++workerReadAttempts == 1 -> "error: temporary variable read failure"
+                    else -> "(int) worker = 4"
+                }
+            )
+        }
+        val service = service { dialogue.debugger }
+        try {
+            service.startSession("/main").getOrThrow()
+            awaitPaused(service)
+            service.selectThread(4)
+            withTimeout(5_000) { service.refreshStatus.first { it == DebugRefreshStatus.FAILED } }
+            assertThat((service.state.value as DebugState.Paused).threadId).isEqualTo(4)
+            assertThat(service.variables.value).isEmpty()
+
+            service.retryPausedRefresh()
+            withTimeout(5_000) { service.refreshStatus.first { it == DebugRefreshStatus.IDLE } }
+
+            coVerify(exactly = 1) { dialogue.debugger.sendCommand("thread select 4", any()) }
+            assertThat(service.variables.value.single().name).isEqualTo("worker")
         } finally { service.close() }
     }
 
@@ -401,6 +695,145 @@ class DebugSessionServiceTest {
     }
 
     @Test
+    fun runtimeBreakpointDisconnectRemovingWriteWatchEndsSession() = runBlocking {
+        assertRuntimeEditFailure("watchpoint delete 7", IOException("pipe closed")) { service ->
+            coEvery { debugger.sendCommand("watchpoint set variable --watch write -- x", any()) } returns
+                Result.success("Watchpoint created: Watchpoint 7: addr = 0x1000 size = 4 state = enabled type = w")
+            service.watchWrites(service.variables.value.single())
+            withTimeout(5_000) { service.runtimeBreakpoints.first { 7L in it.writes } }
+            service.removeWriteWatch(7)
+        }
+    }
+
+    @Test
+    fun runtimeBreakpointTimeoutDiscardingPendingCppThrowEndsSession() = runBlocking {
+        val timeout = checkNotNull(runCatching { withTimeout(0L) { Unit } }.exceptionOrNull())
+        assertRuntimeEditFailure("breakpoint delete 9", timeout) { service ->
+            coEvery { debugger.sendCommand(cppThrowCommand, any()) } returns Result.success("Breakpoint 9: no locations (pending).")
+            service.setCppThrow(true)
+        }
+    }
+
+    private suspend fun assertRuntimeEditFailure(
+        command: String,
+        failure: Throwable,
+        edit: suspend Dialogue.(DebugSessionService) -> Unit,
+    ): Unit = coroutineScope {
+        val dialogue = Dialogue()
+        dialogue.enableThreads { "" }
+        val service = service { dialogue.debugger }
+        val job = CompletableDeferred<Job>()
+        coEvery { dialogue.debugger.sendCommand(command, any()) } coAnswers {
+            job.complete(currentCoroutineContext()[Job]!!)
+            // The command can finish before the debugger's asynchronous failure notification.
+            Result.failure(failure)
+        }
+        try {
+            service.addWatch("x")
+            val sid = service.startSession("/main").getOrThrow()
+            withTimeout(5_000) { service.watches.first { it.single().result == "1" } }
+            val event = async(start = CoroutineStart.UNDISPATCHED) {
+                withTimeout(5_000) { service.events.first { it is DebugEvent.Error } }
+            }
+            dialogue.edit(service)
+            withTimeout(5_000) { job.await().join() }
+
+            assertThat(service.state.value).isEqualTo(DebugState.Terminated(sid, TerminateReason.ERROR, message = failure.message))
+            assertThat(job.await().isCancelled).isFalse()
+            assertThat(service.runtimeBreakpoints.value).isEqualTo(RuntimeBreakpoints())
+            assertThat(service.callStack.value).isEmpty()
+            assertThat(service.variables.value).isEmpty()
+            assertThat(service.watches.value).containsExactly(WatchExpression("x"))
+            val message = RuntimeEnvironment.getApplication().getString(Strings.debug_error_execute_failed, failure.message)
+            assertThat(event.await()).isEqualTo(DebugEvent.Error(message, sid))
+            verify(exactly = 1) { dialogue.debugger.close() }
+        } finally { service.close() }
+    }
+
+    @Test
+    fun runtimeBreakpointWriteWatchRefusalKeepsPauseAndAllowsRetry() = runBlocking {
+        val dialogue = Dialogue()
+        val service = service { dialogue.debugger }
+        coEvery { dialogue.debugger.sendCommand("watchpoint set variable --watch write -- current", any()) } returnsMany listOf(
+            Result.success("error: no hardware slots"),
+            Result.success("Watchpoint 7: addr = 0x1000 size = 4 state = enabled type = w"),
+        )
+        try {
+            val sid = service.startSession("/main").getOrThrow()
+            awaitPaused(service)
+            val paused = service.state.value
+            val variable = service.variables.value.single()
+            val error = async(start = CoroutineStart.UNDISPATCHED) {
+                withTimeout(5_000) { service.events.first { it is DebugEvent.Error } }
+            }
+            service.watchWrites(variable)
+            val message = RuntimeEnvironment.getApplication().getString(Strings.debug_error_set_breakpoint_failed, "no hardware slots")
+            assertThat(error.await()).isEqualTo(DebugEvent.Error(message, sid))
+            assertThat(service.state.value).isSameInstanceAs(paused)
+            assertThat(service.runtimeBreakpoints.value.writes).isEmpty()
+            service.watchWrites(variable)
+            withTimeout(5_000) { service.runtimeBreakpoints.first { it.writes[7L] == "current" } }
+            verify(exactly = 0) { dialogue.debugger.close() }
+        } finally { service.close() }
+    }
+
+    @Test
+    fun runtimeBreakpointReportsOneDisconnectWhenNotifiedFirst() = runBlocking {
+        assertOneDisconnectWhenNotifiedFirst(cppThrowCommand) { it.setCppThrow(true) }
+    }
+
+    @Test
+    fun runtimeBreakpointCancellationPropagatesWithoutEndingTheSession() = runBlocking {
+        assertCommandCancellation { service ->
+            val pending = CompletableDeferred<Job>()
+            coEvery { debugger.sendCommand(cppThrowCommand, any()) } coAnswers {
+                pending.complete(currentCoroutineContext()[Job]!!)
+                throw CancellationException("cancelled")
+            }
+            service.setCppThrow(true)
+            withTimeout(5_000) { pending.await() }
+        }
+    }
+
+    @Test
+    fun runtimeBreakpointLatePendingReplyDoesNotDeleteAfterRestart() = runBlocking {
+        val first = Dialogue()
+        val second = Dialogue()
+        val failures = MutableStateFlow<Throwable?>(null)
+        every { first.debugger.failure } returns failures
+        val sessions = ArrayDeque(listOf(first, second))
+        val service = service { sessions.removeFirst().debugger }
+        val job = CompletableDeferred<Job>()
+        val reply = CompletableDeferred<String>()
+        coEvery { first.debugger.sendCommand(cppThrowCommand, any()) } coAnswers {
+            job.complete(currentCoroutineContext()[Job]!!)
+            Result.success(reply.await())
+        }
+        coEvery { second.debugger.sendCommand(cppThrowCommand, any()) } returns Result.success("Breakpoint 9: 2 locations.")
+        try {
+            service.startSession("/first").getOrThrow()
+            awaitPaused(service)
+            service.setCppThrow(true)
+            val pending = withTimeout(5_000) { job.await() }
+            failures.value = IOException("pipe closed")
+            withTimeout(5_000) { service.state.first { it is DebugState.Terminated } }
+            service.startSession("/second").getOrThrow()
+            awaitPaused(service)
+            service.setCppThrow(true)
+            withTimeout(5_000) { service.runtimeBreakpoints.first { it.cppThrowId == 9L } }
+            reply.complete("Breakpoint 9: no locations (pending).")
+            withTimeout(5_000) { pending.join() }
+
+            assertThat(service.runtimeBreakpoints.value.cppThrowId).isEqualTo(9L)
+            coVerify(exactly = 0) { first.debugger.sendCommand("breakpoint delete 9", any()) }
+            coVerify(exactly = 0) { second.debugger.sendCommand("breakpoint delete 9", any()) }
+        } finally {
+            reply.cancel()
+            service.close()
+        }
+    }
+
+    @Test
     fun startWatchdogTerminatesAndCleansUpStalledSession() = runBlocking {
         val dialogue = Dialogue()
         val releaseStart = CompletableDeferred<Unit>()
@@ -488,6 +921,242 @@ class DebugSessionServiceTest {
             service.stopSession()
             assertThat(service.pauseRequestTimedOut.value).isFalse()
         } finally {
+            service.close()
+        }
+    }
+
+    @Test
+    fun rapidFrameClicksSkipQueuedSelectionsAndDoNotRefreshAnObsoleteFrame() = runBlocking {
+        val dialogue = Dialogue()
+        val selectingCaller = CompletableDeferred<Unit>()
+        val releaseCaller = CompletableDeferred<Unit>()
+        val returningToTop = CompletableDeferred<Unit>()
+        val releaseTop = CompletableDeferred<Unit>()
+        coEvery { dialogue.debugger.sendCommand("frame select 1", any()) } coAnswers {
+            selectingCaller.complete(Unit)
+            releaseCaller.await()
+            Result.success("")
+        }
+        coEvery { dialogue.debugger.sendCommand("frame select 0", any()) } coAnswers {
+            returningToTop.complete(Unit)
+            releaseTop.await()
+            Result.success("")
+        }
+        val service = service { dialogue.debugger }
+        try {
+            service.addWatch("i")
+            service.startSession("/main").getOrThrow()
+            awaitPaused(service)
+            withTimeout(5_000) { service.refreshStatus.first { it == DebugRefreshStatus.IDLE } }
+            val top = service.state.value as DebugState.Paused
+            service.requestVariables(1)
+            withTimeout(5_000) { selectingCaller.await() }
+            service.requestVariables(2)
+            val lastClick = service.requestVariables(0, top)
+            releaseCaller.complete(Unit)
+            withTimeout(5_000) { returningToTop.await() }
+
+            assertThat(service.state.value.isSameFrameAs(top)).isTrue()
+            assertThat(service.topFrame.value).isTrue()
+            assertThat(service.refreshStatus.value).isEqualTo(DebugRefreshStatus.REFRESHING)
+            coVerify(exactly = 1) { dialogue.debugger.sendCommand("frame variable", any()) }
+            coVerify(exactly = 1) { dialogue.debugger.sendCommand("expression -- i", any()) }
+
+            releaseTop.complete(Unit)
+            withTimeout(5_000) { service.refreshStatus.first { it == DebugRefreshStatus.IDLE } }
+            assertThat(service.state.value.isSameFrameAs(top)).isTrue()
+            assertThat((service.state.value as DebugState.Paused).frameSelectionId).isEqualTo(lastClick)
+            coVerify(exactly = 0) { dialogue.debugger.sendCommand("frame select 2", any()) }
+            coVerify(exactly = 1) { dialogue.debugger.sendCommand("frame select 0", any()) }
+            coVerify(exactly = 2) { dialogue.debugger.sendCommand("frame variable", any()) }
+            coVerify(exactly = 2) { dialogue.debugger.sendCommand("expression -- i", any()) }
+        } finally {
+            releaseCaller.complete(Unit)
+            releaseTop.complete(Unit)
+            service.close()
+        }
+    }
+
+    @Test
+    fun frameClickDuringInitialLocalsDiscardsTheReplyAndSkipsOldWatches() = runBlocking {
+        val dialogue = Dialogue()
+        val reading = CompletableDeferred<Unit>()
+        val releaseRead = CompletableDeferred<Unit>()
+        val selecting = CompletableDeferred<Unit>()
+        val releaseSelection = CompletableDeferred<Unit>()
+        coEvery { dialogue.debugger.sendCommand("frame variable", any()) } coAnswers {
+            if (reading.complete(Unit)) {
+                releaseRead.await()
+                Result.success("(int) obsolete = 1")
+            } else Result.success("(int) latest = 2")
+        }
+        coEvery { dialogue.debugger.sendCommand("frame select 1", any()) } coAnswers {
+            selecting.complete(Unit)
+            releaseSelection.await()
+            Result.success("")
+        }
+        coEvery { dialogue.debugger.sendCommand("expression -- i", any()) } returns Result.success("2")
+        val service = service { dialogue.debugger }
+        try {
+            service.addWatch("i")
+            service.startSession("/main").getOrThrow()
+            withTimeout(5_000) { reading.await() }
+            val click = service.requestVariables(1)
+            releaseRead.complete(Unit)
+            withTimeout(5_000) { selecting.await() }
+
+            assertThat(service.variables.value).isEmpty()
+            assertThat(service.watches.value).containsExactly(WatchExpression("i"))
+            coVerify(exactly = 0) { dialogue.debugger.sendCommand("expression -- i", any()) }
+
+            releaseSelection.complete(Unit)
+            withTimeout(5_000) { service.refreshStatus.first { it == DebugRefreshStatus.IDLE } }
+            assertThat((service.state.value as DebugState.Paused).frameSelectionId).isEqualTo(click)
+            assertThat(service.variables.value.single().name).isEqualTo("latest")
+            assertThat(service.watches.value.single().result).isEqualTo("2")
+            coVerify(exactly = 1) { dialogue.debugger.sendCommand("expression -- i", any()) }
+        } finally {
+            releaseRead.complete(Unit)
+            releaseSelection.complete(Unit)
+            service.close()
+        }
+    }
+
+    @Test
+    fun reselectingFrameDuringWatchDiscardsTheReplyAndSkipsRemainingExpressions() = runBlocking {
+        val dialogue = Dialogue()
+        val evaluating = CompletableDeferred<Unit>()
+        val releaseWatch = CompletableDeferred<Unit>()
+        val reselecting = CompletableDeferred<Unit>()
+        val releaseSelection = CompletableDeferred<Unit>()
+        var selections = 0
+        coEvery { dialogue.debugger.sendCommand("frame select 1", any()) } coAnswers {
+            if (++selections == 2) {
+                reselecting.complete(Unit)
+                releaseSelection.await()
+            }
+            Result.success("")
+        }
+        coEvery { dialogue.debugger.sendCommand("expression -- i", any()) } coAnswers {
+            if (selections == 1) {
+                evaluating.complete(Unit)
+                releaseWatch.await()
+            }
+            Result.success(selections.toString())
+        }
+        coEvery { dialogue.debugger.sendCommand("expression -- f()", any()) } returns Result.success("42")
+        val service = service { dialogue.debugger }
+        try {
+            service.addWatch("i")
+            service.addWatch("f()")
+            service.startSession("/main").getOrThrow()
+            awaitPaused(service)
+            withTimeout(5_000) { service.refreshStatus.first { it == DebugRefreshStatus.IDLE } }
+            service.requestVariables(1)
+            withTimeout(5_000) { evaluating.await() }
+            val click = service.requestVariables(1)
+            releaseWatch.complete(Unit)
+            withTimeout(5_000) { reselecting.await() }
+
+            assertThat(service.watches.value).containsExactly(WatchExpression("i"), WatchExpression("f()"))
+            coVerify(exactly = 1) { dialogue.debugger.sendCommand("expression -- f()", any()) }
+
+            releaseSelection.complete(Unit)
+            withTimeout(5_000) { service.refreshStatus.first { it == DebugRefreshStatus.IDLE } }
+            assertThat((service.state.value as DebugState.Paused).frameSelectionId).isEqualTo(click)
+            assertThat(service.watches.value.map { it.result }).containsExactly("2", "42").inOrder()
+            coVerify(exactly = 2) { dialogue.debugger.sendCommand("expression -- f()", any()) }
+        } finally {
+            releaseWatch.complete(Unit)
+            releaseSelection.complete(Unit)
+            service.close()
+        }
+    }
+
+    @Test
+    fun obsoleteLocalReadFailureDoesNotMaskTheLatestSelectionFailureOrItsRetry() = runBlocking {
+        val dialogue = Dialogue()
+        val reading = CompletableDeferred<Unit>()
+        val releaseRead = CompletableDeferred<Unit>()
+        coEvery { dialogue.debugger.sendCommand("frame select 2", any()) } returnsMany listOf(
+            Result.success("error: latest selection failed"), Result.success(""),
+        )
+        val service = service { dialogue.debugger }
+        try {
+            service.startSession("/main").getOrThrow()
+            awaitPaused(service)
+            coEvery { dialogue.debugger.sendCommand("frame variable", any()) } coAnswers {
+                if (reading.complete(Unit)) {
+                    releaseRead.await()
+                    Result.failure(IOException("obsolete read failed"))
+                } else Result.success("(int) latest = 2")
+            }
+            val failure = async(start = CoroutineStart.UNDISPATCHED) {
+                withTimeout(5_000) { service.events.first { it is DebugEvent.Error } as DebugEvent.Error }
+            }
+            service.requestVariables(1)
+            withTimeout(5_000) { reading.await() }
+            val click = service.requestVariables(2)
+            releaseRead.complete(Unit)
+
+            assertThat(failure.await().message).contains("latest selection failed")
+            assertThat(service.refreshStatus.value).isEqualTo(DebugRefreshStatus.FAILED)
+            assertThat((service.state.value as DebugState.Paused).frameId).isEqualTo(1)
+            assertThat(service.variables.value).isEmpty()
+
+            service.retryPausedRefresh()
+            withTimeout(5_000) { service.refreshStatus.first { it == DebugRefreshStatus.IDLE } }
+            assertThat((service.state.value as DebugState.Paused).frameSelectionId).isEqualTo(click)
+            assertThat(service.variables.value.single().name).isEqualTo("latest")
+            coVerify(exactly = 2) { dialogue.debugger.sendCommand("frame select 2", any()) }
+        } finally {
+            releaseRead.complete(Unit)
+            service.close()
+        }
+    }
+
+    @Test
+    fun failedReturnToTopKeepsTheActualLldbFrameUntilExplicitRetry() = runBlocking {
+        val dialogue = Dialogue()
+        val selectingCaller = CompletableDeferred<Unit>()
+        val releaseCaller = CompletableDeferred<Unit>()
+        coEvery { dialogue.debugger.sendCommand("frame select 1", any()) } coAnswers {
+            selectingCaller.complete(Unit)
+            releaseCaller.await()
+            Result.success("")
+        }
+        coEvery { dialogue.debugger.sendCommand("frame select 0", any()) } returnsMany listOf(
+            Result.success("error: selection failed"), Result.success(""),
+        )
+        val service = service { dialogue.debugger }
+        try {
+            service.startSession("/main").getOrThrow()
+            awaitPaused(service)
+            val top = service.state.value as DebugState.Paused
+            val firstClick = service.requestVariables(1, top)
+            withTimeout(5_000) { selectingCaller.await() }
+            val lastClick = service.requestVariables(0, top)
+            assertThat(service.requestVariables(2, top.copy(stopId = top.stopId + 1))).isNull()
+            releaseCaller.complete(Unit)
+            withTimeout(5_000) { service.refreshStatus.first { it == DebugRefreshStatus.FAILED } }
+
+            val actual = service.state.value as DebugState.Paused
+            assertThat(actual.frameId).isEqualTo(1)
+            assertThat(actual.frameSelectionId).isEqualTo(firstClick)
+            assertThat(service.topFrame.value).isFalse()
+            assertThat(service.variables.value).isEmpty()
+            assertThat(service.evaluate("i", top).isFailure).isTrue()
+            coVerify(exactly = 1) { dialogue.debugger.sendCommand("frame select 0", any()) }
+
+            service.retryPausedRefresh()
+            withTimeout(5_000) { service.refreshStatus.first { it == DebugRefreshStatus.IDLE } }
+            assertThat(service.state.value.isSameFrameAs(top)).isTrue()
+            assertThat((service.state.value as DebugState.Paused).frameSelectionId).isEqualTo(lastClick)
+            assertThat(service.variables.value.single().name).isEqualTo("current")
+            coVerify(exactly = 2) { dialogue.debugger.sendCommand("frame select 0", any()) }
+            coVerify(exactly = 0) { dialogue.debugger.sendCommand("frame select 2", any()) }
+        } finally {
+            releaseCaller.complete(Unit)
             service.close()
         }
     }
@@ -702,6 +1371,39 @@ class DebugSessionServiceTest {
             assertThat(service.refreshStatus.value).isEqualTo(DebugRefreshStatus.IDLE)
             coVerify(exactly = 1) { dialogue.debugger.sendCommand("expression -- a[2] = 8", any()) }
         } finally {
+            service.close()
+        }
+    }
+
+    @Test
+    fun frameClickDuringArrayReadKeepsTheOriginalPageIfSelectionFails() = runBlocking {
+        val dialogue = Dialogue()
+        val reading = CompletableDeferred<Unit>()
+        val releaseRead = CompletableDeferred<Unit>()
+        coEvery { dialogue.debugger.sendCommand("frame variable", any()) } returns Result.success("(int[3]) a = {\n[0] = 0\n}")
+        coEvery { dialogue.debugger.sendCommand("frame variable -T -D 2 -- a[2]", any()) } coAnswers {
+            reading.complete(Unit)
+            releaseRead.await()
+            Result.success("(int) a[2] = 9")
+        }
+        coEvery { dialogue.debugger.sendCommand("frame select 1", any()) } returns Result.success("error: unavailable")
+        val service = service { dialogue.debugger }
+        try {
+            service.startSession("/main").getOrThrow()
+            awaitPaused(service)
+            val pause = service.state.value as DebugState.Paused
+            val original = service.variables.value.single()
+            val read = async { service.readArrayPage(original, 2, pause) }
+            withTimeout(5_000) { reading.await() }
+            service.requestVariables(1, pause)
+            releaseRead.complete(Unit)
+
+            assertThat(read.await()).isFalse()
+            withTimeout(5_000) { service.refreshStatus.first { it == DebugRefreshStatus.FAILED } }
+            assertThat(service.state.value.isSameFrameAs(pause)).isTrue()
+            assertThat(service.variables.value.single()).isSameInstanceAs(original)
+        } finally {
+            releaseRead.complete(Unit)
             service.close()
         }
     }
@@ -992,6 +1694,51 @@ class DebugSessionServiceTest {
     }
 
     @Test
+    fun confirmedThreadReplacesThePartialFaultStackFromAnUnidentifiedStop() = runBlocking {
+        val dialogue = Dialogue()
+        coEvery { dialogue.debugger.sendCommand("run", any()) } coAnswers {
+            val banner = "Process 42 stopped\nstop reason = signal SIGBUS\n* frame #0: 0x20 worker\n"
+            dialogue.output.emit(LldbDebugger.OutputChunk(banner, false))
+            Result.success(banner)
+        }
+        coEvery { dialogue.debugger.sendCommand("thread backtrace", any()) } returns Result.success(
+            "* thread #5, stop reason = signal SIGBUS\n  * frame #0: 0x20 worker at /work.cpp:8\n" +
+                "    frame #1: 0x30 caller at /work.cpp:20\n",
+        )
+        val service = service { dialogue.debugger }
+        try {
+            service.startSession("/main").getOrThrow()
+            awaitPaused(service)
+            service.stopSession()
+            val fault = checkNotNull(service.state.value.faultStack)
+            assertThat(fault.threadId).isEqualTo(5)
+            assertThat(fault.frames.map { it.line }).containsExactly(8, 20).inOrder()
+        } finally { service.close() }
+    }
+
+    @Test
+    fun unmarkedBacktraceUsesTheThreadListForBothStopReasonAndFrames() = runBlocking {
+        val dialogue = Dialogue()
+        coEvery { dialogue.debugger.sendCommand("thread list", any()) } returns Result.success(
+            "  thread #1: main\n* thread #5: worker\n",
+        )
+        coEvery { dialogue.debugger.sendCommand("thread backtrace", any()) } returns Result.success(
+            "  thread #1, stop reason = signal SIGINT\n    frame #0: 0x10 main at /main.cpp:7\n" +
+                "  thread #5, stop reason = signal SIGBUS\n    frame #0: 0x20 worker at /work.cpp:8\n",
+        )
+        val service = service { dialogue.debugger }
+        try {
+            service.startSession("/main").getOrThrow()
+            awaitPaused(service)
+            val paused = service.state.value as DebugState.Paused
+            assertThat(paused.threadId).isEqualTo(5)
+            assertThat(paused.stopDetail).isEqualTo("SIGBUS")
+            assertThat(paused.location?.file).isEqualTo("/work.cpp")
+            assertThat(paused.faultStack?.frames?.single()?.name).isEqualTo("worker")
+        } finally { service.close() }
+    }
+
+    @Test
     fun missingBacktraceThreadFallsBackToTheSelectedThreadInTheList() = runBlocking {
         val dialogue = Dialogue()
         coEvery { dialogue.debugger.sendCommand("thread list", any()) } returns Result.success(
@@ -1010,25 +1757,69 @@ class DebugSessionServiceTest {
     @Test
     fun failedBreakpointSyncKeepsTargetPausedInsteadOfResuming() = runBlocking {
         val dialogue = Dialogue()
+        dialogue.enableThreads { "" }
         val store = BreakpointStore()
-        val service = DebugSessionService(
-            RuntimeEnvironment.getApplication(), mockk<PRootEnvironment>(relaxed = true), store,
-            debuggerFactory = { _, _ -> dialogue.debugger },
-        )
-        coEvery {
-            dialogue.debugger.sendCommand(match { it.startsWith("breakpoint set --file") }, any())
-        } returns Result.success("error: invalid source location")
+        val service = service(store) { dialogue.debugger }
+        val releaseSync = CompletableDeferred<Unit>()
         try {
+            service.addWatch("x")
             service.startSession("/main").getOrThrow()
-            awaitPaused(service)
-            store.add("/project/main.cpp", 4)
-            withTimeout(5_000) { service.breakpointSyncPending.first { it } }
+            withTimeout(5_000) { service.watches.first { it.single().result == "1" } }
+            val paused = service.state.value
+            val resume = dialogue.continueWithPendingBreakpoint(service, store) {
+                releaseSync.await()
+                Result.success("error: invalid source location")
+            }
+            assertThat(service.state.value).isSameInstanceAs(paused)
+            assertThat(service.watches.value.single().result).isEqualTo("1")
+            service.selectThread(4)
+            service.selectThread(5)
+            assertThat(service.selectingThreadId.value).isEqualTo(5)
+            releaseSync.complete(Unit)
+            withTimeout(5_000) {
+                resume.join()
+                service.refreshStatus.first { it == DebugRefreshStatus.IDLE }
+            }
 
-            service.continueExecution()
-            delay(100)
-
-            assertThat(service.state.value).isInstanceOf(DebugState.Paused::class.java)
+            assertThat((service.state.value as DebugState.Paused).threadId).isEqualTo(5)
+            assertThat(service.selectingThreadId.value).isNull()
+            assertThat(service.watches.value.single().result).isEqualTo("5")
             assertThat(service.breakpointSyncPending.value).isTrue()
+            coVerify(exactly = 0) { dialogue.debugger.sendCommand("continue", any()) }
+            coVerify(exactly = 0) { dialogue.debugger.sendCommand("thread select 4", any()) }
+            coVerify(exactly = 1) { dialogue.debugger.sendCommand("thread select 5", any()) }
+        } finally {
+            releaseSync.complete(Unit)
+            service.close()
+        }
+    }
+
+    @Test
+    fun failedBreakpointSyncPreservesTheThreadRetryAndWatchResults() = runBlocking {
+        val dialogue = Dialogue()
+        var attempts = 0
+        dialogue.enableThreads { if (++attempts == 1) "error: selection failed" else "" }
+        val store = BreakpointStore()
+        val service = service(store) { dialogue.debugger }
+        try {
+            service.addWatch("x")
+            service.startSession("/main").getOrThrow()
+            withTimeout(5_000) { service.watches.first { it.single().result == "1" } }
+            service.selectThread(4)
+            withTimeout(5_000) { service.refreshStatus.first { it == DebugRefreshStatus.FAILED } }
+
+            val resume = dialogue.continueWithPendingBreakpoint(service, store) { Result.success("error: invalid source location") }
+            withTimeout(5_000) { resume.join() }
+            assertThat(service.watches.value.single().result).isEqualTo("1")
+            assertThat(service.refreshStatus.value).isEqualTo(DebugRefreshStatus.FAILED)
+            service.retryPausedRefresh()
+            withTimeout(5_000) { service.refreshStatus.first { it == DebugRefreshStatus.IDLE } }
+
+            assertThat((service.state.value as DebugState.Paused).threadId).isEqualTo(4)
+            assertThat(service.variables.value.single().value).isEqualTo("4")
+            assertThat(service.watches.value.single().result).isEqualTo("4")
+            coVerify(exactly = 2) { dialogue.debugger.sendCommand("thread select 4", any()) }
+            coVerify(exactly = 2) { dialogue.debugger.sendCommand("expression -- x", any()) }
             coVerify(exactly = 0) { dialogue.debugger.sendCommand("continue", any()) }
         } finally {
             service.close()
@@ -1036,23 +1827,266 @@ class DebugSessionServiceTest {
     }
 
     @Test
-    fun runToCursorUsesOneShotBreakpointAndRemovesItAfterTheNextStop() = runBlocking {
+    fun breakpointSyncDisconnectAtStartupPreventsLaunch() = runBlocking {
         val dialogue = Dialogue()
-        val continued = CompletableDeferred<Unit>()
+        coEvery { dialogue.debugger.sendCommand("breakpoint list", any()) } returns Result.failure(IOException("pipe closed"))
         val service = service { dialogue.debugger }
-        coEvery {
-            dialogue.debugger.sendCommand(match { it.startsWith("breakpoint set --file") }, any())
-        } returns Result.success("Breakpoint 9: where = main, address = 0x200")
-        coEvery { dialogue.debugger.sendCommand("continue", any()) } coAnswers {
-            continued.complete(Unit)
-            Result.success("")
+        try {
+            assertThat(service.startSession("/main").isFailure).isTrue()
+            val end = service.state.value as DebugState.Terminated
+            assertThat(end.reason).isEqualTo(TerminateReason.ERROR)
+            assertThat(end.message).isEqualTo("pipe closed")
+            assertThat(service.breakpointSyncPending.value).isFalse()
+            coVerify(exactly = 0) { dialogue.debugger.sendCommand("breakpoint set --name main --one-shot true", any()) }
+            coVerify(exactly = 0) { dialogue.debugger.sendCommand("run", any()) }
+            verify(exactly = 1) { dialogue.debugger.close() }
+        } finally { service.close() }
+    }
+
+    @Test
+    fun breakpointSyncDisconnectReadingHitCountsSkipsStackRefresh() = runBlocking {
+        val dialogue = Dialogue()
+        val store = BreakpointStore()
+        val point = store.add("/project/main.cpp", 4)
+        coEvery { dialogue.debugger.sendCommand(point.setCommand(), any()) } returns
+            Result.success("Breakpoint 2: where = main, address = 0x100")
+        val service = service(store) { dialogue.debugger }
+        try {
+            val sid = service.startSession("/main").getOrThrow()
+            awaitPaused(service)
+            assertThat(store.breakpoints.value.single().verified).isTrue()
+            coEvery { dialogue.debugger.sendCommand("breakpoint list", any()) } returns Result.failure(IOException("pipe closed"))
+            service.continueExecution()
+            withTimeout(5_000) { service.state.first { it is DebugState.Running } }
+            dialogue.output.emit(LldbDebugger.OutputChunk("Process 42 stopped\n", false))
+            val end = withTimeout(5_000) { service.state.first { it is DebugState.Terminated } }
+            assertThat(end).isEqualTo(DebugState.Terminated(sid, TerminateReason.ERROR, message = "pipe closed"))
+            assertThat(store.breakpoints.value).containsExactly(point)
+            assertThat(service.refreshStatus.value).isEqualTo(DebugRefreshStatus.IDLE)
+            coVerify(exactly = 1) { dialogue.debugger.sendCommand("thread backtrace", any()) }
+            coVerify(exactly = 1) { dialogue.debugger.sendCommand("frame variable", any()) }
+        } finally { service.close() }
+    }
+
+    @Test
+    fun breakpointSyncDisconnectEndsTheSessionBeforeContinue() = runBlocking {
+        assertBreakpointSetupFailure(IOException("pipe closed"), runToCursor = false)
+    }
+
+    @Test
+    fun breakpointSyncTimeoutEndsTheSessionBeforeContinue() = runBlocking {
+        val timeout = runCatching { withTimeout(0L) { Unit } }.exceptionOrNull()
+        assertBreakpointSetupFailure(checkNotNull(timeout), runToCursor = false)
+    }
+
+    private suspend fun assertBreakpointSetupFailure(failure: Throwable, runToCursor: Boolean): Unit = coroutineScope {
+        val dialogue = Dialogue()
+        dialogue.enableThreads { "" }
+        val store = BreakpointStore()
+        val service = service(store) { dialogue.debugger }
+        val reply = CompletableDeferred<Result<String>>()
+        try {
+            service.addWatch("x")
+            val sid = service.startSession("/main").getOrThrow()
+            withTimeout(5_000) { service.watches.first { it.single().result == "1" } }
+            val resume = if (runToCursor) dialogue.runToCursorWithResult(service) { reply.await() }
+            else dialogue.continueWithPendingBreakpoint(service, store) { reply.await() }
+            val error = async(start = CoroutineStart.UNDISPATCHED) {
+                withTimeout(5_000) { service.events.first { it is DebugEvent.Error } }
+            }
+            service.selectThread(4)
+            assertThat(service.selectingThreadId.value).isEqualTo(4)
+            // No failure notification yet. The command result must invalidate the stop itself.
+            reply.complete(Result.failure(failure))
+            withTimeout(5_000) { resume.join() }
+
+            assertThat(service.state.value).isEqualTo(DebugState.Terminated(sid, TerminateReason.ERROR, message = failure.message))
+            assertThat(service.breakpointSyncPending.value).isFalse()
+            assertThat(service.selectingThreadId.value).isNull()
+            assertThat(service.refreshStatus.value).isEqualTo(DebugRefreshStatus.IDLE)
+            assertThat(service.callStack.value).isEmpty()
+            assertThat(service.variables.value).isEmpty()
+            assertThat(service.watches.value).containsExactly(WatchExpression("x"))
+            val resource = if (runToCursor) Strings.debug_error_run_to_cursor_failed else Strings.debug_error_execute_failed
+            val message = RuntimeEnvironment.getApplication().getString(resource, failure.message)
+            assertThat(error.await()).isEqualTo(DebugEvent.Error(message, sid))
+            coVerify(exactly = 0) { dialogue.debugger.sendCommand("continue", any()) }
+            coVerify(exactly = 0) { dialogue.debugger.sendCommand("thread select 4", any()) }
+            coVerify(exactly = 0) { dialogue.debugger.sendCommand(match { it.startsWith("breakpoint delete") }, any()) }
+            verify(exactly = 1) { dialogue.debugger.close() }
+        } finally {
+            reply.complete(Result.failure(failure))
+            service.close()
         }
+    }
+
+    @Test
+    fun breakpointSyncTimeoutDoesNotStopAutomaticEditsAfterRestart(): Unit = runBlocking {
+        val first = Dialogue()
+        val second = Dialogue()
+        val store = BreakpointStore()
+        val sessions = ArrayDeque(listOf(first, second))
+        val service = service(store) { sessions.removeFirst().debugger }
+        val timeout = checkNotNull(runCatching { withTimeout(0L) { Unit } }.exceptionOrNull())
+        coEvery { first.debugger.sendCommand(match { it.startsWith("breakpoint set --file") }, any()) } returns
+            Result.failure(timeout)
+        coEvery { second.debugger.sendCommand(match { it.startsWith("breakpoint set --file") }, any()) } returnsMany listOf(
+            Result.success("Breakpoint 2: where = main, address = 0x100"),
+            Result.success("Breakpoint 3: where = work, address = 0x200"),
+        )
+        try {
+            val sid = service.startSession("/first").getOrThrow()
+            awaitPaused(service)
+            val point = store.add("/project/main.cpp", 4)
+            val end = withTimeout(5_000) { service.state.first { it is DebugState.Terminated } }
+            assertThat(end).isEqualTo(DebugState.Terminated(sid, TerminateReason.ERROR, message = timeout.message))
+            assertThat(store.breakpoints.value).containsExactly(point)
+
+            service.startSession("/second").getOrThrow()
+            awaitPaused(service)
+            val next = store.add("/project/worker.cpp", 8)
+            withTimeout(5_000) { store.breakpoints.first { it.size == 2 && it.all { bp -> bp.verified } } }
+            coVerifyOrder {
+                second.debugger.sendCommand(point.setCommand(), any())
+                second.debugger.sendCommand("run", any())
+                second.debugger.sendCommand(next.setCommand(), any())
+            }
+        } finally { service.close() }
+    }
+
+    @Test
+    fun breakpointSyncLateDisconnectAfterNotificationCannotEndANewerSession(): Unit = runBlocking {
+        val first = Dialogue()
+        val second = Dialogue()
+        val failures = MutableStateFlow<Throwable?>(null)
+        every { first.debugger.failure } returns failures
+        val sessions = ArrayDeque(listOf(first, second))
+        val store = BreakpointStore()
+        val service = service(store) { sessions.removeFirst().debugger }
+        val reply = CompletableDeferred<Result<String>>()
+        val failure = IOException("pipe closed")
+        try {
+            val sid = service.startSession("/first").getOrThrow()
+            awaitPaused(service)
+            val resume = first.continueWithPendingBreakpoint(service, store) { reply.await() }
+            val reported = CompletableDeferred<Unit>()
+            val events = async(start = CoroutineStart.UNDISPATCHED) {
+                withTimeout(5_000) {
+                    service.events.takeWhile {
+                        if (it is DebugEvent.Error) reported.complete(Unit)
+                        it !is DebugEvent.SessionEnded
+                    }.toList()
+                }
+            }
+            failures.value = failure
+            withTimeout(5_000) { reported.await() }
+            val point = store.breakpoints.value.single()
+            coEvery { second.debugger.sendCommand(point.setCommand(), any()) } returns
+                Result.success("Breakpoint 2: where = main, address = 0x100")
+            service.startSession("/second").getOrThrow()
+            awaitPaused(service)
+            val paused = service.state.value
+            reply.complete(Result.failure(failure))
+            withTimeout(5_000) { resume.join() }
+
+            assertThat(service.state.value).isSameInstanceAs(paused)
+            assertThat(service.breakpointSyncPending.value).isFalse()
+            assertThat(store.breakpoints.value.single().verified).isTrue()
+            verify(exactly = 1) { first.debugger.close() }
+            verify(exactly = 0) { second.debugger.close() }
+            coVerify(exactly = 0) { first.debugger.sendCommand("continue", any()) }
+            service.stopSession()
+            val error = events.await().filterIsInstance<DebugEvent.Error>().single()
+            assertThat(error.sessionId).isEqualTo(sid)
+            assertThat(error.message).contains("pipe closed")
+        } finally {
+            reply.complete(Result.failure(failure))
+            service.close()
+        }
+    }
+
+    @Test
+    fun breakpointSyncCancellationPropagatesWithoutEndingTheSession() = runBlocking {
+        val dialogue = Dialogue()
+        val store = BreakpointStore()
+        val service = service(store) { dialogue.debugger }
         try {
             service.startSession("/main").getOrThrow()
             awaitPaused(service)
+            val paused = service.state.value
+            val resume = dialogue.continueWithPendingBreakpoint(service, store) { throw CancellationException("cancelled") }
+            withTimeout(5_000) { resume.join() }
+            assertThat(resume.isCancelled).isTrue()
+            assertThat(service.state.value).isSameInstanceAs(paused)
+            assertThat(service.breakpointSyncPending.value).isTrue()
+            coVerify(exactly = 0) { dialogue.debugger.sendCommand("continue", any()) }
+            verify(exactly = 0) { dialogue.debugger.close() }
+        } finally { service.close() }
+    }
+
+    @Test
+    fun successfulResumeAppliesEditsMadeDuringSyncAndClearsTheQueuedThread() = runBlocking {
+        val dialogue = Dialogue()
+        dialogue.enableThreads { "" }
+        val store = BreakpointStore()
+        val service = service(store) { dialogue.debugger }
+        val releaseSync = CompletableDeferred<Unit>()
+        try {
+            service.addWatch("x")
+            service.startSession("/main").getOrThrow()
+            withTimeout(5_000) { service.watches.first { it.single().result == "1" } }
+            val resume = dialogue.continueWithPendingBreakpoint(service, store) {
+                releaseSync.await()
+                Result.success("Breakpoint 2: where = main, address = 0x100")
+            }
+            service.selectThread(4)
+            val later = store.add("/project/worker.cpp", 8)
+            coEvery { dialogue.debugger.sendCommand(later.setCommand(), any()) } returns
+                Result.success("Breakpoint 3: where = work, address = 0x200")
+            releaseSync.complete(Unit)
+            withTimeout(5_000) { resume.join() }
+
+            coVerifyOrder {
+                dialogue.debugger.sendCommand(later.setCommand(), any())
+                dialogue.debugger.sendCommand("continue", any())
+            }
+            assertThat(service.state.value).isInstanceOf(DebugState.Running::class.java)
+            assertThat(service.selectingThreadId.value).isNull()
+            assertThat(service.refreshStatus.value).isEqualTo(DebugRefreshStatus.IDLE)
+            assertThat(service.watches.value).containsExactly(WatchExpression("x"))
+            coVerify(exactly = 0) { dialogue.debugger.sendCommand("thread select 4", any()) }
+        } finally {
+            releaseSync.complete(Unit)
+            service.close()
+        }
+    }
+
+    @Test
+    fun runToCursorUsesOneShotBreakpointAndRemovesItAfterTheNextStop() = runBlocking {
+        val dialogue = Dialogue()
+        val continued = CompletableDeferred<Job>()
+        val reply = CompletableDeferred<String>()
+        val service = service { dialogue.debugger }
+        coEvery { dialogue.debugger.sendCommand("expression -- x", any()) } returnsMany listOf(
+            Result.success("1"), Result.success("2"),
+        )
+        coEvery {
+            dialogue.debugger.sendCommand(match { it.startsWith("breakpoint set --file") }, any())
+        } returns Result.success("Breakpoint 9: where = main, address = 0x200")
+        // A one-shot breakpoint may already be gone when the stop banner reaches the service.
+        coEvery { dialogue.debugger.sendCommand("breakpoint delete 9", any()) } returns
+            Result.success("error: '9' is not a valid breakpoint ID.")
+        coEvery { dialogue.debugger.sendCommand("continue", any()) } coAnswers {
+            continued.complete(currentCoroutineContext()[Job]!!)
+            Result.success(reply.await())
+        }
+        try {
+            service.addWatch("x")
+            service.startSession("/main").getOrThrow()
+            withTimeout(5_000) { service.watches.first { it.single().result == "1" } }
 
             service.runToCursor("/project/源 文件.cpp", 4)
-            withTimeout(5_000) { continued.await() }
+            val job = withTimeout(5_000) { continued.await() }
             coVerifyOrder {
                 dialogue.debugger.sendCommand(
                     """breakpoint set --file "/project/源 文件.cpp" --line 5 --one-shot true""",
@@ -1062,41 +2096,445 @@ class DebugSessionServiceTest {
             }
 
             dialogue.output.emit(LldbDebugger.OutputChunk("Process 42 stopped\n", false))
-            withTimeout(5_000) {
+            val next = withTimeout(5_000) {
                 service.state.first { it is DebugState.Paused && it.reason == PauseReason.BREAKPOINT }
             }
-            coVerify(atLeast = 1) { dialogue.debugger.sendCommand("breakpoint delete 9", any()) }
+            withTimeout(5_000) { service.watches.first { it.single().result == "2" } }
+            reply.complete("error: late continue error")
+            withTimeout(5_000) { job.join() }
+            assertThat(service.state.value).isSameInstanceAs(next)
+            assertThat(service.watches.value.single().result).isEqualTo("2")
+            coVerify(exactly = 1) { dialogue.debugger.sendCommand("breakpoint delete 9", any()) }
         } finally {
+            reply.complete("")
+            service.close()
+        }
+    }
+
+    @Test
+    fun runToCursorCleanupDisconnectAtNextStopPreventsRefresh() = runBlocking {
+        assertCursorCleanupFailure(IOException("pipe closed"))
+    }
+
+    @Test
+    fun runToCursorCleanupTimeoutAtNextStopPreventsRefresh() = runBlocking {
+        val timeout = runCatching { withTimeout(0L) { Unit } }.exceptionOrNull()
+        assertCursorCleanupFailure(checkNotNull(timeout))
+    }
+
+    @Test
+    fun runToCursorCleanupDisconnectAfterContinueRefusalPreventsPauseRestore() = runBlocking {
+        assertCursorCleanupFailure(IOException("pipe closed"), continueRefused = true)
+    }
+
+    private suspend fun assertCursorCleanupFailure(
+        failure: Throwable,
+        continueRefused: Boolean = false,
+    ): Unit = coroutineScope {
+        val dialogue = Dialogue()
+        dialogue.enableThreads { "" }
+        val service = service { dialogue.debugger }
+        try {
+            service.addWatch("x")
+            val sid = service.startSession("/main").getOrThrow()
+            withTimeout(5_000) { service.watches.first { it.single().result == "1" } }
+            val event = async(start = CoroutineStart.UNDISPATCHED) {
+                withTimeout(5_000) { service.events.first { it is DebugEvent.Error || it is DebugEvent.TargetReady } }
+            }
+            val cleanup = if (continueRefused) {
+                coEvery { dialogue.debugger.sendCommand("continue", any()) } returns Result.success("error: resume refused")
+                coEvery { dialogue.debugger.sendCommand("breakpoint delete 9", any()) } returns Result.failure(failure)
+                dialogue.runToCursorWithReply(service) { "Breakpoint 9: where = main, address = 0x200" }
+            } else dialogue.stopAfterRunToCursor(service) { Result.failure(failure) }
+            withTimeout(5_000) { cleanup.join() }
+
+            assertThat(service.state.value).isEqualTo(DebugState.Terminated(sid, TerminateReason.ERROR, message = failure.message))
+            assertThat(cleanup.isCancelled).isFalse()
+            assertThat(service.refreshStatus.value).isEqualTo(DebugRefreshStatus.IDLE)
+            assertThat(service.callStack.value).isEmpty()
+            assertThat(service.variables.value).isEmpty()
+            assertThat(service.watches.value).containsExactly(WatchExpression("x"))
+            val message = RuntimeEnvironment.getApplication().getString(Strings.debug_error_run_to_cursor_failed, failure.message)
+            assertThat(event.await()).isEqualTo(DebugEvent.Error(message, sid))
+            coVerify(exactly = 1) { dialogue.debugger.sendCommand("breakpoint delete 9", any()) }
+            coVerify(exactly = 1) { dialogue.debugger.sendCommand("thread backtrace", any()) }
+            coVerify(exactly = 1) { dialogue.debugger.sendCommand("frame variable", any()) }
+            coVerify(exactly = 1) { dialogue.debugger.sendCommand("expression -- x", any()) }
+            verify(exactly = 1) { dialogue.debugger.close() }
+        } finally { service.close() }
+    }
+
+    @Test
+    fun runToCursorCleanupCancellationWhileDiscardingAnUnresolvedBreakpointPropagates() = runBlocking {
+        assertCommandCancellation {
+            coEvery { debugger.sendCommand("breakpoint delete 9", any()) } throws CancellationException("cancelled")
+            runToCursorWithReply(it) { "Breakpoint 9: no locations (pending)." }
+        }
+    }
+
+    @Test
+    fun runToCursorCleanupLateDisconnectAfterNotificationCannotEndANewerSession(): Unit = runBlocking {
+        val first = Dialogue()
+        val second = Dialogue()
+        val failures = MutableStateFlow<Throwable?>(null)
+        every { first.debugger.failure } returns failures
+        val sessions = ArrayDeque(listOf(first, second))
+        val service = service { sessions.removeFirst().debugger }
+        val reply = CompletableDeferred<Result<String>>()
+        val failure = IOException("pipe closed")
+        try {
+            val sid = service.startSession("/first").getOrThrow()
+            awaitPaused(service)
+            val cleanup = first.stopAfterRunToCursor(service) { reply.await() }
+            val reported = CompletableDeferred<Unit>()
+            val events = async(start = CoroutineStart.UNDISPATCHED) {
+                withTimeout(5_000) {
+                    service.events.takeWhile {
+                        if (it is DebugEvent.Error) reported.complete(Unit)
+                        it !is DebugEvent.SessionEnded
+                    }.toList()
+                }
+            }
+            failures.value = failure
+            withTimeout(5_000) { reported.await() }
+            service.startSession("/second").getOrThrow()
+            awaitPaused(service)
+            val paused = service.state.value
+            reply.complete(Result.failure(failure))
+            withTimeout(5_000) { cleanup.join() }
+
+            assertThat(service.state.value).isSameInstanceAs(paused)
+            verify(exactly = 1) { first.debugger.close() }
+            verify(exactly = 0) { second.debugger.close() }
+            coVerify(exactly = 0) { second.debugger.sendCommand("breakpoint delete 9", any()) }
+            service.stopSession()
+            val error = events.await().filterIsInstance<DebugEvent.Error>().single()
+            assertThat(error.sessionId).isEqualTo(sid)
+            assertThat(error.message).contains("pipe closed")
+        } finally {
+            reply.complete(Result.failure(failure))
             service.close()
         }
     }
 
     @Test
     fun runToCursorDoesNotContinueWhenTheSourceLineHasNoExecutableLocation() = runBlocking {
+        assertCursorFailureKeepsThreadRetry("Breakpoint 9: no locations (pending).", expectedContinues = 0)
+    }
+
+    @Test
+    fun runToCursorRestoresWatchesAndThreadRetryWhenContinueIsRejected() = runBlocking {
+        assertCursorFailureKeepsThreadRetry("Breakpoint 9: where = main, address = 0x200", expectedContinues = 1)
+    }
+
+    private suspend fun assertCursorFailureKeepsThreadRetry(breakpointReply: String, expectedContinues: Int) {
         val dialogue = Dialogue()
-        val temporaryBreakpointRemoved = CompletableDeferred<Unit>()
+        var attempts = 0
+        dialogue.enableThreads { if (++attempts == 1) "error: selection failed" else "" }
+        coEvery { dialogue.debugger.sendCommand("continue", any()) } returns Result.success("error: resume refused")
         val service = service { dialogue.debugger }
-        coEvery {
-            dialogue.debugger.sendCommand(match { it.startsWith("breakpoint set --file") }, any())
-        } returns Result.success("Breakpoint 9: no locations (pending).")
-        coEvery { dialogue.debugger.sendCommand("breakpoint delete 9", any()) } coAnswers {
-            temporaryBreakpointRemoved.complete(Unit)
-            Result.success("1 breakpoints deleted.")
+        try {
+            service.addWatch("x")
+            service.startSession("/main").getOrThrow()
+            withTimeout(5_000) { service.watches.first { it.single().result == "1" } }
+            service.selectThread(4)
+            withTimeout(5_000) { service.refreshStatus.first { it == DebugRefreshStatus.FAILED } }
+            val paused = service.state.value
+
+            val job = dialogue.runToCursorWithReply(service) { breakpointReply }
+            withTimeout(5_000) { job.join() }
+
+            assertThat(service.state.value).isSameInstanceAs(paused)
+            assertThat(service.watches.value.single().result).isEqualTo("1")
+            assertThat(service.refreshStatus.value).isEqualTo(DebugRefreshStatus.FAILED)
+            coVerify(exactly = expectedContinues) { dialogue.debugger.sendCommand("continue", any()) }
+            coVerify(exactly = 1) { dialogue.debugger.sendCommand("breakpoint delete 9", any()) }
+            coVerify(exactly = 1) { dialogue.debugger.sendCommand("expression -- x", any()) }
+
+            service.retryPausedRefresh()
+            withTimeout(5_000) { service.refreshStatus.first { it == DebugRefreshStatus.IDLE } }
+            assertThat((service.state.value as DebugState.Paused).threadId).isEqualTo(4)
+            assertThat(service.watches.value.single().result).isEqualTo("4")
+            coVerify(exactly = 2) { dialogue.debugger.sendCommand("thread select 4", any()) }
+        } finally { service.close() }
+    }
+
+    @Test
+    fun runToCursorRestoresOnlyTheFailedFrameForExplicitRetryWhenContinueIsRejected() = runBlocking {
+        val dialogue = Dialogue()
+        coEvery { dialogue.debugger.sendCommand("frame select 2", any()) } returnsMany listOf(
+            Result.success("error: selection failed"), Result.success(""),
+        )
+        coEvery { dialogue.debugger.sendCommand("continue", any()) } returns Result.success("error: resume refused")
+        val service = service { dialogue.debugger }
+        try {
+            service.startSession("/main").getOrThrow()
+            awaitPaused(service)
+            val paused = service.state.value as DebugState.Paused
+            val click = service.requestVariables(2, paused)
+            withTimeout(5_000) { service.refreshStatus.first { it == DebugRefreshStatus.FAILED } }
+
+            val job = dialogue.runToCursorWithReply(service) { "Breakpoint 9: where = main, address = 0x200" }
+            withTimeout(5_000) { job.join() }
+
+            assertThat(service.state.value).isSameInstanceAs(paused)
+            assertThat(service.refreshStatus.value).isEqualTo(DebugRefreshStatus.FAILED)
+            coVerify(exactly = 1) { dialogue.debugger.sendCommand("frame select 2", any()) }
+            service.retryPausedRefresh()
+            withTimeout(5_000) { service.refreshStatus.first { it == DebugRefreshStatus.IDLE } }
+            val selected = service.state.value as DebugState.Paused
+            assertThat(selected.frameId).isEqualTo(2)
+            assertThat(selected.frameSelectionId).isEqualTo(click)
+            coVerify(exactly = 2) { dialogue.debugger.sendCommand("frame select 2", any()) }
+        } finally { service.close() }
+    }
+
+    @Test
+    fun runToCursorRestoresOnlyUnchangedWatchesWhenContinueIsRejected() = runBlocking {
+        val dialogue = Dialogue()
+        val service = service { dialogue.debugger }
+        val continuing = CompletableDeferred<Unit>()
+        val reply = CompletableDeferred<String>()
+        coEvery { dialogue.debugger.sendCommand("expression -- f()", any()) } returns Result.success("7")
+        coEvery { dialogue.debugger.sendCommand("expression -- missing", any()) } returns Result.success("error: unavailable")
+        coEvery { dialogue.debugger.sendCommand("expression -- x", any()) } returns Result.success("3")
+        coEvery { dialogue.debugger.sendCommand("continue", any()) } coAnswers {
+            continuing.complete(Unit)
+            Result.success(reply.await())
         }
+        try {
+            listOf("f()", "missing", "x", "removed").forEach(service::addWatch)
+            service.startSession("/main").getOrThrow()
+            withTimeout(5_000) { service.watches.first { it.last().result != null } }
+            val job = dialogue.runToCursorWithReply(service) { "Breakpoint 9: where = main, address = 0x200" }
+            withTimeout(5_000) { continuing.await() }
+            assertThat(service.state.value).isInstanceOf(DebugState.Running::class.java)
+            assertThat(service.watches.value.all { it.result == null && !it.failed }).isTrue()
+            service.removeWatch("removed")
+            service.removeWatch("x")
+            service.addWatch("new")
+            service.addWatch("x")
+            reply.complete("error: resume refused")
+            withTimeout(5_000) { job.join() }
+
+            assertThat(service.watches.value).containsExactly(
+                WatchExpression("f()", "7"), WatchExpression("missing", failed = true),
+                WatchExpression("new"), WatchExpression("x"),
+            ).inOrder()
+            coVerify(exactly = 1) { dialogue.debugger.sendCommand("expression -- f()", any()) }
+            coVerify(exactly = 1) { dialogue.debugger.sendCommand("expression -- missing", any()) }
+            coVerify(exactly = 1) { dialogue.debugger.sendCommand("expression -- x", any()) }
+        } finally {
+            reply.complete("")
+            service.close()
+        }
+    }
+
+    @Test
+    fun runToCursorDoesNotRestoreAPauseWhenTheDebuggerDisconnectsDuringContinue(): Unit = runBlocking {
+        val dialogue = Dialogue()
+        dialogue.enableThreads { "" }
+        coEvery { dialogue.debugger.sendCommand("continue", any()) } returns Result.failure(IOException("pipe closed"))
+        val service = service { dialogue.debugger }
+        try {
+            service.addWatch("x")
+            val sid = service.startSession("/main").getOrThrow()
+            withTimeout(5_000) { service.watches.first { it.single().result == "1" } }
+            val job = dialogue.runToCursorWithReply(service) { "Breakpoint 9: where = main, address = 0x200" }
+            withTimeout(5_000) { job.join() }
+
+            assertThat(service.state.value).isEqualTo(DebugState.Terminated(sid, TerminateReason.ERROR, message = "pipe closed"))
+            assertThat(service.watches.value).containsExactly(WatchExpression("x"))
+            assertThat(service.variables.value).isEmpty()
+            coVerify(exactly = 0) { dialogue.debugger.sendCommand("breakpoint delete 9", any()) }
+            verify(exactly = 1) { dialogue.debugger.close() }
+        } finally { service.close() }
+    }
+
+    @Test
+    fun runToCursorSetupDisconnectEndsTheSession() = runBlocking {
+        assertBreakpointSetupFailure(IOException("pipe closed"), runToCursor = true)
+    }
+
+    @Test
+    fun runToCursorSetupTimeoutEndsTheSession() = runBlocking {
+        val timeout = runCatching { withTimeout(0L) { Unit } }.exceptionOrNull()
+        assertBreakpointSetupFailure(checkNotNull(timeout), runToCursor = true)
+    }
+
+    @Test
+    fun runToCursorSetupReportsOneDisconnectWhenTheFailureNotificationArrivesFirst() = runBlocking {
+        assertOneDisconnectWhenNotifiedFirst(temporaryBreakpointCommand("/project/main.cpp", 8)) {
+            it.runToCursor("/project/main.cpp", 8)
+        }
+    }
+
+    @Test
+    fun runToCursorSetupCancellationPropagatesWithoutEndingTheSession() = runBlocking {
+        assertCommandCancellation { runToCursorWithResult(it) { throw CancellationException("cancelled") } }
+    }
+
+    private suspend fun assertCommandCancellation(execute: suspend Dialogue.(DebugSessionService) -> Job) {
+        val dialogue = Dialogue()
+        val service = service { dialogue.debugger }
         try {
             service.startSession("/main").getOrThrow()
             awaitPaused(service)
             val paused = service.state.value
+            val job = dialogue.execute(service)
+            withTimeout(5_000) { job.join() }
+            assertThat(job.isCancelled).isTrue()
+            assertThat(service.state.value).isSameInstanceAs(paused)
+            coVerify(exactly = 0) { dialogue.debugger.sendCommand("continue", any()) }
+            verify(exactly = 0) { dialogue.debugger.close() }
+        } finally { service.close() }
+    }
 
-            service.runToCursor("/project/main.cpp", 8)
-            withTimeout(5_000) { temporaryBreakpointRemoved.await() }
-            withTimeout(5_000) {
-                service.state.first { it is DebugState.Paused && it === paused }
+    @Test
+    fun runToCursorStaysPausedAndAppliesEditsWhileResolvingTheTemporaryBreakpoint(): Unit = runBlocking {
+        val dialogue = Dialogue()
+        dialogue.enableThreads { "" }
+        val store = BreakpointStore()
+        val service = service(store) { dialogue.debugger }
+        val release = CompletableDeferred<Unit>()
+        try {
+            service.addWatch("x")
+            service.startSession("/main").getOrThrow()
+            withTimeout(5_000) { service.watches.first { it.single().result == "1" } }
+            val paused = service.state.value
+            val job = dialogue.runToCursorWithReply(service) {
+                release.await()
+                "Breakpoint 9: where = main, address = 0x200"
             }
 
-            coVerify(exactly = 0) { dialogue.debugger.sendCommand("continue", any()) }
-            coVerify(exactly = 1) { dialogue.debugger.sendCommand("breakpoint delete 9", any()) }
+            assertThat(service.state.value).isSameInstanceAs(paused)
+            assertThat(service.watches.value.single().result).isEqualTo("1")
+            val added = store.add("/project/worker.cpp", 3)
+            coEvery { dialogue.debugger.sendCommand(added.setCommand(), any()) } returns
+                Result.success("Breakpoint 10: where = work, address = 0x300")
+            release.complete(Unit)
+            withTimeout(5_000) { job.join() }
+
+            coVerifyOrder {
+                dialogue.debugger.sendCommand(temporaryBreakpointCommand("/project/main.cpp", 8), any())
+                dialogue.debugger.sendCommand(added.setCommand(), any())
+                dialogue.debugger.sendCommand("continue", any())
+            }
+            assertThat(service.state.value).isInstanceOf(DebugState.Running::class.java)
+            assertThat(service.watches.value).containsExactly(WatchExpression("x"))
         } finally {
+            release.complete(Unit)
+            service.close()
+        }
+    }
+
+    @Test
+    fun runToCursorCleansUpIfAnEditDuringResolutionFailsToSync() = runBlocking {
+        val dialogue = Dialogue()
+        val store = BreakpointStore()
+        val service = service(store) { dialogue.debugger }
+        coEvery { dialogue.debugger.sendCommand("""breakpoint set --file "/project/worker.cpp" --line 4""", any()) } returns
+            Result.success("error: invalid source location")
+        try {
+            service.startSession("/main").getOrThrow()
+            awaitPaused(service)
+            val paused = service.state.value
+            val job = dialogue.runToCursorWithReply(service) {
+                store.add("/project/worker.cpp", 3)
+                "Breakpoint 9: where = main, address = 0x200"
+            }
+            withTimeout(5_000) { job.join() }
+            assertThat(service.state.value).isSameInstanceAs(paused)
+            assertThat(service.breakpointSyncPending.value).isTrue()
+            coVerify(exactly = 1) { dialogue.debugger.sendCommand("breakpoint delete 9", any()) }
+            coVerify(exactly = 0) { dialogue.debugger.sendCommand("continue", any()) }
+        } finally { service.close() }
+    }
+
+    @Test
+    fun runToCursorCleansUpAnIdReturnedWithAnErrorAndKeepsTheQueuedThread() = runBlocking {
+        val dialogue = Dialogue()
+        dialogue.enableThreads { "" }
+        val service = service { dialogue.debugger }
+        try {
+            service.startSession("/main").getOrThrow()
+            awaitPaused(service)
+            val job = dialogue.runToCursorWithReply(service) {
+                service.selectThread(4)
+                "Breakpoint 9: no locations (pending).\nerror: cannot resolve file"
+            }
+            withTimeout(5_000) {
+                job.join()
+                service.refreshStatus.first { it == DebugRefreshStatus.IDLE }
+            }
+            assertThat((service.state.value as DebugState.Paused).threadId).isEqualTo(4)
+            coVerifyOrder {
+                dialogue.debugger.sendCommand("breakpoint delete 9", any())
+                dialogue.debugger.sendCommand("thread select 4", any())
+            }
+            coVerify(exactly = 0) { dialogue.debugger.sendCommand("continue", any()) }
+        } finally { service.close() }
+    }
+
+    @Test
+    fun runToCursorReportsAnEmptyReplyWithoutContinuingOrDeletingOtherBreakpoints() = runBlocking {
+        val dialogue = Dialogue()
+        val service = service { dialogue.debugger }
+        try {
+            val sid = service.startSession("/main").getOrThrow()
+            awaitPaused(service)
+            val paused = service.state.value
+            val failure = async(start = CoroutineStart.UNDISPATCHED) {
+                withTimeout(5_000) { service.events.first { it is DebugEvent.Error } }
+            }
+            val job = dialogue.runToCursorWithReply(service) { "" }
+            withTimeout(5_000) { job.join() }
+            val context = RuntimeEnvironment.getApplication()
+            val reason = context.getString(Strings.debug_error_run_to_cursor_missing_id)
+            val message = context.getString(Strings.debug_error_run_to_cursor_failed, reason)
+            assertThat(failure.await()).isEqualTo(DebugEvent.Error(message, sid))
+            assertThat(service.state.value).isSameInstanceAs(paused)
+            coVerify(exactly = 0) { dialogue.debugger.sendCommand(match { it.startsWith("breakpoint delete") }, any()) }
+            coVerify(exactly = 0) { dialogue.debugger.sendCommand("continue", any()) }
+        } finally { service.close() }
+    }
+
+    @Test
+    fun runToCursorIgnoresAResolvedBreakpointFromAnEarlierSession() = runBlocking {
+        assertOldCursorResultIgnored(Result.success("Breakpoint 9: where = main, address = 0x200"))
+    }
+
+    @Test
+    fun runToCursorSetupDisconnectCannotEndANewerSession() = runBlocking {
+        assertOldCursorResultIgnored(Result.failure(IOException("late disconnect")))
+    }
+
+    private suspend fun assertOldCursorResultIgnored(result: Result<String>) {
+        val first = Dialogue()
+        val second = Dialogue()
+        val sessions = ArrayDeque(listOf(first, second))
+        val service = service { sessions.removeFirst().debugger }
+        val release = CompletableDeferred<Unit>()
+        try {
+            service.startSession("/first").getOrThrow()
+            awaitPaused(service)
+            val job = first.runToCursorWithResult(service) {
+                release.await()
+                result
+            }
+            service.stopSession()
+            service.startSession("/second").getOrThrow()
+            awaitPaused(service)
+            val paused = service.state.value
+            release.complete(Unit)
+            withTimeout(5_000) { job.join() }
+            assertThat(service.state.value).isSameInstanceAs(paused)
+            verify(exactly = 0) { second.debugger.close() }
+            coVerify(exactly = 0) { first.debugger.sendCommand("continue", any()) }
+            coVerify(exactly = 0) { second.debugger.sendCommand("continue", any()) }
+            coVerify(exactly = 0) { second.debugger.sendCommand("breakpoint delete 9", any()) }
+        } finally {
+            release.complete(Unit)
             service.close()
         }
     }
@@ -1161,15 +2599,116 @@ class DebugSessionServiceTest {
     }
 
     @Test
-    fun stepOutFallbackTextErrorRestoresOriginalStopAndReportsFailureOnce() = runBlocking {
+    fun stepOutDisconnectDuringFinishEndsTheSession() = runBlocking {
+        assertStepOutDisconnect("finish")
+    }
+
+    @Test
+    fun stepOutDisconnectDuringFallbackContinueEndsTheSession() = runBlocking {
+        assertStepOutDisconnect("continue")
+    }
+
+    @Test
+    fun stepOutCommandTimeoutEndsTheSession() = runBlocking {
+        val timeout = runCatching { withTimeout(0L) { Unit } }.exceptionOrNull()
+        assertStepOutDisconnect("finish", checkNotNull(timeout))
+    }
+
+    private suspend fun assertStepOutDisconnect(failingCommand: String, failure: Throwable = IOException("pipe closed")) {
         val dialogue = Dialogue()
-        coEvery { dialogue.debugger.sendCommand("finish", any()) } returns
-            Result.success("error: could not set return address breakpoint")
-        coEvery { dialogue.debugger.sendCommand("continue", any()) } returns Result.success("error: resume refused")
+        dialogue.enableThreads { "" }
+        val commandJob = CompletableDeferred<Job>()
+        if (failingCommand == "continue") {
+            coEvery { dialogue.debugger.sendCommand("finish", any()) } returns
+                Result.success("error: could not set return address breakpoint")
+        }
+        coEvery { dialogue.debugger.sendCommand(failingCommand, any()) } coAnswers {
+            commandJob.complete(currentCoroutineContext()[Job]!!)
+            // The command may return before the failure flow notifies the service.
+            Result.failure(failure)
+        }
         val service = service { dialogue.debugger }
         try {
-            val id = service.startSession("/main").getOrThrow()
+            service.addWatch("x")
+            val sid = service.startSession("/main").getOrThrow()
+            withTimeout(5_000) { service.watches.first { it.single().result == "1" } }
+            service.stepOut()
+            withTimeout(5_000) { commandJob.await().join() }
+
+            assertThat(service.state.value).isEqualTo(DebugState.Terminated(sid, TerminateReason.ERROR, message = failure.message))
+            assertThat(service.callStack.value).isEmpty()
+            assertThat(service.variables.value).isEmpty()
+            assertThat(service.watches.value).containsExactly(WatchExpression("x"))
+            coVerify(exactly = 1) { dialogue.debugger.sendCommand("thread backtrace", any()) }
+            coVerify(exactly = 1) { dialogue.debugger.sendCommand("frame variable", any()) }
+            coVerify(exactly = 1) { dialogue.debugger.sendCommand("expression -- x", any()) }
+            coVerify(exactly = if (failingCommand == "continue") 1 else 0) { dialogue.debugger.sendCommand("continue", any()) }
+            verify(exactly = 1) { dialogue.debugger.close() }
+        } finally { service.close() }
+    }
+
+    @Test
+    fun stepOutReportsOneDisconnectWhenTheFailureNotificationArrivesFirst() = runBlocking {
+        assertOneDisconnectWhenNotifiedFirst("finish") { it.stepOut() }
+    }
+
+    private suspend fun assertOneDisconnectWhenNotifiedFirst(
+        command: String,
+        execute: (DebugSessionService) -> Unit,
+    ): Unit = coroutineScope {
+        val first = Dialogue()
+        val failures = MutableStateFlow<Throwable?>(null)
+        every { first.debugger.failure } returns failures
+        val sessions = ArrayDeque(listOf(first, Dialogue()))
+        val service = service { sessions.removeFirst().debugger }
+        val commandJob = CompletableDeferred<Job>()
+        val reported = CompletableDeferred<Unit>()
+        coEvery { first.debugger.sendCommand(command, any()) } coAnswers {
+            commandJob.complete(currentCoroutineContext()[Job]!!)
+            val failure = IOException("pipe closed")
+            failures.value = failure
+            reported.await()
+            Result.failure(failure)
+        }
+        try {
+            val sid = service.startSession("/first").getOrThrow()
             awaitPaused(service)
+            val events = async(start = CoroutineStart.UNDISPATCHED) {
+                withTimeout(5_000) {
+                    service.events.takeWhile {
+                        if (it is DebugEvent.Error) reported.complete(Unit)
+                        it !is DebugEvent.SessionStarting
+                    }.toList()
+                }
+            }
+            execute(service)
+            withTimeout(5_000) { commandJob.await().join() }
+            assertThat(service.state.value).isEqualTo(DebugState.Terminated(sid, TerminateReason.ERROR, message = "pipe closed"))
+            service.startSession("/second").getOrThrow()
+            val error = events.await().filterIsInstance<DebugEvent.Error>().single()
+            assertThat(error.sessionId).isEqualTo(sid)
+            assertThat(error.message).contains("pipe closed")
+            coVerify(exactly = 0) { first.debugger.sendCommand("continue", any()) }
+            verify(exactly = 1) { first.debugger.close() }
+        } finally { service.close() }
+    }
+
+    @Test
+    fun stepOutFallbackTextErrorRestoresOriginalStopAndReportsFailureOnce() = runBlocking {
+        val dialogue = Dialogue()
+        val continuing = CompletableDeferred<Job>()
+        coEvery { dialogue.debugger.sendCommand("expression -- f()", any()) } returns Result.success("7")
+        coEvery { dialogue.debugger.sendCommand("finish", any()) } returns
+            Result.success("error: could not set return address breakpoint")
+        coEvery { dialogue.debugger.sendCommand("continue", any()) } coAnswers {
+            continuing.complete(currentCoroutineContext()[Job]!!)
+            Result.success("error: resume refused")
+        }
+        val service = service { dialogue.debugger }
+        try {
+            service.addWatch("f()")
+            val id = service.startSession("/main").getOrThrow()
+            withTimeout(5_000) { service.watches.first { it.single().result == "7" } }
             val before = service.state.value as DebugState.Paused
             val failure = async(start = CoroutineStart.UNDISPATCHED) {
                 withTimeout(5_000) {
@@ -1178,9 +2717,12 @@ class DebugSessionServiceTest {
             }
             service.stepOut()
             assertThat(failure.await().sessionId).isEqualTo(id)
+            withTimeout(5_000) { continuing.await().join() }
             assertThat(service.state.value.isSamePauseAs(before)).isTrue()
+            assertThat(service.watches.value.single().result).isEqualTo("7")
+            coVerify(exactly = 1) { dialogue.debugger.sendCommand("expression -- f()", any()) }
             coVerify(exactly = 1) { dialogue.debugger.sendCommand("continue", any()) }
-            coVerify(timeout = 5_000, exactly = 2) { dialogue.debugger.sendCommand("thread backtrace", any()) }
+            coVerify(exactly = 2) { dialogue.debugger.sendCommand("thread backtrace", any()) }
         } finally { service.close() }
     }
 
@@ -1216,13 +2758,45 @@ class DebugSessionServiceTest {
     }
 
     @Test
+    fun delayedStepOutDisconnectCannotEndANewerRunInTheSameSession() = runBlocking {
+        val dialogue = Dialogue()
+        val service = service { dialogue.debugger }
+        val finishJob = CompletableDeferred<Job>()
+        val release = CompletableDeferred<Unit>()
+        coEvery { dialogue.debugger.sendCommand("finish", any()) } coAnswers {
+            finishJob.complete(currentCoroutineContext()[Job]!!)
+            release.await()
+            Result.failure(IOException("late failure"))
+        }
+        try {
+            service.startSession("/main").getOrThrow()
+            awaitPaused(service)
+            service.stepOut()
+            withTimeout(5_000) {
+                val job = finishJob.await()
+                dialogue.output.emit(LldbDebugger.OutputChunk("Process 42 stopped\n", false))
+                awaitPaused(service)
+                service.stepOver()
+                val nextRun = service.state.first { it is DebugState.Running }
+                release.complete(Unit)
+                job.join()
+                assertThat(service.state.value).isSameInstanceAs(nextRun)
+            }
+            verify(exactly = 0) { dialogue.debugger.close() }
+        } finally {
+            release.complete(Unit)
+            service.close()
+        }
+    }
+
+    @Test
     fun oldStepOutFailureCannotRestoreStateAfterRestart() = runBlocking {
         val first = Dialogue()
         val second = Dialogue()
-        val entered = CompletableDeferred<Unit>()
+        val entered = CompletableDeferred<Job>()
         val result = CompletableDeferred<Result<String>>()
         coEvery { first.debugger.sendCommand("finish", any()) } coAnswers {
-            entered.complete(Unit)
+            entered.complete(currentCoroutineContext()[Job]!!)
             result.await()
         }
         val dialogues = ArrayDeque(listOf(first, second))
@@ -1236,7 +2810,7 @@ class DebugSessionServiceTest {
             val newId = service.startSession("/main").getOrThrow()
             awaitPaused(service)
             result.complete(Result.failure(IOException("old process closed")))
-            delay(100)
+            withTimeout(5_000) { entered.await().join() }
             assertThat((service.state.value as DebugState.Paused).sessionId).isEqualTo(newId)
         } finally {
             result.complete(Result.failure(IOException("test cleanup")))
@@ -1275,8 +2849,8 @@ class DebugSessionServiceTest {
         }
     }
 
-    private fun service(factory: () -> LldbDebugger) = DebugSessionService(
-        RuntimeEnvironment.getApplication(), mockk<PRootEnvironment>(relaxed = true), BreakpointStore(),
+    private fun service(store: BreakpointStore = BreakpointStore(), factory: () -> LldbDebugger) = DebugSessionService(
+        RuntimeEnvironment.getApplication(), mockk<PRootEnvironment>(relaxed = true), store,
         debuggerFactory = { _, _ -> factory() },
     )
 
@@ -1288,6 +2862,75 @@ class DebugSessionServiceTest {
     private class Dialogue {
         val output = MutableSharedFlow<LldbDebugger.OutputChunk>(extraBufferCapacity = 16)
         val debugger = mockk<LldbDebugger>()
+        var activeThread = 1
+            private set
+
+        suspend fun runToCursorWithReply(service: DebugSessionService, reply: suspend () -> String): Job =
+            runToCursorWithResult(service) { Result.success(reply()) }
+
+        suspend fun runToCursorWithResult(service: DebugSessionService, reply: suspend () -> Result<String>): Job {
+            val setting = CompletableDeferred<Job>()
+            val command = temporaryBreakpointCommand("/project/main.cpp", 8)
+            coEvery { debugger.sendCommand(command, any()) } coAnswers {
+                setting.complete(currentCoroutineContext()[Job]!!)
+                reply()
+            }
+            service.runToCursor("/project/main.cpp", 8)
+            return withTimeout(5_000) { setting.await() }
+        }
+
+        suspend fun stopAfterRunToCursor(service: DebugSessionService, delete: suspend () -> Result<String>): Job {
+            val stopping = CompletableDeferred<Job>()
+            coEvery { debugger.sendCommand("breakpoint delete 9", any()) } coAnswers {
+                stopping.complete(currentCoroutineContext()[Job]!!)
+                delete()
+            }
+            val resume = runToCursorWithReply(service) { "Breakpoint 9: where = main, address = 0x200" }
+            withTimeout(5_000) { resume.join() }
+            output.emit(LldbDebugger.OutputChunk("Process 42 stopped\n", false))
+            return withTimeout(5_000) { stopping.await() }
+        }
+
+        /** Fail the automatic sync, then let the test control the retry inside Continue. */
+        suspend fun continueWithPendingBreakpoint(
+            service: DebugSessionService,
+            store: BreakpointStore,
+            reply: suspend () -> Result<String>,
+        ): Job {
+            val command = """breakpoint set --file "/project/main.cpp" --line 5"""
+            coEvery { debugger.sendCommand(command, any()) } returns Result.success("error: invalid source location")
+            store.add("/project/main.cpp", 4)
+            withTimeout(5_000) { service.breakpointSyncPending.first { it } }
+
+            val syncing = CompletableDeferred<Job>()
+            coEvery { debugger.sendCommand(command, any()) } coAnswers {
+                syncing.complete(currentCoroutineContext()[Job]!!)
+                reply()
+            }
+            service.continueExecution()
+            return withTimeout(5_000) { syncing.await() }
+        }
+
+        fun enableThreads(select: suspend (Int) -> String) {
+            coEvery { debugger.sendCommand("thread list", any()) } coAnswers {
+                Result.success(listOf(1, 4, 5).joinToString("\n") { index ->
+                    val marker = if (index == activeThread) "*" else " "
+                    "$marker thread #$index: tid = $index"
+                })
+            }
+            coEvery { debugger.sendCommand(match { it.startsWith("thread select ") }, any()) } coAnswers {
+                val index = firstArg<String>().substringAfterLast(' ').toInt()
+                val reply = select(index)
+                if (reply.isEmpty()) activeThread = index
+                Result.success(reply)
+            }
+            coEvery { debugger.sendCommand("thread backtrace", any()) } coAnswers {
+                Result.success("* thread #$activeThread\n  * frame #0: 0x10 app`work at /main.c:$activeThread:3\n")
+            }
+            coEvery { debugger.sendCommand("frame variable", any()) } coAnswers { Result.success("(int) x = $activeThread") }
+            coEvery { debugger.sendCommand("expression -- x", any()) } coAnswers { Result.success(activeThread.toString()) }
+        }
+
         init {
             every { debugger.output } returns output
             every { debugger.failure } returns MutableStateFlow(null)

@@ -23,14 +23,18 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Before
@@ -62,6 +66,8 @@ class DebugViewModelTest {
         events = MutableSharedFlow(extraBufferCapacity = 16)
         service = mockk(relaxed = true)
         every { service.state } returns state
+        var selectionId = 0L
+        every { service.requestVariables(any(), any()) } answers { ++selectionId }
         every { service.events } returns events
         every { service.refreshStatus } returns MutableStateFlow(DebugRefreshStatus.IDLE)
         every { service.pauseRequestTimedOut } returns MutableStateFlow(false)
@@ -106,6 +112,95 @@ class DebugViewModelTest {
         assertThat(viewModel.consoleText()).contains("> answer")
         assertThat(viewModel.consoleText()).contains("→ (int) 42")
         coVerify(exactly = 1) { service.evaluate("answer", any()) }
+    }
+
+    @Test
+    fun sourceNavigationRequiresTheConfirmedFrameEvenOnTheSameThread() {
+        val viewModel = createViewModel()
+        val top = startPaused("frames", stopId = 7)
+        val caller = top.copy(frameId = 1)
+
+        assertThat(viewModel.isCurrentPause(caller)).isFalse()
+        state.value = caller
+        assertThat(viewModel.isCurrentPause(caller)).isTrue()
+        assertThat(viewModel.isCurrentPause(top)).isFalse()
+    }
+
+    @Test
+    fun navigationWaitsForFrameConfirmationAndSurvivesASelectionRetry() = runTest(mainDispatcher) {
+        val status = MutableStateFlow(DebugRefreshStatus.REFRESHING)
+        every { service.refreshStatus } returns status
+        val viewModel = createViewModel()
+        val top = startPaused("retry", stopId = 7)
+        val caller = top.copy(frameId = 1)
+        val navigation = async { viewModel.selectFrameForNavigation(caller) }
+        runCurrent()
+        verify(exactly = 1) { service.requestVariables(1, caller) }
+        assertThat(navigation.isCompleted).isFalse()
+
+        status.value = DebugRefreshStatus.FAILED
+        state.value = top.copy(stopDetail = "refreshed")
+        runCurrent()
+        assertThat(navigation.isCompleted).isFalse()
+
+        viewModel.retryPausedRefresh()
+        status.value = DebugRefreshStatus.REFRESHING
+        state.value = caller.copy(frameSelectionId = 1)
+        assertThat(navigation.await()).isTrue()
+        verify(exactly = 1) { service.retryPausedRefresh() }
+        verify(exactly = 1) { service.requestVariables(1, caller) }
+    }
+
+    @Test
+    fun navigationAbandonsAnotherThreadAndRejectsStaleClicks() = runTest(mainDispatcher) {
+        val viewModel = createViewModel()
+        val caller = startPaused("threads", stopId = 8).copy(frameId = 1)
+        val navigation = async { viewModel.selectFrameForNavigation(caller) }
+        runCurrent()
+        state.value = caller.copy(threadId = 2)
+        assertThat(navigation.await()).isFalse()
+        assertThat(viewModel.selectFrameForNavigation(caller)).isFalse()
+        verify(exactly = 1) { service.requestVariables(1, caller) }
+    }
+
+    @Test
+    fun returningToTheTopFrameWaitsForTheLastClickEvenWhenTheFrameNumberMatches() = runTest(mainDispatcher) {
+        val viewModel = createViewModel()
+        val top = startPaused("rapid", stopId = 9)
+        val pending = async { viewModel.selectFrameForNavigation(top.copy(frameId = 1)) }
+        runCurrent()
+        pending.cancel()
+        val back = async { viewModel.selectFrameForNavigation(top) }
+        runCurrent()
+        assertThat(pending.isCancelled).isTrue()
+        assertThat(back.isCompleted).isFalse()
+        state.value = top.copy(frameId = 1, frameSelectionId = 1)
+        runCurrent()
+        assertThat(back.isCompleted).isFalse()
+        state.value = top.copy(frameSelectionId = 2)
+        assertThat(back.await()).isTrue()
+    }
+
+    @Test
+    fun newerConfirmationForSameFrameCannotCompleteAnOlderNavigation() = runTest(mainDispatcher) {
+        val viewModel = createViewModel()
+        val caller = startPaused("superseded", stopId = 9).copy(frameId = 1)
+        val navigation = async { viewModel.selectFrameForNavigation(caller) }
+        runCurrent()
+        state.value = caller.copy(frameSelectionId = 2)
+        assertThat(navigation.await()).isFalse()
+    }
+
+    @Test
+    fun resumingAbandonsPendingFrameNavigation() = runTest(mainDispatcher) {
+        val viewModel = createViewModel()
+        val caller = startPaused("resume", stopId = 10).copy(frameId = 1)
+        val navigation = async { viewModel.selectFrameForNavigation(caller) }
+        runCurrent()
+        state.value = DebugState.Running(caller.sessionId)
+        assertThat(navigation.await()).isFalse()
+        state.value = caller.copy(stopId = 11)
+        assertThat(viewModel.isCurrentPause(caller)).isFalse()
     }
 
     @Test

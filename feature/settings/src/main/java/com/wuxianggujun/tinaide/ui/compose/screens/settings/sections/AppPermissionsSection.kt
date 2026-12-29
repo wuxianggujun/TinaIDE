@@ -68,7 +68,10 @@ private fun StoragePermissionItem(storageManager: StorageManager) {
     val granted = status == PermissionStatus.GRANTED
     val allFilesAccess = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
     var showDenied by rememberSaveable { mutableStateOf(false) }
-    val requester = rememberStoragePermissionRequester(storageManager) { allowed ->
+    val showSettingsUnavailable = {
+        Toast.makeText(context, Strings.app_permission_settings_unavailable, Toast.LENGTH_LONG).show()
+    }
+    val requester = rememberStoragePermissionRequester(storageManager, onSettingsUnavailable = showSettingsUnavailable) { allowed ->
         // On Android 11+ the user has just returned from the special access screen.
         if (!allowed && allFilesAccess) {
             Toast.makeText(context, Strings.public_projects_access_denied, Toast.LENGTH_LONG).show()
@@ -87,8 +90,12 @@ private fun StoragePermissionItem(storageManager: StorageManager) {
         ),
         value = permissionStatusText(granted),
         onClick = {
-            if (granted) openPermissionSettings(context, storageManager.createPermissionRequestIntent())
-            else requester.request()
+            when {
+                !granted -> requester.request()
+                !allFilesAccess -> openPermissionSettings(context)
+                !requester.openSettingsForManagement() -> showSettingsUnavailable()
+                else -> Unit
+            }
         },
     )
     if (showDenied) PermissionDeniedDialog(title) { showDenied = false }
@@ -149,9 +156,9 @@ internal fun hasRuntimePermission(context: Context, permission: String): Boolean
 internal fun appPermissionSettingsIntent(context: Context): Intent =
     Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
 
-private fun openPermissionSettings(context: Context, intent: Intent? = null) {
+private fun openPermissionSettings(context: Context) {
     try {
-        context.startActivity(intent ?: appPermissionSettingsIntent(context))
+        context.startActivity(appPermissionSettingsIntent(context))
     } catch (error: ActivityNotFoundException) {
         reportSettingsFailure(context, error)
     } catch (error: SecurityException) {

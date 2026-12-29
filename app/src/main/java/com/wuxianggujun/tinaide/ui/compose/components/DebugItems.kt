@@ -145,11 +145,13 @@ private fun ArrayPageButtons(page: DebugArrayPage, onPage: ((Int) -> Unit)?, onG
 internal fun StackFrameItem(
     frame: StackFrame,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isSelected: Boolean? = null,
 ) {
     DebugListItemCard(
         onClick = onClick,
-        modifier = modifier
+        modifier = if (isSelected != null) modifier.semantics { selected = isSelected } else modifier,
+        selected = isSelected == true,
     ) {
         Column(
             modifier = Modifier.fillMaxWidth(),

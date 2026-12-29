@@ -25,7 +25,16 @@ def prepare_shell_commands(source: Path) -> None:
     content = r'''#pragma once
 #include <string>
 #if defined(__ANDROID__)
+#  include <android/api-level.h>
 #  include <fstream>
+
+inline bool cmAndroidUseSystemLinker()
+{
+  // Keep the same runtime threshold as NativeExecutableRunner. On Android 9
+  // some vendor linkers print their help and return 0 without running the ELF.
+  static bool const available = android_get_device_api_level() >= 29;
+  return available;
+}
 #endif
 
 inline std::string cmAndroidShellCommand(std::string const& program,
@@ -41,7 +50,10 @@ inline std::string cmAndroidShellCommand(std::string const& program,
     executable.read(signature, sizeof(signature));
     if (executable.gcount() >= 4 && signature[0] == '\x7f' &&
         signature[1] == 'E' && signature[2] == 'L' && signature[3] == 'F') {
-      return "/system/bin/linker64 " + command;
+      if (cmAndroidUseSystemLinker()) {
+        return "/system/bin/linker64 " + command;
+      }
+      return command;
     }
     if (executable.gcount() >= 16 &&
         std::string(signature, 16) == "#!/system/bin/sh") {
@@ -192,14 +204,15 @@ def prepare_sources(source: Path, patch_exec: bool = True) -> None:
         prepare_shell_commands(source)
         chain = source / "Source/cmUVProcessChain.cxx"
         replace_once(chain, '#include "cmUVProcessChain.h"',
-                     '#include "cmUVProcessChain.h"\n#if defined(__ANDROID__)\n#  include <fstream>\n#endif')
+                     '#include "cmUVProcessChain.h"\n#include "cmAndroidCommand.h"')
         replace_once(chain, '''  if (!arguments.empty()) {
     this->Processes.emplace_back();''', '''  if (!arguments.empty()) {
 #if defined(__ANDROID__)
     // Cover all process-chain users, including execute_process(), try_compile()
     // and recursive cmake -E commands. Shell scripts keep their interpreters.
     auto const& program = arguments.front();
-    if (!program.empty() && program.front() == '/' &&
+    if (cmAndroidUseSystemLinker() && !program.empty() &&
+        program.front() == '/' &&
         program.compare(0, 8, "/system/") != 0 &&
         program.compare(0, 6, "/apex/") != 0 &&
         program.compare(0, 8, "/vendor/") != 0) {

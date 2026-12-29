@@ -7,6 +7,7 @@ import com.wuxianggujun.tinaide.storage.ProjectPaths
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.time.LocalDateTime
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
@@ -213,6 +214,30 @@ class PRootManagerTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun logsStartedInTheSameSecondKeepSessionOutputSeparate() {
+        val now = LocalDateTime.of(2026, 12, 27, 12, 0)
+        val first = requireNotNull(PRootSessionLogger.create(context, now = now))
+        first.use { logger ->
+            logger.writeStdout("first command output")
+            logger.writeStderr("first command warning")
+        }
+        val second = requireNotNull(PRootSessionLogger.create(context, now = now))
+        second.use { logger ->
+            logger.writeStdout("second command output")
+            logger.writeStderr("second command warning")
+        }
+
+        assertThat(first.sessionFile).isNotEqualTo(second.sessionFile)
+        assertThat(first.sessionFile.readText()).contains("first command output")
+        assertThat(first.sessionFile.readText()).doesNotContain("second command")
+        assertThat(second.sessionFile.readText()).contains("second command output")
+        assertThat(second.sessionFile.readText()).doesNotContain("first command")
+        assertThat(second.errorFile).isEqualTo(first.errorFile)
+        assertThat(first.errorFile.readText()).contains("first command warning")
+        assertThat(first.errorFile.readText()).contains("second command warning")
     }
 
     @Test

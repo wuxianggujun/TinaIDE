@@ -24,6 +24,8 @@ At 600 dp or wider, choose **Settings → Appearance → Tablet sidebar position
 - Show LLDB output in the debugging console
 - Display and toggle breakpoints
 
+If **Step out** cannot set a breakpoint at the return address, TinaIDE tells you and tries to continue execution. If LLDB rejects the continue command, the program stays paused and your watch results remain visible.
+
 A command timeout or unexpected stdout closure ends the session. Start debugging again to create a fresh session. Stop interrupts pending commands. Native pause sends SIGINT to the current target; manual pause is unavailable for PRoot targets.
 
 ## Breakpoints, frames and watches
@@ -31,6 +33,17 @@ A command timeout or unexpected stdout closure ends the session. Start debugging
 In normal editing mode, open **Breakpoints** from the bottom panel's overflow menu. Debug mode also has a dedicated Breakpoints page. Tap a row to open its source, use the checkbox to enable or disable it, and use the pencil to set a condition such as `i == 5` or skip the first three hits by setting the ignore count to 3. Editing that breakpoint resets its count.
 
 Breakpoints follow inserted and deleted source lines; breakpoints on deleted middle lines are removed. **Remember breakpoints between project sessions** is enabled by default and saves locations, enabled states, conditions, and ignore counts per project. Turning it off clears persisted breakpoints for that project and keeps them only in the current workspace. Watches are not persisted. Changes made while running show a pending-sync message and apply when the target pauses. Native debugging offers **Pause and apply**; with PRoot, wait for the program to pause or hit a breakpoint. A pending breakpoint may have no matching executable line yet.
+
+Before you continue, run to the cursor, or step, TinaIDE syncs your breakpoints. If LLDB rejects an edit, the program stays paused and your watch results remain visible. Fix or disable the affected breakpoint under **Breakpoints**, then tap **Continue**. If a thread switch previously failed, **Retry** still targets the thread you selected.
+
+If LLDB disconnects or times out while syncing breakpoints or refreshing hit counts, the session ends and TinaIDE clears the old variables and watch results. Restart debugging in the same project to sync your existing breakpoints automatically. TinaIDE evaluates your watches again when the program pauses.
+
+If LLDB rejects a change to a C++ exception breakpoint or a write watchpoint, the program stays paused and you can try again. A disconnect or command timeout ends the session. Restart debugging to set these breakpoints again as needed.
+
+**Run to cursor** waits for LLDB to confirm a one-shot breakpoint. TinaIDE removes the temporary breakpoint at the next stop or if LLDB rejects the continue command.
+
+- If the line has no executable code or LLDB rejects the continue command, the program stays paused and your watch results remain visible. Move the cursor to an executable statement and try again. Tap **Retry** to repeat a failed thread or frame selection.
+- If LLDB disconnects or times out while setting the temporary breakpoint, continuing execution, or removing the breakpoint, the session ends. TinaIDE keeps your watch expressions. Restart debugging in the same project and pause to see fresh results.
 
 While paused, select a frame under **Call stack** to inspect its source and variables. Tap the pause location to return to the current execution line.
 

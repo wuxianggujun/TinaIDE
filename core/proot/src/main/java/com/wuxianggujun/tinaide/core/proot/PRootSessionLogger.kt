@@ -6,8 +6,8 @@ import java.io.BufferedWriter
 import java.io.File
 import java.io.FileOutputStream
 import java.io.OutputStreamWriter
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import timber.log.Timber
 
@@ -23,21 +23,21 @@ internal class PRootSessionLogger private constructor(
         private const val MAX_RETAIN_DAYS = 7
         private const val MAX_SESSION_LOG_FILES = 200
 
-        private val sessionFileTimestampFormat = SimpleDateFormat("yyyy-MM-dd_HHmmss", Locale.US)
-        private val errorFileDateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        private val sessionFileTimestampFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd_HHmmss", Locale.US)
+        private val logTimestampFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS", Locale.US)
 
         fun create(
             context: Context,
             prefix: String = "session",
+            now: LocalDateTime = LocalDateTime.now(),
         ): PRootSessionLogger? = try {
             val logDir = ProjectPaths.ensureDir(ProjectPaths.getPRootLogsRoot(context))
             cleanupOldLogs(logDir)
 
-            val now = Date()
-            val sessionName = "${prefix}_${sessionFileTimestampFormat.format(now)}.log"
-            val errorName = "error_${errorFileDateFormat.format(now)}.log"
+            val sessionNamePrefix = "${prefix}_${now.format(sessionFileTimestampFormat)}_"
+            val errorName = "error_${now.toLocalDate()}.log"
 
-            val sessionFile = File(logDir, sessionName)
+            val sessionFile = File.createTempFile(sessionNamePrefix, ".log", logDir)
             val errorFile = File(logDir, errorName)
 
             val writer = BufferedWriter(
@@ -78,7 +78,6 @@ internal class PRootSessionLogger private constructor(
     }
 
     private val lock = Any()
-    private val timestampFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US)
 
     fun logDir(): File = sessionFile.parentFile ?: File(".")
 
@@ -107,7 +106,7 @@ internal class PRootSessionLogger private constructor(
 
     private fun write(tag: String, message: String, alsoToErrorFile: Boolean = false) {
         val safeMessage = message.replace("\r", "\\r").replace("\n", "\\n")
-        val ts = timestampFormat.format(Date())
+        val ts = LocalDateTime.now().format(logTimestampFormat)
         val line = "[$ts] [$tag] $safeMessage"
 
         synchronized(lock) {

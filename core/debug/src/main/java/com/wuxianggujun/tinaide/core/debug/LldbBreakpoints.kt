@@ -36,42 +36,51 @@ internal class LldbBreakpoints(private val mapFile: (String) -> String = { it })
 
     fun temporaryCommand(file: String, line: Int): String = temporaryBreakpointCommand(mapFile(file), line)
 
-    suspend fun sync(store: BreakpointStore, command: suspend (String) -> String) {
+    /** Stop the batch on a null reply. Only a live session can retry a rejected edit. */
+    suspend fun sync(store: BreakpointStore, command: suspend (String) -> String?): Boolean {
         // Reconcile leftover LLDB entries once. Later edits must preserve hit counters.
         if (!initialized) {
-            val ids = command("breakpoint list").lineSequence().mapNotNull {
+            val listing = command("breakpoint list") ?: return false
+            val ids = listing.lineSequence().mapNotNull {
                 listedId.find(it)?.groupValues?.get(1)?.toLongOrNull()
             }.distinct()
             for (id in ids) {
-                val result = command("breakpoint delete $id")
+                val result = command("breakpoint delete $id") ?: return false
                 check(!result.contains("error:", ignoreCase = true)) { result.trim() }
             }
             initialized = true
         }
-        val enabled = store.getEnabled().map { it.configuration() }.toSet()
-        for (point in installed.keys - enabled) {
-            val output = command("breakpoint delete ${installed.getValue(point)}")
-            if (!output.contains("error:", ignoreCase = true)) installed.remove(point)
-            else error(output.trim())
-        }
-        for (point in enabled - installed.keys) {
-            // Store and reconcile by editor identity, only translate at the LLDB boundary.
-            val output = command(point.copy(file = mapFile(point.file)).setCommand())
-            val id = parseCreatedBreakpointId(output)
-                ?: error(output.trim().ifBlank { "LLDB did not return a breakpoint id" })
-            installed[point] = id
-            store.updateRuntime(point, verified = isBreakpointResolved(output), hitCount = 0)
+        // LLDB may take long enough for the user to edit more breakpoints before Continue.
+        // Recheck the configuration after each batch, ignoring verification and hit counts.
+        while (true) {
+            val enabled = store.getEnabled().map { it.configuration() }.toSet()
+            if (installed.keys == enabled) return true
+            for (point in installed.keys - enabled) {
+                val output = command("breakpoint delete ${installed.getValue(point)}") ?: return false
+                if (!output.contains("error:", ignoreCase = true)) installed.remove(point)
+                else error(output.trim())
+            }
+            for (point in enabled - installed.keys) {
+                // Store and reconcile by editor identity, only translate at the LLDB boundary.
+                val output = command(point.copy(file = mapFile(point.file)).setCommand()) ?: return false
+                val id = parseCreatedBreakpointId(output)
+                    ?: error(output.trim().ifBlank { "LLDB did not return a breakpoint id" })
+                installed[point] = id
+                store.updateRuntime(point, verified = isBreakpointResolved(output), hitCount = 0)
+            }
         }
     }
 
-    suspend fun refreshCounts(store: BreakpointStore, command: suspend (String) -> String) {
-        if (installed.isEmpty()) return
+    suspend fun refreshCounts(store: BreakpointStore, command: suspend (String) -> String?): Boolean {
+        if (installed.isEmpty()) return true
         val byId = installed.entries.associate { it.value to it.key }
-        command("breakpoint list").lineSequence().forEach { line ->
+        val listing = command("breakpoint list") ?: return false
+        listing.lineSequence().forEach { line ->
             val id = listedId.find(line)?.groupValues?.get(1)?.toLongOrNull() ?: return@forEach
             val point = byId[id] ?: return@forEach
             val count = hits.find(line)?.groupValues?.get(1)?.toIntOrNull() ?: return@forEach
             store.updateRuntime(point, verified = !unresolved.containsMatchIn(line), hitCount = count)
         }
+        return true
     }
 }

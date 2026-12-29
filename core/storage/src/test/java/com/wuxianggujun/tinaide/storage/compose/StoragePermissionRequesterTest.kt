@@ -61,6 +61,27 @@ class StoragePermissionRequesterTest {
     }
 
     @Test
+    fun managementUsesTheSameSettingsFallbackWithoutReportingARequestResult() {
+        val managementActions = mutableListOf<String?>()
+        val requester = StoragePermissionRequester(
+            storageManager = StorageManager(RuntimeEnvironment.getApplication()),
+            launchSettings = { error("Do not start a permission request") },
+            launchRuntime = { error("Do not start a runtime permission request") },
+            onResult = { error("Do not report a permission request result") },
+            launchManagementSettings = {
+                managementActions += it.action
+                if (it.action == Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION) throw SecurityException()
+            },
+        )
+
+        assertThat(requester.openSettingsForManagement()).isTrue()
+        assertThat(managementActions).containsExactly(
+            Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+            Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION,
+        ).inOrder()
+    }
+
+    @Test
     fun bothSettingsScreensBlockedReportsDenialOnce() {
         val results = mutableListOf<Boolean>()
         var attempts = 0

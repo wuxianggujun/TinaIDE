@@ -27,7 +27,7 @@ ensure_log_paths() {
     LOG_DIR="$base_dir"
     mkdir -p "$LOG_DIR" 2>/dev/null || true
 
-    SESSION_LOG_FILE="${PROOT_SESSION_LOG_FILE:-$LOG_DIR/session_$(date '+%Y-%m-%d_%H%M%S').log}"
+    SESSION_LOG_FILE="${PROOT_SESSION_LOG_FILE:-$LOG_DIR/session_$(date '+%Y-%m-%d_%H%M%S')_$$.log}"
     ERROR_LOG_FILE="${PROOT_ERROR_LOG_FILE:-$LOG_DIR/error_$(date '+%Y-%m-%d').log}"
 
     # 确保文件存在，避免部分系统上 append 重定向失败

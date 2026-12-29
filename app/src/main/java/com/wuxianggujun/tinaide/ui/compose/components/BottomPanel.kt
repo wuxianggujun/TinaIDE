@@ -142,25 +142,23 @@ fun BottomPanel(
     val pause by debugViewModel.pause.collectAsStateWithLifecycle()
     val executionSource by debugViewModel.executionSource.collectAsStateWithLifecycle()
     var navigation by remember { mutableStateOf<Job?>(null) }
-    var inspectedPause by remember { mutableStateOf<DebugState.Paused?>(null) }
+    var inspectingFrame by remember(pause?.sessionId, pause?.stopId, pause?.threadId) { mutableStateOf(false) }
     LaunchedEffect(pause, executionSource) {
         val stopped = pause ?: return@LaunchedEffect
         val source = executionSource ?: return@LaunchedEffect
-        val inspected = inspectedPause
-        if (debugViewModel.isCurrentPause(stopped) &&
-            (inspected == null || !inspected.hasSameThreadAs(stopped))
-        ) {
+        if (!inspectingFrame && stopped.frameId == 0 && debugViewModel.isCurrentPause(stopped)) {
             editorContainerState.openFileAndGoToPosition(source.file, source.line, source.column)
         }
     }
 
-    fun navigateToSource(location: SourceLocation, stopped: DebugState.Paused? = null) {
+    fun navigateToSource(location: SourceLocation, targetFrame: DebugState.Paused? = null) {
         val root = editorContainerState.getEditorProjectRootPathOrNull()
         navigation?.cancel()
         navigation = scope.launch {
+            if (targetFrame != null && !debugViewModel.selectFrameForNavigation(targetFrame)) return@launch
             val source = resolveEditorSource(context, root, location)
             if (root != editorContainerState.getEditorProjectRootPathOrNull() ||
-                (stopped != null && !debugViewModel.isCurrentPause(stopped))
+                (targetFrame != null && !debugViewModel.isCurrentPause(targetFrame))
             ) return@launch
             if (source == null || !editorContainerState.openFileAndGoToPosition(source.file, source.line, source.column)) {
                 Toast.makeText(context, Strings.debug_source_unavailable, Toast.LENGTH_SHORT).show()
@@ -289,6 +287,7 @@ fun BottomPanel(
                     Column(modifier = Modifier.fillMaxSize()) {
                         // 调试模式：全屏接管，显示水平标签页布局
                         if (isActive) {
+                            val selectingThreadId by debugViewModel.selectingThreadId.collectAsStateWithLifecycle()
                             DebugContentWithHorizontalTabs(
                                 debugStatus = debugStatus,
                                 breakpoints = breakpoints,
@@ -320,12 +319,18 @@ fun BottomPanel(
                                 onPauseForBreakpointSync = debugViewModel::pauseAndSyncBreakpoints,
                                 onVariableClick = { selectedVariableForDetail = it },
                                 onArrayPage = debugViewModel::requestArrayPage,
-                                onSelectThread = debugViewModel::selectThread,
+                                selectingThreadId = selectingThreadId,
+                                onSelectThread = { index ->
+                                    navigation?.cancel()
+                                    debugViewModel.selectThread(index)
+                                },
                                 onStackFrameClick = { frame ->
-                                    pause?.let { stopped ->
-                                        inspectedPause = stopped
-                                        debugViewModel.requestVariables(frame.id)
-                                        navigateToSource(SourceLocation(frame.file, frame.line, frame.column), stopped)
+                                    pause?.takeIf { selectingThreadId == null }?.let { stopped ->
+                                        inspectingFrame = true
+                                        navigateToSource(
+                                            SourceLocation(frame.file, frame.line, frame.column),
+                                            stopped.copy(frameId = frame.id),
+                                        )
                                     }
                                 },
                                 pauseRequestTimedOut = pauseRequestTimedOut,

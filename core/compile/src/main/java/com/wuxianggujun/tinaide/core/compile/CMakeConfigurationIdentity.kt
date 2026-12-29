@@ -47,7 +47,7 @@ data class CMakeConfigurationIdentity(
          * 强制旧构建目录重新 configure 并刷新缓存。
          */
         const val CMAKE_LINK_POLICY_VERSION_KEY = "TINA_LINK_POLICY_VERSION"
-        const val LINK_POLICY_VERSION = "3"
+        const val LINK_POLICY_VERSION = "4"
         const val CMAKE_RUN_MODE_KEY = "TINA_RUN_MODE"
         const val CMAKE_COMPILER_TYPE_KEY = "TINA_COMPILER_TYPE"
         const val CMAKE_TOOLCHAIN_ID_KEY = "TINA_TOOLCHAIN_ID"

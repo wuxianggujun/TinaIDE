@@ -4,6 +4,45 @@ import com.google.common.truth.Truth.assertThat
 import org.junit.Test
 
 class LldbInspectionTest {
+    @Test fun repeatedFramesKeepTheFirstLocationAndDistinctRecursiveCalls() {
+        val frames = parseBacktrace(
+            "* frame #0: 0x10 recurse at main.cpp:7:3\r\n" +
+                "  frame #0: 0x10 recurse\r\n" +
+                "  frame #2: 0x10 recurse at main.cpp:7:3\r\n" +
+                "  frame #2: 0x10 recurse at main.cpp:7:3\r\n",
+        )
+        assertThat(frames.map { it.id }).containsExactly(0, 2).inOrder()
+        assertThat(frames.first().sourceLocation()).isEqualTo(SourceLocation("main.cpp", 7, 3, "recurse", 0x10))
+    }
+
+    @Test fun emptySelectedThreadDoesNotBorrowAnotherThreadsFrames() {
+        val frames = parseBacktrace(
+            "  thread #1: main\n  frame #0: 0x10 main at main.cpp:7\n" +
+                "* thread #3: worker\n" +
+                "  thread #4: other\n  frame #1: 0x20 other at other.cpp:9\n",
+        )
+        assertThat(frames).isEmpty()
+    }
+
+    @Test fun selectedHeaderTakesPriorityOverFallbackThreadAndSourceText() {
+        val output = "  thread #1, stop reason = signal SIGINT\n  frame #0: 0x10 main\n" +
+            "  thread #2, stop reason = signal SIGSEGV\n  frame #0: 0x12 previous\n" +
+            "* thread #2: worker\n  frame #0: 0x20 worker\n  7  // stop reason = signal SIGBUS\n"
+        assertThat(parseBacktrace(output, fallbackThread = 1).single().name).isEqualTo("worker")
+        val fallback = LldbStop(PauseReason.STEP, null, 1)
+        assertThat(parseLldbStop(output, null, fallback)).isEqualTo(fallback.copy(thread = 2))
+    }
+
+    @Test fun unmarkedThreadsWaitForSelectionWhenTheStackIsAmbiguous() {
+        val first = "  thread #1, stop reason = signal SIGBUS\n    frame #0: 0x10 main\n"
+        val mixed = first + "  thread #2: worker\n    frame #0: 0x20 worker\n"
+        val unknown = LldbStop(PauseReason.ENTRY, null, 0)
+        assertThat(parseBacktrace(first).single().name).isEqualTo("main")
+        assertThat(parseBacktrace(mixed)).isEmpty()
+        assertThat(parseLldbStop(mixed, null, unknown)).isEqualTo(unknown)
+        assertThat(parseBacktrace(mixed, fallbackThread = 2).single().name).isEqualTo("worker")
+    }
+
     @Test fun pagesUseOnlyVerifiedFixedArrayPathsAndPreserveMemberExpressions() {
         val preview = "(Point[5]) points = {\n  [0] = {\n x = 2\n }\n  [1] = {\n x = 3\n }\n ...\n}"
         val array = parseVariables(preview).single()
