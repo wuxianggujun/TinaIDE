@@ -12,6 +12,7 @@ internal object VcpkgCMakeIntegration {
     private val nativeToolchainKeys = setOf(
         "CMAKE_SYSTEM_VERSION", "ANDROID_ABI", "CMAKE_SYSROOT", "CMAKE_AR", "CMAKE_RANLIB",
         "CMAKE_EXE_LINKER_FLAGS", "CMAKE_SHARED_LINKER_FLAGS", "CMAKE_SIZEOF_VOID_P", "CMAKE_TRY_COMPILE_TARGET_TYPE",
+        "CMAKE_HAVE_LIBC_PTHREAD",
     ) + listOf("C", "CXX", "ASM").flatMap { language ->
         listOf("COMPILER", "COMPILER_ARG1", "COMPILER_TARGET", "FLAGS", "ABI_COMPILED", "COMPILER_WORKS",
             "COMPILER_ABI", "BYTE_ORDER", "SIZEOF_DATA_PTR", "LIBRARY_ARCHITECTURE").map { "CMAKE_${language}_$it" }

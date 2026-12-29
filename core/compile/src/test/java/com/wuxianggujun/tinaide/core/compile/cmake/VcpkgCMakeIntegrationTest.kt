@@ -75,7 +75,7 @@ class VcpkgCMakeIntegrationTest {
         val plan = checkNotNull(VcpkgCMakeIntegration.prepare(
             project, build, config.applyTo(emptyList()), "arm64-v8a",
             listOf("-DCMAKE_C_COMPILER=/system/bin/sh", "-DCMAKE_C_COMPILER_ARG1=/private/tool chain/clang", "-DCMAKE_SYSTEM_VERSION=28",
-                "-DCMAKE_MAKE_PROGRAM=/project/make", "-DCMAKE_PREFIX_PATH=/other/registry"),
+                "-DCMAKE_HAVE_LIBC_PTHREAD=TRUE", "-DCMAKE_MAKE_PROGRAM=/project/make", "-DCMAKE_PREFIX_PATH=/other/registry"),
             managedInstallationRoot = installed,
             runtimeRoot = root,
         ))
@@ -88,6 +88,7 @@ class VcpkgCMakeIntegrationTest {
         val nativeToolchain = toolchain(plan)
         assertThat(nativeToolchain.readText())
             .contains("set(CMAKE_C_COMPILER_ARG1 [[/private/tool chain/clang]] CACHE STRING \"\" FORCE)")
+        assertThat(nativeToolchain.readText()).contains("set(CMAKE_HAVE_LIBC_PTHREAD [[TRUE]] CACHE STRING \"\" FORCE)")
         assertThat(nativeToolchain.readText()).doesNotContain("CMAKE_MAKE_PROGRAM")
         assertThat(nativeToolchain.readText()).doesNotContain("CMAKE_PREFIX_PATH")
         val triplet = File(nativeToolchain.parentFile, "arm64-tina-android.cmake").readText(Charsets.UTF_8)

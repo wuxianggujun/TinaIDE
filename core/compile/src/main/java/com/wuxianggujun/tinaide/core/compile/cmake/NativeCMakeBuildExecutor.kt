@@ -20,6 +20,7 @@ import com.wuxianggujun.tinaide.core.compile.NativeSysrootPreparer
 import com.wuxianggujun.tinaide.core.compile.toolchain.ToolchainLinker64ShimManager
 import com.wuxianggujun.tinaide.core.i18n.Strings
 import com.wuxianggujun.tinaide.core.i18n.str
+import com.wuxianggujun.tinaide.core.i18n.strOr
 import com.wuxianggujun.tinaide.core.ndk.AndroidNativeToolchainManager
 import com.wuxianggujun.tinaide.core.ndk.AndroidSysrootManager
 import com.wuxianggujun.tinaide.core.packages.InstalledPackagePathResolver
@@ -277,13 +278,19 @@ class NativeCMakeBuildExecutor(
         }
 
         internal fun buildAndroidCompilerCacheHints(
-            arch: AndroidSysrootManager.Companion.Arch
+            arch: AndroidSysrootManager.Companion.Arch,
+            preferLinker64: Boolean,
         ): Map<String, String> {
+            // Bionic 在 libc 提供线程函数，但缺少 FindThreads 探测用的 pthread_cancel。
+            // STATIC_LIBRARY 探测不会实际链接，回退检查会把不存在的 -lpthreads 判为可用。
+            val threadHints = mapOf("CMAKE_HAVE_LIBC_PTHREAD" to "TRUE")
+            if (!preferLinker64) return threadHints
+
             val sizeofDataPtr = when (arch) {
                 AndroidSysrootManager.Companion.Arch.ARM64,
                 AndroidSysrootManager.Companion.Arch.X86_64 -> "8"
             }
-            return linkedMapOf(
+            return threadHints + mapOf(
                 "CMAKE_C_ABI_COMPILED" to "TRUE",
                 "CMAKE_CXX_ABI_COMPILED" to "TRUE",
                 "CMAKE_C_COMPILER_WORKS" to "TRUE",
@@ -612,6 +619,23 @@ class NativeCMakeBuildExecutor(
                 "permission denied"
             ).any { it in text }
             return hasNinjaFailure && hasShimCompiler && !hasConcreteCompilerDiagnostic
+        }
+
+        internal fun reportsLinkerHelperInsteadOfRunningTool(output: String): Boolean =
+            output.lineSequence().any { line ->
+                val text = line.trim()
+                text.startsWith("This is /") &&
+                    text.endsWith("/linker64, the helper program for dynamic executables.")
+            }
+
+        internal fun needsFreshConfigure(
+            cacheLines: Sequence<String>,
+            toolFingerprint: String,
+        ): Boolean = cacheLines.any { line ->
+            val key = line.substringBefore(':')
+            val value = line.substringAfter('=', "")
+            (key == "TINA_VCPKG_INTEGRATION" && value == "ON") ||
+                (key == CMakeConfigurationIdentity.CMAKE_TOOL_FINGERPRINT_KEY && value != toolFingerprint)
         }
 
         private fun putPathIfNotBlank(
@@ -999,11 +1023,7 @@ class NativeCMakeBuildExecutor(
             compilerType = options.compilerType,
             preferLinker64 = preferLinker64
         ).joinToString(" ")
-        val compilerCacheHints = if (preferLinker64) {
-            buildAndroidCompilerCacheHints(arch)
-        } else {
-            emptyMap()
-        }
+        val compilerCacheHints = buildAndroidCompilerCacheHints(arch, preferLinker64)
         val linker64 = AndroidSystemLinker.resolve64BitPreferred()
         val cmakeCCompiler = resolveCMakeCompilerCommand(
             realCompilerPath = cCompiler,
@@ -1227,11 +1247,11 @@ class NativeCMakeBuildExecutor(
                 return ConfigureResult.Error(Strings.vcpkg_install_failed.str(summary))
             }
         }
-        val hadVcpkgIntegration = File(buildDir, "CMakeCache.txt").takeIf { it.isFile }
-            ?.useLines { lines -> lines.any { it.startsWith("TINA_VCPKG_INTEGRATION:") && it.endsWith("=ON") } } == true
+        val refreshCache = File(buildDir, "CMakeCache.txt").takeIf { it.isFile }
+            ?.useLines { lines -> needsFreshConfigure(lines, cmakeIdentity.cmakeToolFingerprint) } == true
         // A changed/removed toolchain must not keep the previous compiler system state.
         val configureCommand = command + vcpkg?.arguments.orEmpty() +
-            if (vcpkg != null || hadVcpkgIntegration) listOf("--fresh") else emptyList()
+            if (vcpkg != null || refreshCache) listOf("--fresh") else emptyList()
 
         Timber.tag(TAG).i("Configuring CMake project: ${projectDir.name}")
         Timber.tag(TAG).d("Command: ${command.joinToString(" ")}")
@@ -1416,6 +1436,10 @@ class NativeCMakeBuildExecutor(
         }
 
         val diagnostics = BuildDiagnosticParser.parse(result.output)
+        if (result.exitCode == 0 && reportsLinkerHelperInsteadOfRunningTool(result.output)) {
+            val rawOutput = Strings.compile_cmake_linker_helper_failed.strOr(appContext) + "\n" + result.output
+            return BuildResult.Error(rawOutput = rawOutput, diagnostics = diagnostics)
+        }
 
         return if (result.exitCode == 0) {
             BuildResult.Success(

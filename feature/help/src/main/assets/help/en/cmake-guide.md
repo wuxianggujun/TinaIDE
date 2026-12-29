@@ -63,6 +63,7 @@ See [the vcpkg lab](vcpkg-guide.md). TinaIDE supplies tool and installation path
 | Minimum-version or policy compatibility error | `cmake_minimum_required` and the dependency named by the error | Update the affected minimum version and policy with an explicit compatibility boundary |
 | `Could not find ...Config.cmake` | Selected project, ABI, installation state, and config name | Install the dependency for this project, then use the upstream `find_package` name |
 | Header not found | Header existence and target include paths | Fix `target_include_directories` or link the dependency target; avoid global paths |
+| Android native build reports `unable to find library -lpthreads` | Check the project and its dependencies for explicit `pthreads` or `pthread` libraries. Check `LDFLAGS` and `LDLIBS` in project settings | Android provides thread functions in libc. Remove explicit thread libraries, use `Threads::Threads`, then reconfigure and build |
 | `undefined reference` | Implementation in a target, library linkage, matching declaration/definition | Fix `add_library` / `add_executable` and `target_link_libraries` |
 | CMake changes appear ignored | Saved file, selected target, and cache state | Reconfigure; clear and reconfigure if needed |
 | Ninja or command permission error | Tool source and whether the build directory is app-managed | Reconfigure and retry; do not write desktop tool paths into the project |
