@@ -199,6 +199,8 @@ py -3 tools/cmake/prune_llvm_base.py --abi x86_64 --input build/cmake/original/t
 
 Android 构建默认 API 28、静态 libc++、16KB ELF 对齐，包含 `cmake`、`ctest`、`cpack`、对应的 `share/cmake-4.5/Modules`、许可证和 `tinaide-build.json`。适配脚本为 Android 修正 libuv 与 libarchive，并支持 linker64 启动后的资源定位和 ELF 子进程执行。Ninja / Make 生成的命令也会为 ELF 添加 linker64、为工具链的 shell shim 添加 `/system/bin/sh`，覆盖 `try_compile(STATIC_LIBRARY)` 的归档规则及自定义命令；普通文件路径参数保持原有转义。现有安装器将 base/tools 文件名与校验值纳入指纹，更新 tools 会使已安装版本失效并触发重新安装。
 
+CMake 子进程和 Ninja / Make 命令使用同一条启动策略。运行设备为 Android 10（API 29）及以上时，才为符合条件的 ELF 使用 `/system/bin/linker64`。Android 9 保留直接执行，避免部分厂商的 linker 只打印帮助并以 0 退出。该判断读取设备 API，与项目选择的 sysroot API 无关。
+
 本 Android 构建保持原包未链接 TLS 后端的配置；版本升级不增加内置 HTTPS 下载能力。CMake 4.x 移除的是低于 3.5 的策略兼容，不是拒绝所有 CMake 3.x 项目。模板中的 `cmake_minimum_required(VERSION 3.22)` 可继续使用；遇到旧依赖错误应更新依赖的最低版本和策略，构建脚本不全局注入 `CMAKE_POLICY_VERSION_MINIMUM`。
 
 最小验证：

@@ -16,6 +16,27 @@ import org.junit.Test
 class NativeCMakeBuildExecutorConfigTest {
 
     @Test
+    fun linkerHelperOutputIdentifiesSilentBuildFailure() {
+        for (path in listOf("/system/bin/linker64", "/apex/com.android.runtime/bin/linker64")) {
+            val output = "[2/2] Linking libmain.so\r\nThis is $path, the helper program for dynamic executables.\r\n"
+            assertThat(NativeCMakeBuildExecutor.reportsLinkerHelperInsteadOfRunningTool(output)).isTrue()
+        }
+        assertThat(NativeCMakeBuildExecutor.reportsLinkerHelperInsteadOfRunningTool(
+            "WARNING: linker: Fixed LD_LIBRARY_PATH: /system/lib64\n[2/2] Linking libmain.so"
+        )).isFalse()
+    }
+
+    @Test
+    fun changedToolsOrRemovedVcpkgRequireFreshCompilerDetection() {
+        val fingerprint = "TINA_CMAKE_TOOL_FINGERPRINT:STRING="
+        assertThat(NativeCMakeBuildExecutor.needsFreshConfigure(sequenceOf(fingerprint + "old"), "new")).isTrue()
+        assertThat(NativeCMakeBuildExecutor.needsFreshConfigure(sequenceOf(fingerprint + "new"), "new")).isFalse()
+        assertThat(NativeCMakeBuildExecutor.needsFreshConfigure(
+            sequenceOf(fingerprint + "new", "TINA_VCPKG_INTEGRATION:BOOL=ON"), "new"
+        )).isTrue()
+    }
+
+    @Test
     fun `project scalar environment replaces inherited values while search paths are preserved`() {
         val environment = mutableMapOf("TINA_PREFIX" to "/old/prefix", "VCPKG_MAX_CONCURRENCY" to "8",
             "VCPKG_ROOT" to "/old/vcpkg", "PATH" to "/system/bin", "CPATH" to "/existing/include")
@@ -402,9 +423,22 @@ class NativeCMakeBuildExecutorConfigTest {
     }
 
     @Test
+    fun `buildAndroidCompilerCacheHints resolves threads from Bionic for both launch modes`() {
+        for (arch in AndroidSysrootManager.Companion.Arch.entries) {
+            val direct = NativeCMakeBuildExecutor.buildAndroidCompilerCacheHints(arch, preferLinker64 = false)
+            assertThat(direct).containsExactly("CMAKE_HAVE_LIBC_PTHREAD", "TRUE")
+
+            val wrapped = NativeCMakeBuildExecutor.buildAndroidCompilerCacheHints(arch, preferLinker64 = true)
+            assertThat(wrapped).containsEntry("CMAKE_HAVE_LIBC_PTHREAD", "TRUE")
+            assertThat(wrapped).containsEntry("CMAKE_TRY_COMPILE_TARGET_TYPE", "STATIC_LIBRARY")
+        }
+    }
+
+    @Test
     fun `buildAndroidCompilerCacheHints seeds abi and pointer size for arm64`() {
         val hints = NativeCMakeBuildExecutor.buildAndroidCompilerCacheHints(
-            AndroidSysrootManager.Companion.Arch.ARM64
+            AndroidSysrootManager.Companion.Arch.ARM64,
+            preferLinker64 = true,
         )
 
         assertThat(hints["CMAKE_CXX_ABI_COMPILED"]).isEqualTo("TRUE")

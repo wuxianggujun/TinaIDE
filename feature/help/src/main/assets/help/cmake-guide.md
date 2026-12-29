@@ -61,6 +61,7 @@ target_link_libraries(native_lab PRIVATE fmt::fmt)
 | 最低版本或 policy 兼容错误 | `cmake_minimum_required` 和报错对应的依赖 | 更新项目/依赖的最低版本和 policy，保持明确的兼容边界 |
 | `Could not find ...Config.cmake` | 当前项目、ABI、安装状态、包的 config 名 | 在市场为当前项目安装依赖，再使用上游规定的 `find_package` 名 |
 | 找不到头文件 | 头文件是否存在、目标 include 路径是否正确 | 修正 `target_include_directories` 或依赖 target，不加全局路径 |
+| Android 原生构建报 `unable to find library -lpthreads` | 检查项目和依赖是否显式链接了 `pthreads` 或 `pthread`，以及项目设置中的 `LDFLAGS`、`LDLIBS` | Android 的 libc 已提供线程函数。移除手写的线程库参数，使用 `Threads::Threads`，重新配置并构建 |
 | `undefined reference` | 实现文件是否加入目标、库是否链接、声明定义是否一致 | 修正 `add_library` / `add_executable` 和 `target_link_libraries` |
 | 改了 CMake 但像没生效 | 文件是否保存、目标是否正确、缓存是否过期 | 重新配置；必要时清空并重新配置 |
 | Ninja/命令执行权限错误 | 使用的工具是否来自应用工具链、构建目录是否为项目受控目录 | 重新配置并重试，不把电脑工具路径写入项目 |

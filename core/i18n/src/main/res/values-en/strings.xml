@@ -3097,6 +3097,7 @@ kept=%3$d bytes
   <string name="compile_timeout_make_clean_line">  Make clean: %1$s</string>
   <string name="compile_timeout_notice_no_run_timeout">Note: program execution has no timeout limit</string>
   <string name="cmake_retry_without_tina_exec_notice">The previous attempt likely failed silently due to a shell shim + tina-exec combination; this attempt retries after clearing LD_PRELOAD/TINA_EXEC.</string>
+  <string name="compile_cmake_linker_helper_failed">The system linker64 printed its help message and a build tool may have failed to run. Check for TinaIDE and bundled toolchain updates, then clear the CMake build cache and reconfigure.</string>
   <string name="compile_timeout_seconds">%1$d seconds</string>
   <string name="compile_timeout_minutes">%1$d minutes</string>
   <string name="compile_timeout_hours">%1$d hours</string>
