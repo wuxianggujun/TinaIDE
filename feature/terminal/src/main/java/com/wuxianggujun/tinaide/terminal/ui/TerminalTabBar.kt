@@ -5,7 +5,6 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,6 +23,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Icon
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
@@ -31,7 +32,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -39,7 +39,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -47,14 +46,12 @@ import androidx.compose.ui.unit.sp
 import com.wuxianggujun.tinaide.core.i18n.Strings
 import com.wuxianggujun.tinaide.terminal.session.SessionStatus
 import com.wuxianggujun.tinaide.terminal.session.TerminalSessionState
-import com.wuxianggujun.tinaide.terminal.shell.TerminalBackend
 import com.wuxianggujun.tinaide.ui.compose.components.TinaAlertDialog
 import com.wuxianggujun.tinaide.ui.compose.components.TinaDialogCard
 import com.wuxianggujun.tinaide.ui.compose.components.TinaDialogContentColumn
 import com.wuxianggujun.tinaide.ui.compose.components.TinaDialogTitleText
 import com.wuxianggujun.tinaide.ui.compose.components.TinaPrimaryButton
 import com.wuxianggujun.tinaide.ui.compose.components.TinaTextButton
-import kotlin.math.abs
 
 /**
  * 终端标签栏
@@ -121,7 +118,7 @@ fun TerminalTabBar(
                 }
             }
 
-            // 新建标签按钮 - 点击创建 HOST，长按选择后端
+            // 点击使用默认后端，长按为单个标签选择后端。
             Box(
                 modifier = Modifier
                     .size(32.dp)
@@ -224,10 +221,7 @@ private fun TerminalTab(
     onLongClick: (() -> Unit)? = null,
     showCloseButton: Boolean = true
 ) {
-    // 滑动关闭的偏移量
-    var dragOffset by remember { mutableFloatStateOf(0f) }
-    val closeThreshold = 100f
-
+    var menuOpen by remember { mutableStateOf(false) }
     val backgroundColor by animateColorAsState(
         targetValue = when {
             isActive -> Color(0xFF3D3D3D) // 更明显的激活状态背景
@@ -247,27 +241,11 @@ private fun TerminalTab(
 
     Box(
         modifier = Modifier
-            .pointerInput(Unit) {
-                detectHorizontalDragGestures(
-                    onDragEnd = {
-                        if (abs(dragOffset) > closeThreshold) {
-                            onClose()
-                        }
-                        dragOffset = 0f
-                    },
-                    onDragCancel = {
-                        dragOffset = 0f
-                    },
-                    onHorizontalDrag = { _, dragAmount ->
-                        dragOffset += dragAmount
-                    }
-                )
-            }
             .clip(RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp))
             .background(backgroundColor)
             .combinedClickable(
                 onClick = onClick,
-                onLongClick = onLongClick
+                onLongClick = { menuOpen = true }
             )
             .padding(horizontal = 10.dp, vertical = 4.dp)
             // 根据是否显示关闭按钮调整宽度限制
@@ -284,27 +262,22 @@ private fun TerminalTab(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier.fillMaxHeight()
         ) {
+            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                if (onLongClick != null) DropdownMenuItem(
+                    text = { Text(stringResource(Strings.action_rename)) },
+                    onClick = { menuOpen = false; onLongClick() },
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource(Strings.terminal_close_tab)) },
+                    onClick = { menuOpen = false; onClose() },
+                )
+            }
             // 状态指示器
             Box(
                 modifier = Modifier
                     .size(8.dp)
                     .clip(CircleShape)
                     .background(statusIndicatorColor)
-            )
-
-            // 后端标识
-            val (badgeText, badgeColor) = when (session.backend) {
-                TerminalBackend.HOST -> "H" to Color(0xFF81C784)
-                TerminalBackend.PROOT -> "P" to Color(0xFFFFB74D)
-            }
-            Text(
-                text = badgeText,
-                color = badgeColor,
-                fontSize = 9.sp,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(3.dp))
-                    .background(badgeColor.copy(alpha = 0.15f))
-                    .padding(horizontal = 3.dp, vertical = 1.dp)
             )
 
             // 标题 - 只有在显示关闭按钮时才使用 weight，否则让标题自适应宽度
@@ -317,7 +290,6 @@ private fun TerminalTab(
                 modifier = if (showCloseButton) Modifier.weight(1f) else Modifier
             )
 
-            // 关闭按钮（仅在有多个标签页时显示）
             if (showCloseButton) {
                 Icon(
                     imageVector = Icons.Default.Close,

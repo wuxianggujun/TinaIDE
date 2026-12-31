@@ -14,6 +14,8 @@ The TinaIDE terminal is a separate multi-session screen. It can start in a proje
 
 You can create, switch, close, and restart sessions. Terminal state is associated with project paths so different projects can keep separate sessions.
 
+Use **Restart terminal** in the toolbar to restart the active tab. Confirming closes its shell and starts a fresh session.
+
 ## Backends
 
 - **HOST** — Android host environment.

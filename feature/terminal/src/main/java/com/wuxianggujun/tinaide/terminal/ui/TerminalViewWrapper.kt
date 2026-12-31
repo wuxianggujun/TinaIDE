@@ -90,16 +90,8 @@ fun TerminalViewWrapper(
                         val newSizePx = spToPx(density, nextSp)
                         viewRef.value?.let { view ->
                             if (newSizePx != appliedTextSizePxRef.value) {
-                                val savedTopRow = view.topRow
                                 view.setTextSizeWithoutResize(newSizePx)
                                 appliedTextSizePxRef.value = newSizePx
-                                val activeTranscriptRows =
-                                    view.mEmulator?.screen?.activeTranscriptRows ?: 0
-                                val clamped = savedTopRow.coerceIn(-activeTranscriptRows, 0)
-                                if (clamped != view.topRow) {
-                                    view.topRow = clamped
-                                    view.invalidate()
-                                }
                             }
                         }
                         // Debounce：最后一次切档 300ms 后（手势已结束）再触发 resize
@@ -168,13 +160,6 @@ fun TerminalViewWrapper(
         viewRef.value?.invalidate()
     }
 
-    // 当 session 变化时，附加到 View
-    LaunchedEffect(session) {
-        session?.let { s ->
-            viewRef.value?.attachSession(s)
-        }
-    }
-
     // 避免在组合树销毁后仍持有 View 引用
     DisposableEffect(Unit) {
         onDispose { viewRef.value = null }
@@ -213,21 +198,10 @@ fun TerminalViewWrapper(
                 viewClient.ctrlEnabled = ctrlEnabled
                 viewClient.altEnabled = altEnabled
 
-                // 仅在字号真正变化时才 setTextSize：Termux 的 setTextSize 会重建
-                // Renderer 并调用 updateSize()，后者在行列变化时会把 mTopRow 重置为 0，
-                // 导致用户翻阅 scrollback 时缩放触发视图跳回底部，误以为内容缺失。
-                // 同时，缩放手势进行中若因无关状态重组误调，会抹掉视觉字号。
+                // 避免无关重组重建 Renderer 或覆盖手势中的视觉字号。
                 if (appliedTextSizePxRef.value != textSizePx) {
-                    val savedTopRow = view.topRow
                     view.setTextSize(textSizePx)
                     appliedTextSizePxRef.value = textSizePx
-                    val activeTranscriptRows =
-                        view.mEmulator?.screen?.activeTranscriptRows ?: 0
-                    val clamped = savedTopRow.coerceIn(-activeTranscriptRows, 0)
-                    if (clamped != view.topRow) {
-                        view.topRow = clamped
-                        view.invalidate()
-                    }
                 }
 
                 if (appliedTypefaceRef.value !== typeface) {
@@ -236,7 +210,7 @@ fun TerminalViewWrapper(
                 }
 
                 // 如果 session 变化，重新附加
-                if (session != null && view.currentSession != session) {
+                if (view.currentSession != session) {
                     view.attachSession(session)
                 }
 

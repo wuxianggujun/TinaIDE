@@ -1,9 +1,20 @@
 package com.wuxianggujun.tinaide.terminal.shell
 
 import com.google.common.truth.Truth.assertThat
+import com.wuxianggujun.tinaide.terminal.preferences.TerminalPreferences.BackendMode
 import org.junit.Test
 
 class TerminalShellResolverProbeTest {
+
+    @Test
+    fun defaultBackendOnlyChecksLinuxForExplicitPRootPreference() {
+        assertThat(defaultTerminalBackend(BackendMode.AUTO) { error("Unexpected PRoot probe") })
+            .isEqualTo(TerminalBackend.HOST)
+        assertThat(defaultTerminalBackend(BackendMode.HOST) { error("Unexpected PRoot probe") })
+            .isEqualTo(TerminalBackend.HOST)
+        assertThat(defaultTerminalBackend(BackendMode.PROOT) { true }).isEqualTo(TerminalBackend.PROOT)
+        assertThat(defaultTerminalBackend(BackendMode.PROOT) { false }).isEqualTo(TerminalBackend.HOST)
+    }
 
     @Test
     fun buildOneShotShellArgv_shouldPassInternalCommandAsSingleNonInteractiveArgument() {

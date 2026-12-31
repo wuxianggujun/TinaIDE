@@ -50,6 +50,8 @@ class MultiTerminalViewModel(
 
     /** 光标闪烁启用状态 */
     val cursorBlinkEnabled: StateFlow<Boolean> = preferences.cursorBlinkEnabledFlow
+    val showExtraKeys = preferences.showExtraKeysFlow
+    val extraKeysLayout = preferences.extraKeysLayoutFlow
 
     /** 光标闪烁率（毫秒） */
     val cursorBlinkRate: StateFlow<Int> = preferences.cursorBlinkRateFlow
@@ -62,7 +64,7 @@ class MultiTerminalViewModel(
         workDir: String = "/",
         rows: Int = 24,
         cols: Int = 80,
-        backend: TerminalBackend = TerminalBackend.HOST,
+        backend: TerminalBackend? = null,
         initialCommand: String? = null,
     ): String = sessionManager.createSession(workDir, rows, cols, backend, initialCommand)
 
@@ -83,7 +85,8 @@ class MultiTerminalViewModel(
     fun renameSession(sessionId: String, newTitle: String) = sessionManager.renameSession(sessionId, newTitle)
 
     /** 重启会话 */
-    fun restartSession(sessionId: String, workDir: String = "/") = sessionManager.restartSession(sessionId, workDir)
+    fun restartSession(sessionId: String, workDir: String = "/", initialCommand: String? = null) =
+        sessionManager.restartSession(sessionId, workDir, initialCommand)
 
     /** 发送文本到活动会话 */
     fun sendText(text: String) = sessionManager.sendText(text)

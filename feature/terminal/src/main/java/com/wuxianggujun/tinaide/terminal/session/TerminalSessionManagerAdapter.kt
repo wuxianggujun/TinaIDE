@@ -48,13 +48,13 @@ class TerminalSessionManagerAdapter(
         workDir: String,
         rows: Int,
         cols: Int,
-        backend: TerminalBackend,
+        backend: TerminalBackend?,
         initialCommand: String?,
     ): String = delegate.createSession(
         workDir = workDir,
         rows = rows,
         cols = cols,
-        backend = backend.toFeatureTerminalBackend(),
+        backend = backend?.toFeatureTerminalBackend(),
         initialCommand = initialCommand,
     )
 
@@ -70,8 +70,8 @@ class TerminalSessionManagerAdapter(
         delegate.renameSession(sessionId, newTitle)
     }
 
-    override fun restartSession(sessionId: String, workDir: String) {
-        delegate.restartSession(sessionId, workDir)
+    override fun restartSession(sessionId: String, workDir: String, initialCommand: String?) {
+        delegate.restartSession(sessionId, workDir, initialCommand)
     }
 
     override fun sendText(text: String) {

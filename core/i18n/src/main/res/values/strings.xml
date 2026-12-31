@@ -868,15 +868,15 @@
 
   <!-- Terminal Backend Mode -->
   <string name="settings_terminal_backend">终端模式</string>
-  <string name="settings_terminal_backend_desc">选择终端运行环境（需重启终端生效）</string>
+  <string name="settings_terminal_backend_desc">选择新建终端标签使用的运行环境</string>
   <string name="dialog_title_terminal_backend">选择终端模式</string>
   <string name="backend_mode_auto">自动</string>
-  <string name="backend_mode_auto_desc">已安装 PRoot 则用 Linux 环境，否则用系统环境</string>
+  <string name="backend_mode_auto_desc">默认使用 Android 原生环境，长按新建标签可选择 Linux</string>
   <string name="backend_mode_proot">PRoot (Linux)</string>
   <string name="backend_mode_proot_desc">完整 Linux 开发环境，支持 apt/gcc/python 等</string>
   <string name="backend_mode_host">系统 (Android)</string>
   <string name="backend_mode_host_desc">直接运行在 Android 上，可执行 NDK 编译的程序</string>
-  <string name="toast_backend_mode_changed">终端模式已更改，请重启终端生效</string>
+  <string name="toast_backend_mode_changed">终端后端已更改，下次新建标签时生效</string>
   <string name="toast_proot_not_installed">PRoot 环境未安装，将使用系统模式</string>
 
   <string name="dialog_title_install_zsh">需要安装 Zsh</string>
@@ -5561,4 +5561,34 @@ kept=%3$d bytes
     <string name="settings_tab_width_desc">制表符的显示与对齐宽度，不改变每级缩进</string>
     <string name="settings_indent_width">缩进宽度</string>
     <string name="editor_width_columns">%1$d 列</string>
+  <string name="settings_terminal_startup_command">原生终端启动命令</string>
+  <string name="settings_terminal_startup_command_desc">新建或手动重启 Android 原生终端时执行。可用 {{PROJECT_DIR}}，无需加引号。留空停用。</string>
+  <string name="settings_terminal_startup_command_example">cd {{PROJECT_DIR}}</string>
+  <string name="terminal_keys_visible">显示终端扩展键盘</string>
+  <string name="terminal_keys_visible_desc">在终端底部显示快捷键和方向键</string>
+  <string name="terminal_keys_layout">自定义快捷键布局</string>
+  <string name="terminal_keys_layout_desc">空格分隔按键，换行分组，最多三行。清空并保存可恢复默认布局。</string>
+  <string name="terminal_keys_invalid">每行最多 32 个键。请输入单个半角字符或 CTRL、ALT、ESC、TAB、ENTER、HOME、END、PGUP、PGDN、DEL、INS。</string>
+  <string name="editor_recent_empty">还没有最近打开的项目</string>
+  <string name="editor_recent_failed">无法打开项目，请检查目录和访问权限。</string>
+  <string name="flow_fit">显示全图</string>
+  <string name="flow_zoom_in">放大</string>
+  <string name="flow_zoom_out">缩小</string>
+  <string name="flow_zoom_percent">%1$d%%</string>
+  <string name="flow_hint">拖动画布 · 双指缩放 · 长按移动节点 · 轻点查看源码</string>
+  <string name="flow_exit">结束</string>
+  <string name="flow_yes">是</string>
+  <string name="flow_no">否</string>
+  <string name="flow_copied">已复制 Mermaid</string>
+  <string name="course_assessment_other_step">当前项目与课程进度所在章节不同，本次验收不会更新学习进度。</string>
+  <string name="terminal_restart_session">重启终端</string>
+  <string name="terminal_restart_session_message">终端会关闭当前 Shell 并启动新会话。正在运行的任务可能中断。</string>
+  <string name="run_config_build_command">自定义构建命令</string>
+  <string name="run_config_build_command_desc">命令仅保存在本机，在项目目录下执行。请将产物写到 {{OUTPUT_FILE}}。{{PROJECT_DIR}} 和 {{OUTPUT_FILE}} 无需加引号。留空恢复自动构建。</string>
+  <string name="compile_custom_command_placeholder_required">请在命令中使用 {{OUTPUT_FILE}} 指定产物路径。</string>
+  <string name="compile_custom_command_read_failed">无法读取本机的自定义构建命令。</string>
+  <string name="compile_custom_command_output_invalid">自定义构建未能写入有效的 ELF 产物：%1$s</string>
+  <string name="compile_custom_command_timeout">自定义构建命令执行超时。</string>
+  <string name="compile_custom_command_exit">自定义构建命令退出，状态码 %1$d。</string>
+  <string name="compile_custom_command_io_failed">无法执行自定义构建：%1$s</string>
 </resources>

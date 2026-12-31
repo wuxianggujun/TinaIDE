@@ -82,6 +82,7 @@ import com.wuxianggujun.tinaide.core.terminal.TerminalSessionInfo
 import com.wuxianggujun.tinaide.settings.SettingsActivity
 import com.wuxianggujun.tinaide.terminal.ui.TerminalExtraKeys
 import com.wuxianggujun.tinaide.terminal.ui.TerminalViewWrapper
+import com.wuxianggujun.tinaide.ui.compose.components.TinaConfirmDialog
 import com.wuxianggujun.tinaide.ui.compose.components.TinaCustomDialog
 import com.wuxianggujun.tinaide.ui.compose.components.TinaCustomDialogScaffold
 import com.wuxianggujun.tinaide.ui.compose.components.TinaDialogActionRow
@@ -129,7 +130,7 @@ class TerminalActivity : ComponentActivity() {
     private var isRestoringState: Boolean = false
     private var initialCommand: String? = null
     private var requestNewSession: Boolean = false
-    private var initialBackend: TerminalBackend = TerminalBackend.HOST
+    private var initialBackend: TerminalBackend? = null
     private var isRunMode: Boolean = false
     private var runSessionId: String? = null
     private var runCommandDispatched: Boolean = false
@@ -139,7 +140,8 @@ class TerminalActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         // 启用边到边显示
-        enableEdgeToEdge()
+        val bars = androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
         WindowCompat.setDecorFitsSystemWindows(window, false)
 
         // 获取传入的工作目录
@@ -153,7 +155,7 @@ class TerminalActivity : ComponentActivity() {
             intent.getStringExtra(EXTRA_BACKEND)?.let { TerminalBackend.valueOf(it.uppercase()) }
         } catch (_: Exception) {
             null
-        } ?: TerminalBackend.HOST
+        }
 
         viewModel.setProjectPath(projectPath)
 
@@ -255,7 +257,7 @@ private fun TerminalScreen(
     initialCommand: String? = null,
     requestNewSession: Boolean = false,
     isRunMode: Boolean = false,
-    defaultBackend: TerminalBackend = TerminalBackend.HOST,
+    defaultBackend: TerminalBackend? = null,
     initialRunSessionId: String? = null,
     commandAlreadyDispatched: Boolean = false,
     onRunCommandDispatched: (String) -> Unit = {}
@@ -342,8 +344,10 @@ private fun TerminalScreen(
         if (runExitCode != null) SystemClock.uptimeMillis() else null
     }
 
-    var ctrlEnabled by remember { mutableStateOf(false) }
-    var altEnabled by remember { mutableStateOf(false) }
+    val showExtraKeys by viewModel.showExtraKeys.collectAsStateWithLifecycle()
+    val extraKeysLayout by viewModel.extraKeysLayout.collectAsStateWithLifecycle()
+    var ctrlEnabled by remember(activeSessionId, showExtraKeys, extraKeysLayout) { mutableStateOf(false) }
+    var altEnabled by remember(activeSessionId, showExtraKeys, extraKeysLayout) { mutableStateOf(false) }
     val currentTheme by viewModel.currentTheme.collectAsStateWithLifecycle()
     val fontSizeSp by viewModel.fontSizeSp.collectAsStateWithLifecycle()
     val fontName by viewModel.fontName.collectAsStateWithLifecycle()
@@ -354,6 +358,7 @@ private fun TerminalScreen(
 
     var showTabListDialog by remember { mutableStateOf(false) }
     var showNewTabBackendDialog by remember { mutableStateOf(false) }
+    var restartSessionId by remember { mutableStateOf<String?>(null) }
 
     Column(
         modifier = Modifier
@@ -371,6 +376,20 @@ private fun TerminalScreen(
             onNavigateBack = onBack,
             actions = {
                 if (!isRunMode) {
+                    IconButton(
+                        enabled = activeSession?.let { it.status != SessionStatus.STARTING } == true,
+                        onClick = { restartSessionId = activeSession?.id },
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = stringResource(Strings.terminal_restart_session),
+                            tint = if (activeSession == null || activeSession?.status == SessionStatus.STARTING) {
+                                Color.White.copy(alpha = 0.38f)
+                            } else {
+                                Color.White
+                            },
+                        )
+                    }
                     // 标签列表按钮（运行模式下隐藏）
                     Box {
                         IconButton(onClick = { showTabListDialog = true }) {
@@ -423,7 +442,7 @@ private fun TerminalScreen(
                 onTabClick = { viewModel.switchSession(it) },
                 onTabClose = { viewModel.closeSession(it, workDir, createReplacement = false) },
                 onTabRename = { sessionId, newTitle -> viewModel.renameSession(sessionId, newTitle) },
-                onNewTab = { viewModel.createSession(workDir = workDir, rows = lastRows, cols = lastCols, backend = TerminalBackend.HOST) },
+                onNewTab = { viewModel.createSession(workDir = workDir, rows = lastRows, cols = lastCols) },
                 onNewTabLongClick = { showNewTabBackendDialog = true },
                 modifier = Modifier.zIndex(2f)
             )
@@ -503,8 +522,9 @@ private fun TerminalScreen(
                 }
 
                 // 没有会话时只保留空白终端区域，不显示没有接收目标的快捷键栏。
-                if (activeSession != null) {
+                if (activeSession != null && showExtraKeys) {
                     TerminalExtraKeys(
+                        layout = extraKeysLayout,
                         ctrlEnabled = ctrlEnabled,
                         altEnabled = altEnabled,
                         onCtrlToggle = { ctrlEnabled = !ctrlEnabled },
@@ -537,7 +557,7 @@ private fun TerminalScreen(
                     TerminalLoadingOverlay(
                         session = session,
                         onRetry = {
-                            viewModel.restartSession(session.id, workDir)
+                            viewModel.restartSession(session.id, workDir, initialCommand.takeIf { isRunMode })
                         },
                         onGoToSettings = {
                             SettingsActivity.start(context, SettingsRoute.Terminal)
@@ -595,6 +615,20 @@ private fun TerminalScreen(
     }
 
     // 新建标签后端选择弹窗
+    restartSessionId?.let { id ->
+        val title = stringResource(Strings.terminal_restart_session)
+        TinaConfirmDialog(
+            title = title,
+            message = stringResource(Strings.terminal_restart_session_message),
+            confirmText = title,
+            onConfirm = {
+                restartSessionId = null
+                viewModel.restartSession(id, workDir)
+            },
+            onDismiss = { restartSessionId = null },
+        )
+    }
+
     if (showNewTabBackendDialog) {
         NewTabBackendDialog(
             onSelect = { backend ->

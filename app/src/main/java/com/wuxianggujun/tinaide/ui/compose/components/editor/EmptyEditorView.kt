@@ -1,6 +1,5 @@
 package com.wuxianggujun.tinaide.ui.compose.components.editor
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,7 +36,7 @@ import com.wuxianggujun.tinaide.ui.compose.icons.rememberTinaPainter
 fun EmptyEditorView(
     onOpenFileTree: () -> Unit,
     modifier: Modifier = Modifier,
-    onViewRecentProjects: () -> Unit = {}
+    onViewRecentProjects: (() -> Unit)? = null,
 ) {
     Column(
         modifier = modifier.fillMaxSize(),
@@ -123,14 +122,12 @@ fun EmptyEditorView(
             icon = rememberTinaPainter(Drawables.ic_folder_open_outline)
         )
 
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // 查看最近打开的项目链接
-        Text(
-            text = stringResource(Strings.editor_view_recent),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.clickable { onViewRecentProjects() }
-        )
+        // A single empty split pane must not switch projects under other open files.
+        if (onViewRecentProjects != null) {
+            Spacer(modifier = Modifier.height(16.dp))
+            androidx.compose.material3.TextButton(onClick = onViewRecentProjects) {
+                Text(stringResource(Strings.editor_view_recent))
+            }
+        }
     }
 }

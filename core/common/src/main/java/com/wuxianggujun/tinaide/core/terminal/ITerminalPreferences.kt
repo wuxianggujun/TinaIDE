@@ -18,6 +18,7 @@ interface ITerminalPreferences {
         const val CURSOR_BLINK_RATE_MIN = 100 // 最小闪烁率 100ms
         const val CURSOR_BLINK_RATE_MAX = 2000 // 最大闪烁率 2000ms
         const val DEFAULT_CURSOR_BLINK_RATE = 500 // 默认闪烁率 500ms
+        const val MAX_HOST_STARTUP_COMMAND_LENGTH = 4096
     }
 
     // StateFlow 属性
@@ -26,6 +27,11 @@ interface ITerminalPreferences {
     val localeFlow: StateFlow<String>
     val shellTypeFlow: StateFlow<String>
     val backendModeFlow: StateFlow<String>
+    val hostStartupCommandFlow: StateFlow<String>
+    val showExtraKeysFlow: StateFlow<Boolean>
+    var showExtraKeys: Boolean
+    val extraKeysLayoutFlow: StateFlow<String>
+    var extraKeysLayout: String
     val fontNameFlow: StateFlow<String>
     val cursorBlinkEnabledFlow: StateFlow<Boolean>
     val cursorBlinkRateFlow: StateFlow<Int>
@@ -37,6 +43,7 @@ interface ITerminalPreferences {
     var locale: String
     var shellType: String
     var backendMode: String
+    var hostStartupCommand: String
     var fontName: String
     var cursorBlinkEnabled: Boolean
     var cursorBlinkRate: Int

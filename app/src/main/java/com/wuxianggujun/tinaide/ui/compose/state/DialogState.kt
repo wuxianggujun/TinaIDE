@@ -20,6 +20,8 @@ import java.io.File
  * - 关闭项目对话框
  */
 class DialogState {
+    var showFunctionFlow by mutableStateOf(false)
+
 
     // ============ 新建文件对话框 ============
 

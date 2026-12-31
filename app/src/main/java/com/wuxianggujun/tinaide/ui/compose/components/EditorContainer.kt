@@ -159,8 +159,16 @@ fun EditorContainer(
     // 这里保留 tabs/activeTabIndex 的直接读取，仅用于 Pager/TabBar 渲染同步；
     // 活动编辑器的业务语义继续统一走状态层窄入口，不在外层自行拼装。
     if (tabs.isEmpty()) {
+        var recentProjectsVisible by remember { mutableStateOf(false) }
+        if (recentProjectsVisible) {
+            com.wuxianggujun.tinaide.ui.compose.components.editor.RecentProjectsSheet(
+                onDismiss = { recentProjectsVisible = false },
+                onCurrentProject = onOpenFileTree,
+            )
+        }
         EmptyEditorView(
             onOpenFileTree = onOpenFileTree,
+            onViewRecentProjects = { recentProjectsVisible = true },
             modifier = modifier
         )
         LaunchedEffect(Unit) {

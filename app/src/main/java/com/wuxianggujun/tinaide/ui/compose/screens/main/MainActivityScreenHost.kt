@@ -109,4 +109,9 @@ internal fun MainActivityScreenHost(
         editorHostState = editorHostState,
         callbacks = workspaceCallbacks,
     )
+    if (mainScreenState.dialogState.showFunctionFlow) {
+        com.wuxianggujun.tinaide.ui.compose.components.FunctionFlowScreen(editorHostState.editorContainerState) {
+            mainScreenState.dialogState.showFunctionFlow = false
+        }
+    }
 }

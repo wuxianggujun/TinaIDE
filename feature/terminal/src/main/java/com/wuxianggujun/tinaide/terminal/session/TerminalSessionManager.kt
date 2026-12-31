@@ -2,8 +2,11 @@ package com.wuxianggujun.tinaide.terminal.session
 
 import android.app.Application
 import com.termux.terminal.TerminalSession
+import com.wuxianggujun.tinaide.storage.ProjectPaths
+import com.wuxianggujun.tinaide.terminal.shell.withHostStartup
 import com.wuxianggujun.tinaide.core.i18n.Strings
 import com.wuxianggujun.tinaide.core.terminal.ITerminalPreferences
+import com.wuxianggujun.tinaide.core.util.ShellCommandVariables
 import com.wuxianggujun.tinaide.terminal.persistence.ProjectTerminalState
 import com.wuxianggujun.tinaide.terminal.persistence.RoomTerminalStateStore
 import com.wuxianggujun.tinaide.terminal.persistence.TerminalSessionSnapshot
@@ -144,7 +147,7 @@ class TerminalSessionManager(
      * @param workDir 工作目录
      * @param rows 终端行数
      * @param cols 终端列数
-     * @param backend 终端后端（HOST 或 PROOT）
+     * @param backend 显式后端；为 null 时交互会话使用设置，内部命令使用 HOST
      * @param initialCommand 一次性执行的内部命令；非空时不启动交互 shell
      * @return 新会话的 ID
      */
@@ -152,7 +155,7 @@ class TerminalSessionManager(
         workDir: String = "/",
         rows: Int = 24,
         cols: Int = 80,
-        backend: TerminalBackend = TerminalBackend.HOST,
+        backend: TerminalBackend? = null,
         initialCommand: String? = null,
     ): String {
         sessionCounter++
@@ -160,7 +163,7 @@ class TerminalSessionManager(
 
         val sessionState = TerminalSessionState.create(
             title = title,
-            backend = backend
+            backend = backend ?: TerminalBackend.HOST
         )
 
         // 添加到会话列表
@@ -170,7 +173,11 @@ class TerminalSessionManager(
         _activeSessionId.value = sessionState.id
 
         // 启动终端会话
-        startTerminalSession(sessionState.id, workDir, rows, cols, initialCommand)
+        startTerminalSession(
+            sessionState.id, workDir, rows, cols, initialCommand,
+            allowHostStartup = true,
+            usePreferredBackend = backend == null && initialCommand == null,
+        )
 
         return sessionState.id
     }
@@ -186,15 +193,19 @@ class TerminalSessionManager(
         rows: Int,
         cols: Int,
         initialCommand: String? = null,
+        allowHostStartup: Boolean = false,
+        usePreferredBackend: Boolean = false,
     ) {
+        val projectPath = currentProjectPath?.takeIf { it.isNotBlank() } ?: workDir
         sessionStartJobs.remove(sessionId)?.cancel()
         val launchJob = scope.launch(Dispatchers.Main, start = CoroutineStart.LAZY) {
             val runningJob = currentCoroutineContext().job
             try {
                 val sessionState = getSessionById(sessionId) ?: return@launch
-                val resolveResult = withContext(Dispatchers.IO) {
-                    shellResolver.resolveForSession(
-                        backend = sessionState.backend,
+                val (requestedBackend, resolveResult) = withContext(Dispatchers.IO) {
+                    val backend = if (usePreferredBackend) shellResolver.resolveDefaultBackend() else sessionState.backend
+                    backend to shellResolver.resolveForSession(
+                        backend = backend,
                         workDir = workDir,
                         rows = rows,
                         cols = cols,
@@ -227,11 +238,21 @@ class TerminalSessionManager(
                 }
 
                 // 创建 Termux TerminalSession（必须在主线程）
+                val startup = terminalPreferences?.hostStartupCommand?.takeIf {
+                    allowHostStartup && requestedBackend == TerminalBackend.HOST &&
+                        resolution.backend == TerminalBackend.HOST &&
+                        initialCommand == null && it.isNotBlank() && '\u0000' !in it &&
+                        it.length <= ITerminalPreferences.MAX_HOST_STARTUP_COMMAND_LENGTH
+                }?.let { ShellCommandVariables.expand(it, projectPath) }
+                val launch = if (startup == null) resolution else withContext(Dispatchers.IO) {
+                    resolution.withHostStartup(ProjectPaths.getCacheRoot(application), startup)
+                }
+                if (!isCurrentStart(sessionId, runningJob)) return@launch
                 val termuxSession = TerminalSession(
                     resolution.shellPath,
                     cwd,
-                    resolution.argv,
-                    resolution.env,
+                    launch.argv,
+                    launch.env,
                     null, // transcriptRows, null 使用默认值
                     sessionClient
                 )
@@ -354,7 +375,7 @@ class TerminalSessionManager(
      * @param sessionId 要重启的会话 ID
      * @param workDir 工作目录
      */
-    fun restartSession(sessionId: String, workDir: String = "/") {
+    fun restartSession(sessionId: String, workDir: String = "/", initialCommand: String? = null) {
         val session = getSessionById(sessionId) ?: return
 
         cancelSessionStart(sessionId)
@@ -368,12 +389,14 @@ class TerminalSessionManager(
                 status = SessionStatus.STARTING,
                 exitCode = null,
                 errorMessage = null,
-                session = null
+                session = null,
+                shellPid = 0,
+                runExitCode = null,
             )
         }
 
         // 重新启动
-        startTerminalSession(sessionId, workDir, 24, 80)
+        startTerminalSession(sessionId, workDir, 24, 80, initialCommand, allowHostStartup = true)
     }
 
     /**
