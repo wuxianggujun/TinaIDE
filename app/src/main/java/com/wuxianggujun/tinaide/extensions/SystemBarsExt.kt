@@ -2,8 +2,25 @@ package com.wuxianggujun.tinaide.extensions
 
 import android.app.Activity
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.lifecycleScope
 import com.wuxianggujun.tinaide.core.config.Prefs
+import com.wuxianggujun.tinaide.core.config.ThemeManager
 import com.wuxianggujun.tinaide.ui.TerminalActivity
+import kotlinx.coroutines.launch
+
+internal fun Activity.observeTinaSystemBars() {
+    applyTinaSystemBars()
+    val owner = this as? LifecycleOwner ?: return
+    val decor = window.decorView
+    // The window can reapply its XML/system appearance when it first gains focus.
+    decor.viewTreeObserver.addOnWindowFocusChangeListener { focused ->
+        if (focused) decor.post { if (!isDestroyed && decor.hasWindowFocus()) applyTinaSystemBars() }
+    }
+    owner.lifecycleScope.launch {
+        ThemeManager.themeFlow.collect { applyTinaSystemBars() }
+    }
+}
 
 /**
  * - 浅色主题：深色图标

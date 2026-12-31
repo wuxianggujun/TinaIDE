@@ -17,6 +17,15 @@ enum class TerminalBackend {
     HOST
 }
 
+internal fun defaultTerminalBackend(
+    mode: TerminalPreferences.BackendMode,
+    isPRootAvailable: () -> Boolean,
+): TerminalBackend = if (mode == TerminalPreferences.BackendMode.PROOT && isPRootAvailable()) {
+    TerminalBackend.PROOT
+} else {
+    TerminalBackend.HOST
+}
+
 data class ShellResolution(
     val backend: TerminalBackend,
     val resolvedShellType: TerminalPreferences.ShellType,
@@ -46,25 +55,11 @@ class TerminalShellResolver(
 
     private fun resolvePRootEnvironment(): PRootEnvironment? = linuxEnvironmentProvider.get() as? PRootEnvironment
 
-    /**
-     * 根据用户配置和系统状态决定使用的后端
-     *
-     * 设置页的可用性探测仍使用全局偏好来选择探测后端。
-     * 终端会话启动流程直接传入 TerminalBackend，不经过此方法。
-     */
-    private fun resolveBackend(): TerminalBackend = when (terminalPrefs.terminalBackendMode) {
-        TerminalPreferences.BackendMode.AUTO -> {
-            // 自动模式：默认 HOST（PRoot 由用户在新建标签时主动选择）
-            TerminalBackend.HOST
-        }
-        TerminalPreferences.BackendMode.PROOT -> {
-            // 强制 PRoot 模式：如果未安装 PRoot，回退到 HOST
-            if (isPRootInstalled()) TerminalBackend.PROOT else TerminalBackend.HOST
-        }
-        TerminalPreferences.BackendMode.HOST -> {
-            TerminalBackend.HOST
-        }
-    }
+    /** Default for new interactive sessions and for the settings availability probe. */
+    internal fun resolveDefaultBackend(): TerminalBackend = defaultTerminalBackend(
+        terminalPrefs.terminalBackendMode,
+        ::isPRootInstalled,
+    )
 
     /**
      * 检查 PRoot 是否已安装
@@ -72,7 +67,7 @@ class TerminalShellResolver(
     fun isPRootInstalled(): Boolean = linuxEnvironmentProvider.get().isAvailable()
 
     suspend fun probeAvailability(): ShellAvailability = withContext(Dispatchers.IO) {
-        val backend = resolveBackend()
+        val backend = resolveDefaultBackend()
 
         val available = buildSet {
             TerminalPreferences.ShellType.entries
@@ -91,7 +86,7 @@ class TerminalShellResolver(
     }
 
     suspend fun isShellAvailable(shellType: TerminalPreferences.ShellType): Boolean = withContext(Dispatchers.IO) {
-        val backend = resolveBackend()
+        val backend = resolveDefaultBackend()
         isShellAvailable(backend, shellType)
     }
 

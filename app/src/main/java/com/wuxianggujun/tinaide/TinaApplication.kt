@@ -25,6 +25,7 @@ import com.wuxianggujun.tinaide.di.appModule
 import com.wuxianggujun.tinaide.di.appViewModelModule
 import com.wuxianggujun.tinaide.editor.di.editorModule
 import com.wuxianggujun.tinaide.extensions.applyTinaSystemBars
+import com.wuxianggujun.tinaide.extensions.observeTinaSystemBars
 import com.wuxianggujun.tinaide.output.di.outputModule
 import com.wuxianggujun.tinaide.plugin.PluginCapabilities
 import com.wuxianggujun.tinaide.plugin.PluginManager
@@ -224,7 +225,7 @@ class TinaApplication : Application() {
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityCreated(activity: Activity, savedInstanceState: android.os.Bundle?) {
                 if (activity is CrashActivity) return
-                activity.applyTinaSystemBars()
+                activity.observeTinaSystemBars()
             }
 
             override fun onActivityResumed(activity: Activity) {

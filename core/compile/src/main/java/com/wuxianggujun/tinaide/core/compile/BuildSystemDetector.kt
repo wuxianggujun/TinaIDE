@@ -144,7 +144,7 @@ object BuildSystemDetector {
         BuildSystem.CMAKE -> ProjectBuildSystem.CMAKE
         BuildSystem.MAKE -> ProjectBuildSystem.MAKE
         BuildSystem.PLUGIN -> ProjectBuildSystem.PLUGIN
-        BuildSystem.UNKNOWN -> ProjectBuildSystem.UNKNOWN
+        BuildSystem.CUSTOM, BuildSystem.UNKNOWN -> ProjectBuildSystem.UNKNOWN
     }
 
     /**

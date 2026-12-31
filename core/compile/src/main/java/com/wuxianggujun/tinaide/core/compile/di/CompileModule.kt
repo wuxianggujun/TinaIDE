@@ -20,6 +20,7 @@ import com.wuxianggujun.tinaide.core.compile.pipeline.LaunchDispatcher
 import com.wuxianggujun.tinaide.core.compile.strategy.BuildStrategy
 import com.wuxianggujun.tinaide.core.compile.strategy.BuildStrategyRegistry
 import com.wuxianggujun.tinaide.core.compile.strategy.CMakeStrategy
+import com.wuxianggujun.tinaide.core.compile.strategy.CustomCommandStrategy
 import com.wuxianggujun.tinaide.core.compile.strategy.MakeStrategy
 import com.wuxianggujun.tinaide.core.compile.strategy.SingleFileStrategy
 import org.koin.android.ext.koin.androidContext
@@ -73,6 +74,7 @@ val compileModule = module {
                 get<SingleFileStrategy>(),
                 get<CMakeStrategy>(),
                 get<MakeStrategy>(),
+                CustomCommandStrategy(androidContext(), get()),
             )
         )
     }

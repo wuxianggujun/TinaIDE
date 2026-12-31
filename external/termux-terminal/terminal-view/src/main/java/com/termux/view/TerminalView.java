@@ -199,7 +199,8 @@ public final class TerminalView extends View {
                 // Do not start scrolling until last fling has been taken care of:
                 if (!mScroller.isFinished()) return true;
 
-                final boolean mouseTrackingAtStartOfFling = mEmulator.isMouseTrackingActive();
+                final TerminalEmulator flingEmulator = mEmulator;
+                final boolean mouseTrackingAtStartOfFling = flingEmulator.isMouseTrackingActive();
                 float SCALE = 0.25f;
                 if (mouseTrackingAtStartOfFling) {
                     mScroller.fling(0, 0, 0, -(int) (velocityY * SCALE), 0, 0, -mEmulator.mRows / 2, mEmulator.mRows / 2);
@@ -212,11 +213,11 @@ public final class TerminalView extends View {
 
                     @Override
                     public void run() {
+                        if (mEmulator != flingEmulator || mScroller.isFinished()) return;
                         if (mouseTrackingAtStartOfFling != mEmulator.isMouseTrackingActive()) {
                             mScroller.abortAnimation();
                             return;
                         }
-                        if (mScroller.isFinished()) return;
                         boolean more = mScroller.computeScrollOffset();
                         int newY = mScroller.getCurrY();
                         int diff = mouseTrackingAtStartOfFling ? (newY - mLastY) : (newY - mTopRow);
@@ -289,16 +290,22 @@ public final class TerminalView extends View {
      */
     public boolean attachSession(TerminalSession session) {
         if (session == mTermSession) return false;
-        mTopRow = 0;
+
+        mScroller.forceFinished(true);
+        stopTextSelectionMode();
 
         mTermSession = session;
         mEmulator = null;
         mCombiningAccent = 0;
 
+        // The emulator's cached value will be read in `updateSize()` when emulator is set.
+        setTopRow(0, false);
+
         updateSize();
 
         // Wait with enabling the scrollbar until we have a terminal to get scroll position from.
-        setVerticalScrollBarEnabled(true);
+        setVerticalScrollBarEnabled(session != null);
+        invalidate();
 
         return true;
     }
@@ -458,10 +465,9 @@ public final class TerminalView extends View {
         if (mEmulator == null) return;
 
         int rowsInHistory = mEmulator.getScreen().getActiveTranscriptRows();
-        if (mTopRow < -rowsInHistory) mTopRow = -rowsInHistory;
+        if (mTopRow < -rowsInHistory) setTopRow(-rowsInHistory);
 
         if (isSelectingText() || mEmulator.isAutoScrollDisabled()) {
-
             // Do not scroll when selecting text.
             int rowShift = mEmulator.getScrollCounter();
             if (-mTopRow + rowShift > rowsInHistory) {
@@ -471,12 +477,12 @@ public final class TerminalView extends View {
                     stopTextSelectionMode();
 
                 if (mEmulator.isAutoScrollDisabled()) {
-                    mTopRow = -rowsInHistory;
+                    setTopRow(-rowsInHistory);
                     skipScrolling = true;
                 }
             } else {
                 skipScrolling = true;
-                mTopRow -= rowShift;
+                setTopRow(mTopRow - rowShift);
                 decrementYTextSelectionCursors(rowShift);
             }
         }
@@ -489,7 +495,7 @@ public final class TerminalView extends View {
                 // of one row at a time.
                 awakenScrollBars();
             }
-            mTopRow = 0;
+            setTopRow(0);
         }
 
         mEmulator.clearScrollCounter();
@@ -592,7 +598,7 @@ public final class TerminalView extends View {
                 // e.g. less, which shifts to the alt screen without mouse handling.
                 handleKeyCode(up ? KeyEvent.KEYCODE_DPAD_UP : KeyEvent.KEYCODE_DPAD_DOWN, 0);
             } else {
-                mTopRow = Math.min(0, Math.max(-(mEmulator.getScreen().getActiveTranscriptRows()), mTopRow + (up ? -1 : 1)));
+                setTopRow(Math.min(0, Math.max(-(mEmulator.getScreen().getActiveTranscriptRows()), mTopRow + (up ? -1 : 1))));
                 if (!awakenScrollBars()) invalidate();
             }
         }
@@ -779,6 +785,7 @@ public final class TerminalView extends View {
     public boolean onKeyDown(int keyCode, KeyEvent event) {
         if (TERMINAL_VIEW_KEY_LOGGING_ENABLED)
             mClient.logInfo(LOG_TAG, "onKeyDown(keyCode=" + keyCode + ", isSystem()=" + event.isSystem() + ", event=" + event + ")");
+        if (keyCode == KeyEvent.KEYCODE_LANGUAGE_SWITCH) return super.onKeyDown(keyCode, event);
         if (mEmulator == null) return true;
         if (isSelectingText()) {
             stopTextSelectionMode();
@@ -964,6 +971,7 @@ public final class TerminalView extends View {
         if (TERMINAL_VIEW_KEY_LOGGING_ENABLED)
             mClient.logInfo(LOG_TAG, "onKeyUp(keyCode=" + keyCode + ", event=" + event + ")");
 
+        if (keyCode == KeyEvent.KEYCODE_LANGUAGE_SWITCH) return super.onKeyUp(keyCode, event);
         // Do not return for KEYCODE_BACK and send it to the client since user may be trying
         // to exit the activity.
         if (mEmulator == null && keyCode != KeyEvent.KEYCODE_BACK) return true;
@@ -1007,7 +1015,17 @@ public final class TerminalView extends View {
             if (mTerminalCursorBlinkerRunnable != null)
                 mTerminalCursorBlinkerRunnable.setEmulator(mEmulator);
 
-            mTopRow = 0;
+            // Restore cached top row value if session/emulator was switched back from a
+            // different session or after activity restart. The top row value also needs to be
+            // maintained after opening/closing soft keyboard.
+            int topRow = 0;
+            if (mEmulator != null) {
+                int rowsInHistory = mEmulator.getScreen().getActiveTranscriptRows();
+                int cachedTopRow = mEmulator.getTopRow();
+                topRow = Math.max(-rowsInHistory, Math.min(0, cachedTopRow));
+            }
+            setTopRow(topRow);
+
             scrollTo(0, 0);
             invalidate();
         }
@@ -1062,8 +1080,15 @@ public final class TerminalView extends View {
         return mTopRow;
     }
 
-    public void setTopRow(int mTopRow) {
-        this.mTopRow = mTopRow;
+    public void setTopRow(int topRow) {
+        setTopRow(topRow, true);
+    }
+
+    public void setTopRow(int topRow, boolean updateEmulator) {
+        mTopRow = topRow;
+        if (updateEmulator && mEmulator != null) {
+            mEmulator.setTopRow(mTopRow);
+        }
     }
 
 

@@ -31,6 +31,7 @@ class TutorialProjectRepositoryTest {
         val repository = repository()
         for (stepId in TutorialProjectBlueprints.stepIds) {
             val project = repository.prepare(stepId, "en")
+            assertThat(repository.stepForProject(project)).isEqualTo(stepId)
             val blueprint = TutorialProjectBlueprints.load(stepId) { readBundledLesson(it, "en") }
             assertThat(project.name).isEqualTo(blueprint.directoryName)
             for ((name, contents) in blueprint.files) {
@@ -119,6 +120,7 @@ class TutorialProjectRepositoryTest {
                 else -> validText.replace("\"schemaVersion\":1", "\"schemaVersion\":99")
             }, Charsets.UTF_8)
             val before = File(original, "main.cpp").readBytes()
+            assertThat(repository.stepForProject(original)).isNull()
             val created = repository.prepare("ide_workflow", "en")
             assertThat(created).isNotEqualTo(original)
             assertThat(File(original, "main.cpp").readBytes()).isEqualTo(before)

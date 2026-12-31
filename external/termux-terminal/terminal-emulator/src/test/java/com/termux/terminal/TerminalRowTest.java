@@ -31,6 +31,12 @@ public class TerminalRowTest extends TestCase {
 		row = new TerminalRow(COLUMNS, TextStyle.NORMAL);
 	}
 
+	public void testClearResetsLineWrapForReusedRows() {
+		row.mLineWrap = true;
+		row.clear(TextStyle.NORMAL);
+		assertFalse(row.mLineWrap);
+	}
+
 	private void assertLineStartsWith(int... codePoints) {
 		char[] chars = row.mText;
 		int charIndex = 0;

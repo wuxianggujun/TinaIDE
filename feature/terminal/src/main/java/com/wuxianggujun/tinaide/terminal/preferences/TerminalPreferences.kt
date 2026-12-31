@@ -47,6 +47,9 @@ class TerminalPreferences(private val context: Context) : ITerminalPreferences {
         private const val KEY_CURSOR_BLINK_RATE = "cursor_blink_rate"
         private const val KEY_SHELL_TYPE = "shell_type"
         private const val KEY_TERMINAL_BACKEND = "terminal_backend"
+        private const val KEY_HOST_STARTUP_COMMAND = "host_startup_command"
+        private const val KEY_SHOW_EXTRA_KEYS = "show_extra_keys"
+        private const val KEY_EXTRA_KEYS_LAYOUT = "extra_keys_layout"
         private const val KEY_SHOW_RAW_LINKER_OUTPUT = "show_raw_linker_output"
 
         // 使用统一的字体常量
@@ -82,7 +85,7 @@ class TerminalPreferences(private val context: Context) : ITerminalPreferences {
         const val DEFAULT_SHELL_TYPE = SHELL_TYPE_AUTO
 
         // 终端后端模式常量
-        const val BACKEND_AUTO = "auto" // 自动（已安装 PRoot 则用 PRoot，否则用 HOST）
+        const val BACKEND_AUTO = "auto" // 默认使用 HOST，可为单个标签选择 PRoot
         const val BACKEND_PROOT = "proot" // 强制使用 PRoot Linux 环境
         const val BACKEND_HOST = "host" // 强制使用 Android 原生环境
 
@@ -126,7 +129,7 @@ class TerminalPreferences(private val context: Context) : ITerminalPreferences {
     /**
      * 终端后端模式
      *
-     * - AUTO: 自动选择（如果 PRoot 已安装则用 PRoot，否则用 HOST）
+     * - AUTO: 默认使用 HOST，可为单个标签选择 PRoot
      * - PROOT: 强制使用 PRoot Linux 容器环境（完整 Linux 开发环境，apt/gcc/python 等）
      * - HOST: 强制使用 Android 原生环境（可运行 NDK 编译的二进制文件）
      */
@@ -193,6 +196,33 @@ class TerminalPreferences(private val context: Context) : ITerminalPreferences {
         prefs.getString(KEY_TERMINAL_BACKEND, DEFAULT_BACKEND) ?: DEFAULT_BACKEND
     )
     override val backendModeFlow: StateFlow<String> = _backendMode.asStateFlow()
+    private val _hostStartupCommand = MutableStateFlow(prefs.getString(KEY_HOST_STARTUP_COMMAND, "").orEmpty())
+    private val _showExtraKeys = MutableStateFlow(prefs.getBoolean(KEY_SHOW_EXTRA_KEYS, true))
+    override val showExtraKeysFlow = _showExtraKeys.asStateFlow()
+    override var showExtraKeys: Boolean
+        get() = _showExtraKeys.value
+        set(value) {
+            prefs.edit().putBoolean(KEY_SHOW_EXTRA_KEYS, value).apply()
+            _showExtraKeys.value = value
+        }
+
+    private val _extraKeysLayout = MutableStateFlow(prefs.getString(KEY_EXTRA_KEYS_LAYOUT, "").orEmpty())
+    override val extraKeysLayoutFlow = _extraKeysLayout.asStateFlow()
+    override var extraKeysLayout: String
+        get() = _extraKeysLayout.value
+        set(value) {
+            prefs.edit().putString(KEY_EXTRA_KEYS_LAYOUT, value).apply()
+            _extraKeysLayout.value = value
+        }
+
+    override val hostStartupCommandFlow: StateFlow<String> = _hostStartupCommand.asStateFlow()
+
+    override var hostStartupCommand: String
+        get() = _hostStartupCommand.value
+        set(value) {
+            prefs.edit().putString(KEY_HOST_STARTUP_COMMAND, value).apply()
+            _hostStartupCommand.value = value
+        }
 
     // 是否原样显示 linker 告警（总闸）StateFlow
     private val _showRawLinkerOutput = MutableStateFlow(
@@ -266,8 +296,8 @@ class TerminalPreferences(private val context: Context) : ITerminalPreferences {
     /**
      * 终端后端模式
      *
-     * 设置后需要重启终端生效。
-     * - auto: 自动选择（已安装 PRoot 则用 PRoot，否则用 HOST）
+     * 设置后对新建的普通标签生效，现有标签保留当前后端。
+     * - auto: 默认使用 HOST，可为单个标签选择 PRoot
      * - proot: 强制使用 PRoot Linux 环境（完整开发环境）
      * - host: 强制使用 Android 原生环境（运行 NDK 编译的程序）
      */
@@ -443,6 +473,9 @@ class TerminalPreferences(private val context: Context) : ITerminalPreferences {
         cursorBlinkRate = DEFAULT_CURSOR_BLINK_RATE
         shellType = DEFAULT_SHELL_TYPE
         backendMode = DEFAULT_BACKEND
+        hostStartupCommand = ""
+        showExtraKeys = true
+        extraKeysLayout = ""
         showRawLinkerOutput = DEFAULT_SHOW_RAW_LINKER_OUTPUT
         Timber.tag(TAG).i("Terminal preferences reset to defaults")
     }

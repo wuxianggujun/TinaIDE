@@ -75,15 +75,30 @@ class TutorialProjectRepository internal constructor(
         }
     }
 
+    suspend fun stepForProject(directory: File): String? = withContext(Dispatchers.IO) {
+        try {
+            val canonical = directory.canonicalFile
+            if (!isDirectChild(canonical, projectsRoot.canonicalFile)) return@withContext null
+            verifiedStep(canonical)
+        } catch (error: IOException) {
+            Log.w(TAG, "Course project unavailable", error)
+            null
+        }
+    }
+
+    private suspend fun verifiedStep(directory: File): String? {
+        val marker = readMarker(directory) ?: return null
+        if (marker.schemaVersion != MARKER_SCHEMA || marker.courseId != TutorialRepository.CPP_PRACTICE_COURSE_ID ||
+            !TutorialProjectBlueprints.supports(marker.stepId)
+        ) return null
+        return marker.stepId.takeIf { ProjectMetadataStore.read(directory)?.id == marker.projectId }
+    }
+
     private suspend fun findExistingProject(root: File, stepId: String): File? {
         val children = root.listFiles() ?: throw IOException("Could not list course projects")
         for (child in children.sortedBy { it.name }) {
             if (!child.isDirectory || !isDirectChild(child, root)) continue
-            val marker = readMarker(child) ?: continue
-            if (marker.schemaVersion != MARKER_SCHEMA || marker.courseId != TutorialRepository.CPP_PRACTICE_COURSE_ID ||
-                marker.stepId != stepId
-            ) continue
-            if (ProjectMetadataStore.read(child)?.id == marker.projectId) return child
+            if (verifiedStep(child) == stepId) return child
         }
         return null
     }

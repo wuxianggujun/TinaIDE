@@ -250,7 +250,16 @@ class CompileProjectUseCase(
             log(Strings.compile_current_file.strOr(appContext, it.name))
         }
 
-        val buildSystem = BuildSystemDetector.detect(projectRoot)
+        val detectedBuildSystem = BuildSystemDetector.detect(projectRoot)
+        val config = runConfig ?: getRunConfiguration()
+        val localBuildCommand = if (detectedBuildSystem == BuildSystem.PLUGIN) null else try {
+            LocalBuildCommandStore(appContext).read(projectRoot, config.id)
+        } catch (_: java.io.IOException) {
+            val message = Strings.compile_custom_command_read_failed.strOr(appContext)
+            log(message)
+            return@withContext Result.Error(action, message, null)
+        }
+        val buildSystem = if (localBuildCommand == null) detectedBuildSystem else BuildSystem.CUSTOM
         log(Strings.compile_build_system.strOr(appContext, buildSystem.toString()))
 
         if (buildSystem == BuildSystem.PLUGIN) {
@@ -282,11 +291,14 @@ class CompileProjectUseCase(
             return@withContext Result.Error(action, errorMsg, null)
         }
 
-        val config = runConfig ?: getRunConfiguration()
         val runOutputMode = config.outputMode
-        val preferSharedLibraryForRun = mode == ExecutionMode.RUN && runOutputMode.isSharedLibraryGraphical()
+        val preferSharedLibraryForRun =
+            (mode == ExecutionMode.RUN || (mode == ExecutionMode.BUILD && localBuildCommand != null)) &&
+                runOutputMode.isSharedLibraryGraphical()
         val activeOutputMode = if (mode == ExecutionMode.RUN) runOutputMode else OutputMode.TERMINAL
-        val request = operation.resolveRequest(activeOutputMode)
+        val request = operation.resolveRequest(activeOutputMode).let {
+            if (localBuildCommand != null && it.build == BuildIntent.IfNeeded) it.copy(build = BuildIntent.Force) else it
+        }
         BuildDiagnosticsLog.i {
             "run config resolved action=$action mode=$mode buildSystem=$buildSystem " +
                 "runOutputMode=$runOutputMode activeOutputMode=$activeOutputMode " +
@@ -302,7 +314,11 @@ class CompileProjectUseCase(
             buildDir = buildDir,
         )
 
-        var effectiveTargetName = targetName ?: config.targetName.takeIf { it.isNotBlank() }
+        var effectiveTargetName = if (localBuildCommand != null) {
+            LocalBuildCommandStore.configurationKey(config.id)
+        } else {
+            targetName ?: config.targetName.takeIf { it.isNotBlank() }
+        }
         var selectedSourceFile: File? = null
         if (buildSystem == BuildSystem.SINGLE_FILE && config.isSingleFileMode()) {
             val sourceFile = config.getSourceFile(projectRoot, currentFile)
@@ -418,7 +434,7 @@ class CompileProjectUseCase(
             buildSystem = buildSystem,
             options = options,
             target = effectiveTargetName,
-        )
+        ).copy(localBuildCommand = localBuildCommand)
         BuildDiagnosticsLog.i {
             "build context prepared action=$action mode=$mode buildSystem=$buildSystem " +
                 "target=${effectiveTargetName.orEmpty()} requestBuild=${request.build::class.simpleName} " +

@@ -20,6 +20,18 @@
 - raylib 使用普通 `main` 与 NativeActivity。任意 `.so` 不能仅切换输出模式就运行。
 - 普通 NDK 共享库可由测试可执行文件调用；不要把它当 SDL 程序。
 
+### 自定义构建命令
+
+在运行配置中填写 **自定义构建命令**。命令由 Android 原生 Shell 在项目根目录执行，并在每次构建或运行时重新执行。留空可恢复 CMake、Make 或单文件构建。
+
+用 `{{PROJECT_DIR}}` 引用项目目录，用 `{{OUTPUT_FILE}}` 指定产物位置。这两个占位符会展开为带引号的路径，直接写在命令中即可。内置 Clang 可用环境变量 `TINA_TARGET` 和 `TINA_SYSROOT` 选择当前 Android 目标和 sysroot。例如在包含 `main.c` 的项目中：
+
+~~~sh
+clang --target="$TINA_TARGET" --sysroot="$TINA_SYSROOT" main.c -o {{OUTPUT_FILE}}
+~~~
+
+命令只保存在当前设备。终端模式需要可执行文件，图形模式需要符合所选宿主要求的共享库。
+
 ## vcpkg
 
 **市场 → vcpkg** 可先离线搜索。选择项目并添加依赖只改清单，仍需在 CMake 中 `find_package` 和链接 target。**安装到项目** 完成依赖安装与配置，用户程序仍需构建运行。工具随 APK 校验解压，缺少库源码或 Git 对象时需联网。项目与共享库模式都由应用管理路径，不再读取旧手动目录。

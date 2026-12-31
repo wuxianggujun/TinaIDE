@@ -1,9 +1,13 @@
 package com.wuxianggujun.tinaide.ui.compose.components
 
 import android.app.Application
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.view.View
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -15,36 +19,53 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Density
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import com.wuxianggujun.tinaide.ui.compose.editor.EditorFontSizeHostIntegrationTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.BeforeClass
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class, qualifiers = "w1600dp-h900dp-land", manifest = Config.NONE)
 class SwipeableDrawerInsetsTest {
+    companion object {
+        @BeforeClass
+        @JvmStatic
+        fun initProviders() = EditorFontSizeHostIntegrationTest.initializeJvmFileSystemProviders()
+    }
+
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     @Test
@@ -107,6 +128,62 @@ class SwipeableDrawerInsetsTest {
     }
 
     private lateinit var drawerState: SwipeableDrawerState
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun dockedDarkSurfacePaintsBehindStatusBar() {
+        val surface = Color(0xFF202031)
+        lateinit var hostView: View
+        compose.setContent {
+            hostView = LocalView.current
+            MaterialTheme(colorScheme = darkColorScheme(surface = surface)) {
+                SwipeableDrawer(
+                    state = rememberSwipeableDrawerState(docked = true),
+                    modifier = Modifier.width(500.dp).height(360.dp).testTag("host"),
+                    drawerContent = { Box(Modifier.fillMaxSize().testTag("pane")) },
+                    content = {},
+                )
+            }
+        }
+        dispatchInsets()
+        assertEquals(pixels(24).toFloat(), compose.onNodeWithTag("pane").fetchSemanticsNode().boundsInRoot.top, 1f)
+        val size = pixels(24)
+        val sample = pixels(12)
+        compose.runOnIdle {
+            val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            try {
+                hostView.draw(Canvas(bitmap))
+                assertEquals(surface.toArgb(), bitmap.getPixel(sample, sample))
+            } finally {
+                bitmap.recycle()
+            }
+        }
+    }
+
+    @Test
+    fun bottomTabsInNarrowWindowKeepLabelsVisibleWithLargeText() {
+        var selected = DrawerTab.FILES
+        compose.setContent {
+            val density = LocalDensity.current.density
+            CompositionLocalProvider(LocalDensity provides Density(density, fontScale = 2f)) {
+                MaterialTheme {
+                    Column(Modifier.width(220.dp).testTag("tab-host")) {
+                        DrawerTabBar(DrawerTab.FILES, { selected = it }, showPluginTab = false)
+                    }
+                }
+            }
+        }
+        val host = compose.onNodeWithTag("tab-host").fetchSemanticsNode().boundsInRoot
+        assertTrue(host.height > pixels(56))
+        for (tab in listOf(DrawerTab.FILES, DrawerTab.SYMBOLS, DrawerTab.GIT, DrawerTab.AI)) {
+            val title = compose.activity.getString(tab.titleRes)
+            val node = compose.onNodeWithText(title, useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode()
+            assertTrue(node.boundsInRoot.bottom <= host.bottom - pixels(3))
+        }
+        compose.onNodeWithText(compose.activity.getString(DrawerTab.GIT.titleRes)).performClick()
+        compose.runOnIdle { assertEquals(DrawerTab.GIT, selected) }
+    }
+
     private var historyOpened = false
 
     private fun setDrawerContent(smallWindow: Boolean = false) {

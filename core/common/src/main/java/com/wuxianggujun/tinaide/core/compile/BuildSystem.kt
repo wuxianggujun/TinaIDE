@@ -13,6 +13,9 @@ enum class BuildSystem {
     /** Makefile 项目 */
     MAKE,
 
+    /** 命令仅从本机运行配置加载 */
+    CUSTOM,
+
     /** TinaIDE 插件项目 */
     PLUGIN,
 

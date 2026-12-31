@@ -12,6 +12,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import com.wuxianggujun.tinaide.core.compile.LocalBuildCommandStore
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -162,6 +163,7 @@ internal fun MainActivityDialogsHost(
 
     MainActivityRunConfigDialog(
         state = uiState.buildUiState,
+        projectRoot = uiState.projectRoot,
         editorContainerState = dependencies.editorContainerState,
         onPersistRunConfigManager = callbacks.onPersistRunConfigManager,
     )
@@ -455,6 +457,7 @@ internal fun MainActivityCloseProjectDialog(
 @Composable
 internal fun MainActivityRunConfigDialog(
     state: MainActivityBuildUiState,
+    projectRoot: File?,
     editorContainerState: EditorContainerState,
     onPersistRunConfigManager: suspend (RunConfigurationManager) -> Boolean,
 ) {
@@ -462,12 +465,32 @@ internal fun MainActivityRunConfigDialog(
     val runConfigSaveScope = rememberCoroutineScope()
     val currentConfig = state.editingConfig ?: return
     if (!state.showRunConfigDialog) return
+    val commandStore = remember(context) { LocalBuildCommandStore(context) }
+    var initialBuildCommand by remember(projectRoot, currentConfig.id) { mutableStateOf<String?>(null) }
+    val canEditBuildCommand = projectRoot != null && state.currentBuildSystem != com.wuxianggujun.tinaide.core.compile.BuildSystem.PLUGIN
+    LaunchedEffect(projectRoot, currentConfig.id, canEditBuildCommand) {
+        if (!canEditBuildCommand || projectRoot == null) {
+            initialBuildCommand = ""
+            return@LaunchedEffect
+        }
+        try {
+            initialBuildCommand = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                commandStore.read(projectRoot, currentConfig.id).orEmpty()
+            }
+        } catch (_: java.io.IOException) {
+            context.toastError(Strings.compile_custom_command_read_failed.strOr(context))
+            state.closeRunConfigDialog()
+        }
+    }
+    val loadedBuildCommand = initialBuildCommand ?: return
 
     RunConfigDialog(
         config = currentConfig,
         buildSystem = state.currentBuildSystem,
         availableTargets = state.availableTargets,
-        onSave = { newConfig ->
+        initialBuildCommand = loadedBuildCommand,
+        showCustomBuildCommand = canEditBuildCommand,
+        onSave = { newConfig, buildCommand ->
             runConfigSaveScope.launch {
                 val isNew = state.runConfigManager.configurations.none { it.id == newConfig.id }
                 val updated = if (isNew) {
@@ -478,7 +501,18 @@ internal fun MainActivityRunConfigDialog(
                 if (
                     state.commitRunConfigManager(
                         updated = updated,
-                        persist = onPersistRunConfigManager,
+                        persist = { manager ->
+                            onPersistRunConfigManager(manager) && try {
+                                if (canEditBuildCommand && projectRoot != null && buildCommand != loadedBuildCommand) {
+                                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                        commandStore.save(projectRoot, newConfig.id, buildCommand)
+                                    }
+                                }
+                                true
+                            } catch (_: java.io.IOException) {
+                                false
+                            }
+                        },
                         onSelectedSingleFileCppStandardChanged =
                             editorContainerState::refreshOpenCxxEditorsForCompileConfigChange,
                     )

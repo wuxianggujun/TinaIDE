@@ -37,7 +37,7 @@ interface ITerminalSessionManager {
      * @param workDir 工作目录
      * @param rows 终端行数
      * @param cols 终端列数
-     * @param backend 终端后端（HOST 或 PROOT）
+     * @param backend 显式后端；为 null 时交互会话使用设置，内部命令使用 HOST
      * @param initialCommand 一次性执行的内部命令；非空时以非交互 shell 启动，避免命令回显
      * @return 新会话的 ID
      */
@@ -45,7 +45,7 @@ interface ITerminalSessionManager {
         workDir: String = "/",
         rows: Int = 24,
         cols: Int = 80,
-        backend: TerminalBackend = TerminalBackend.HOST,
+        backend: TerminalBackend? = null,
         initialCommand: String? = null,
     ): String
 
@@ -82,8 +82,9 @@ interface ITerminalSessionManager {
      *
      * @param sessionId 要重启的会话 ID
      * @param workDir 工作目录
+     * @param initialCommand 重试一次性命令时传入原命令
      */
-    fun restartSession(sessionId: String, workDir: String = "/")
+    fun restartSession(sessionId: String, workDir: String = "/", initialCommand: String? = null)
 
     /**
      * 向活动会话发送文本

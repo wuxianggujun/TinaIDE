@@ -31,6 +31,7 @@ import com.wuxianggujun.tinaide.core.terminal.ILocaleInstaller
 import com.wuxianggujun.tinaide.core.terminal.IShellInstaller
 import com.wuxianggujun.tinaide.core.terminal.IShellResolver
 import com.wuxianggujun.tinaide.core.terminal.ITerminalPreferences
+import com.wuxianggujun.tinaide.core.terminal.ExtraKeysLayout
 import com.wuxianggujun.tinaide.core.terminal.ITerminalThemeProvider
 import com.wuxianggujun.tinaide.core.terminal.LocaleInstallResult
 import com.wuxianggujun.tinaide.core.terminal.ShellAvailabilityInfo
@@ -40,6 +41,7 @@ import com.wuxianggujun.tinaide.core.terminal.TerminalBackendType
 import com.wuxianggujun.tinaide.ui.compose.components.TinaActionChoiceDialog
 import com.wuxianggujun.tinaide.ui.compose.components.TinaConfirmDialog
 import com.wuxianggujun.tinaide.ui.compose.components.TinaErrorDialog
+import com.wuxianggujun.tinaide.ui.compose.components.TinaInputDialog
 import com.wuxianggujun.tinaide.ui.compose.components.TinaLoadingDialog
 import com.wuxianggujun.tinaide.ui.compose.components.TinaSingleChoiceDialog
 import com.wuxianggujun.tinaide.ui.compose.components.TinaSliderDialog
@@ -82,6 +84,10 @@ internal fun TerminalSettingsSection(linuxEnvironmentEnabled: Boolean) {
     val showRawLinkerOutput by prefs.showRawLinkerOutputFlow.collectAsStateWithLifecycle()
     val shellType by prefs.shellTypeFlow.collectAsStateWithLifecycle()
     val backendMode by prefs.backendModeFlow.collectAsStateWithLifecycle()
+    val hostStartupCommand by prefs.hostStartupCommandFlow.collectAsStateWithLifecycle()
+    val showExtraKeys by prefs.showExtraKeysFlow.collectAsStateWithLifecycle()
+    val extraKeysLayout by prefs.extraKeysLayoutFlow.collectAsStateWithLifecycle()
+    var editingKeys by remember { mutableStateOf(false) }
 
     val toastShellTypeChanged = stringResource(Strings.toast_shell_type_changed)
     val toastZshUnavailableOnHost = stringResource(Strings.toast_zsh_unavailable_on_host)
@@ -100,6 +106,7 @@ internal fun TerminalSettingsSection(linuxEnvironmentEnabled: Boolean) {
     var showCursorBlinkRateDialog by remember { mutableStateOf(false) }
     var showShellTypeDialog by remember { mutableStateOf(false) }
     var showBackendModeDialog by remember { mutableStateOf(false) }
+    var showHostStartupCommandDialog by remember { mutableStateOf(false) }
 
     var shellAvailability by remember { mutableStateOf<ShellAvailabilityInfo?>(null) }
     var shellAvailabilityError by remember { mutableStateOf<String?>(null) }
@@ -421,7 +428,67 @@ internal fun TerminalSettingsSection(linuxEnvironmentEnabled: Boolean) {
             subtitle = shellSubtitle,
             value = shellTypeLabel(selectedShell),
             onClick = { showShellTypeDialog = true },
+            showDivider = true
+        )
+        SettingsClickableItem(
+            title = stringResource(Strings.settings_terminal_startup_command),
+            subtitle = stringResource(Strings.settings_terminal_startup_command_desc),
+            onClick = { showHostStartupCommandDialog = true },
             showDivider = false
+        )
+    }
+
+    SettingsCard {
+        SettingsSwitchItem(
+            title = stringResource(Strings.terminal_keys_visible),
+            subtitle = stringResource(Strings.terminal_keys_visible_desc),
+            checked = showExtraKeys,
+            onCheckedChange = { prefs.showExtraKeys = it },
+            showDivider = showExtraKeys,
+        )
+        if (showExtraKeys) SettingsClickableItem(
+            title = stringResource(Strings.terminal_keys_layout),
+            subtitle = stringResource(Strings.terminal_keys_layout_desc),
+            onClick = { editingKeys = true },
+            showDivider = false,
+        )
+    }
+    if (editingKeys) {
+        var draft by remember { mutableStateOf(extraKeysLayout.ifBlank { ExtraKeysLayout.DEFAULT }) }
+        val valid = ExtraKeysLayout.parse(draft) != null
+        TinaInputDialog(
+            title = stringResource(Strings.terminal_keys_layout),
+            value = draft,
+            onValueChange = { if (it.length <= 640) draft = it },
+            singleLine = false,
+            confirmText = stringResource(Strings.btn_save),
+            isError = !valid,
+            errorText = if (valid) null else stringResource(Strings.terminal_keys_invalid),
+            onConfirm = {
+                if (valid) {
+                    prefs.extraKeysLayout = draft.trim().takeUnless { it == ExtraKeysLayout.DEFAULT }.orEmpty()
+                    editingKeys = false
+                }
+            },
+            onDismiss = { editingKeys = false },
+        )
+    }
+    if (showHostStartupCommandDialog) {
+        var draft by remember { mutableStateOf(hostStartupCommand) }
+        TinaInputDialog(
+            title = stringResource(Strings.settings_terminal_startup_command),
+            value = draft,
+            onValueChange = {
+                if (it.length <= ITerminalPreferences.MAX_HOST_STARTUP_COMMAND_LENGTH && '\u0000' !in it) draft = it
+            },
+            confirmText = stringResource(Strings.btn_save),
+            onConfirm = {
+                prefs.hostStartupCommand = draft
+                showHostStartupCommandDialog = false
+            },
+            onDismiss = { showHostStartupCommandDialog = false },
+            placeholder = stringResource(Strings.settings_terminal_startup_command_example),
+            singleLine = false
         )
     }
 

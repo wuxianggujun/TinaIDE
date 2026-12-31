@@ -40,7 +40,7 @@ import org.koin.compose.koinInject
 import timber.log.Timber
 
 @Composable
-internal fun CourseAssessmentDialog(compiler: CompilerViewModel, onDismiss: () -> Unit) {
+internal fun CourseAssessmentDialog(compiler: CompilerViewModel, stepId: String, onDismiss: () -> Unit) {
     val context = LocalContext.current.applicationContext
     val editor: IEditorManager = koinInject()
     val projects: IProjectContext = koinInject()
@@ -48,6 +48,7 @@ internal fun CourseAssessmentDialog(compiler: CompilerViewModel, onDismiss: () -
     val store = remember { TutorialProgressStore(context) }
     var course by remember { mutableStateOf<Tutorial?>(null) }
     var stepIndex by remember { mutableStateOf(0) }
+    var matchesProgress by remember { mutableStateOf(false) }
     var ready by remember { mutableStateOf(false) }
     var running by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
@@ -60,7 +61,9 @@ internal fun CourseAssessmentDialog(compiler: CompilerViewModel, onDismiss: () -
         try {
             course = TutorialRepository(context, store).getTutorial(TutorialRepository.CPP_PRACTICE_COURSE_ID)
             val progress = store.getProgress(TutorialRepository.CPP_PRACTICE_COURSE_ID)
-            stepIndex = progress?.currentStepIndex?.coerceIn(0, requireNotNull(course).courseSteps.lastIndex) ?: 0
+            stepIndex = requireNotNull(course).courseSteps.indexOfFirst { it.id == stepId }
+            check(stepIndex >= 0)
+            matchesProgress = (progress?.currentStepIndex ?: 0) == stepIndex
             ready = true
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (error: Exception) { Timber.w(error, "Cannot load course assessment"); failed = true }
@@ -72,6 +75,7 @@ internal fun CourseAssessmentDialog(compiler: CompilerViewModel, onDismiss: () -
             Text(project?.name ?: stringResource(Strings.empty_editor_title))
             step?.let { Text(stringResource(it.titleRes), style = MaterialTheme.typography.titleMedium) }
             Text(stringResource(Strings.course_assessment_description))
+            if (ready && !matchesProgress) Text(stringResource(Strings.course_assessment_other_step))
             if (result == null && step != null) CourseAssessment.checks(step.id).forEachIndexed { index, expected ->
                 Text(stringResource(Strings.course_assessment_expected, index + 1, expected.input.trim(), expected.exitCode, expected.expectedOutput), style = MaterialTheme.typography.bodySmall)
             }
@@ -96,10 +100,10 @@ internal fun CourseAssessmentDialog(compiler: CompilerViewModel, onDismiss: () -
                         try {
                             check(projects.getCurrentProject()?.rootPath == project?.rootPath)
                             val baseline = store.getProgress(TutorialRepository.CPP_PRACTICE_COURSE_ID)
-                            check((baseline?.currentStepIndex ?: 0) == stepIndex)
+                            matchesProgress = (baseline?.currentStepIndex ?: 0) == stepIndex
                             val checked = compiler.assessCourse(selectedStep.id, editor)
                             result = checked
-                            if (checked.passed) {
+                            if (checked.passed && matchesProgress) {
                                 val previousSteps = requireNotNull(course).courseSteps.take(stepIndex)
                                 saved = store.recordVerifiedStep(TutorialRepository.CPP_PRACTICE_COURSE_ID,
                                     selectedStep.id, stepIndex, previousSteps.map { it.id }.toSet(), baseline)

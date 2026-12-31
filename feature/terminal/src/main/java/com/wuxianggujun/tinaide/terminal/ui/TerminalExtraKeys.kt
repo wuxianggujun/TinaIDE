@@ -24,6 +24,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import com.wuxianggujun.tinaide.core.terminal.ExtraKeysLayout
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -35,6 +37,19 @@ import androidx.compose.ui.unit.sp
  * 快捷键序列定义
  */
 object QuickKeys {
+    fun sequence(key: String): String = when (key) {
+        "ESC" -> ESC
+        "TAB" -> TAB
+        "HOME" -> HOME
+        "END" -> END
+        "PGUP" -> PAGE_UP
+        "PGDN" -> PAGE_DOWN
+        "ENTER" -> ENTER
+        "DEL" -> DELETE
+        "INS" -> INSERT
+        else -> key
+    }
+
     const val ESC = "\u001b"
     const val TAB = "\t"
     const val ENTER = "\r"
@@ -87,10 +102,7 @@ object QuickKeys {
 }
 
 /**
- * 终端快捷键栏（两行布局，类似 Termux）
- *
- * 第一行：ESC、符号键... | ↑ | 导航键
- * 第二行：CTRL、ALT、TAB... | ←↓→ | 更多符号
+ * 左侧各行独立滚动，右侧保留方向键。
  */
 @Composable
 fun TerminalExtraKeys(
@@ -100,6 +112,7 @@ fun TerminalExtraKeys(
     onAltToggle: () -> Unit,
     onKey: (String) -> Unit,
     modifier: Modifier = Modifier,
+    layout: String = "",
 ) {
     Surface(
         modifier = modifier,
@@ -109,66 +122,25 @@ fun TerminalExtraKeys(
         Row(
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // 左侧：两行按键（可滚动）
             Column(
                 modifier = Modifier.weight(1f)
             ) {
-                // 第一行
-                Row(
-                    modifier = Modifier
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 4.dp, vertical = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    ExtraKey("ESC") { onKey(QuickKeys.ESC) }
-                    ExtraKey("/") { onKey(QuickKeys.SLASH) }
-                    ExtraKey("-") { onKey(QuickKeys.DASH) }
-                    ExtraKey("|") { onKey(QuickKeys.PIPE) }
-                    ExtraKey("~") { onKey(QuickKeys.TILDE) }
-                    ExtraKey("HOME") { onKey(QuickKeys.HOME) }
-                    ExtraKey("END") { onKey(QuickKeys.END) }
-                    ExtraKey("PGUP") { onKey(QuickKeys.PAGE_UP) }
-                    ExtraKey("PGDN") { onKey(QuickKeys.PAGE_DOWN) }
-                    ExtraKey("\\") { onKey(QuickKeys.BACKSLASH) }
-                    ExtraKey("`") { onKey(QuickKeys.BACKTICK) }
-                    ExtraKey("$") { onKey(QuickKeys.DOLLAR) }
-                    ExtraKey("@") { onKey(QuickKeys.AT) }
-                    ExtraKey("#") { onKey(QuickKeys.HASH) }
-                    ExtraKey("*") { onKey(QuickKeys.ASTERISK) }
-                }
-
-                // 第二行
-                Row(
-                    modifier = Modifier
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 4.dp, vertical = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    ToggleKey("CTRL", ctrlEnabled, onCtrlToggle)
-                    ToggleKey("ALT", altEnabled, onAltToggle)
-                    ExtraKey("TAB") { onKey(QuickKeys.TAB) }
-                    ExtraKey("_") { onKey(QuickKeys.UNDERSCORE) }
-                    ExtraKey("&") { onKey(QuickKeys.AMPERSAND) }
-                    ExtraKey(";") { onKey(QuickKeys.SEMICOLON) }
-                    ExtraKey(":") { onKey(QuickKeys.COLON) }
-                    ExtraKey("?") { onKey(QuickKeys.QUESTION) }
-                    ExtraKey("!") { onKey(QuickKeys.EXCLAMATION) }
-                    ExtraKey("%") { onKey(QuickKeys.PERCENT) }
-                    ExtraKey("^") { onKey(QuickKeys.CARET) }
-                    ExtraKey("=") { onKey(QuickKeys.EQUALS) }
-                    ExtraKey("+") { onKey(QuickKeys.PLUS) }
-                    ExtraKey("<") { onKey(QuickKeys.LESS_THAN) }
-                    ExtraKey(">") { onKey(QuickKeys.GREATER_THAN) }
-                    ExtraKey("[") { onKey(QuickKeys.OPEN_BRACKET) }
-                    ExtraKey("]") { onKey(QuickKeys.CLOSE_BRACKET) }
-                    ExtraKey("{") { onKey(QuickKeys.OPEN_BRACE) }
-                    ExtraKey("}") { onKey(QuickKeys.CLOSE_BRACE) }
-                    ExtraKey("(") { onKey(QuickKeys.OPEN_PAREN) }
-                    ExtraKey(")") { onKey(QuickKeys.CLOSE_PAREN) }
-                    ExtraKey("'") { onKey(QuickKeys.SINGLE_QUOTE) }
-                    ExtraKey("\"") { onKey(QuickKeys.DOUBLE_QUOTE) }
+                val rows = remember(layout) { ExtraKeysLayout.parse(layout) ?: ExtraKeysLayout.defaults }
+                rows.forEach { keys ->
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        keys.forEach { key ->
+                            when (key) {
+                                "CTRL" -> ToggleKey(key, ctrlEnabled, onCtrlToggle)
+                                "ALT" -> ToggleKey(key, altEnabled, onAltToggle)
+                                else -> ExtraKey(key) { onKey(QuickKeys.sequence(key)) }
+                            }
+                        }
+                    }
                 }
             }
 
