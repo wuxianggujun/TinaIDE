@@ -45,7 +45,11 @@ Open **project search** in the workspace and enter a term in the top bar. The op
 
 Outline displays method signatures and containing scopes supplied by the language server, with signature search. Place the cursor on a method and use the command palette or More menu to show incoming or outgoing calls. Results navigate to call sites or callee definitions. Failed queries are distinct from empty results and can be repeated after reconnection.
 
-Current function flowchart uses the current editor text, including unsaved edits. It supports if/else, for/while/do, switch, and break/continue/return, with scrolling, zoom, source navigation, and Mermaid copy. Macros, exceptions, goto, range loops, and lambdas are not expanded or supported. This is a syntax diagram, not a full compiler CFG; call side effects are not expanded. Regenerate after source changes.
+Current function flowchart opens a full-screen diagram for the function at the cursor, including unsaved edits. Drag to pan, pinch or double-tap to zoom, hold a node to move it, or tap it to return to the source. Fit diagram restores the original layout and fits all nodes on screen. Use the toolbar to refresh or copy Mermaid.
+
+The diagram supports if/else, for/while/do, switch, and break/continue/return. It omits macro expansion, exceptions, goto, range loops, lambdas and call side effects. Refresh after source changes.
+
+After closing all files, tap the recent projects link to choose a project from the bottom sheet. Selecting the current project opens its file tree.
 
 Verify current course stage saves the project, rebuilds the native CMake terminal target, and checks lesson inputs against exit codes and output. Each execution is limited to 5 seconds. Closing or cancelling stops the current verification. Graphics interactions and the final quiz remain in the tutorial, which owns the exercises and reference code.
 

@@ -345,6 +345,16 @@ fun SwipeableDrawer(
     val reserved = if (state.isDocked && state.isOpen) currentDrawerWidth + with(density) { sideInsetPx.toDp() } else 0.dp
 
     Box(modifier = modifier.fillMaxSize()) {
+        if (reserved > 0.dp) {
+            Box(
+                Modifier
+                    .align(if (right) AbsoluteAlignment.TopRight else AbsoluteAlignment.TopLeft)
+                    .width(reserved)
+                    .fillMaxHeight()
+                    .background(MaterialTheme.colorScheme.surface)
+            )
+        }
+
         // 主内容
         Box(
             modifier = Modifier

@@ -13,10 +13,13 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -27,14 +30,9 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
-import androidx.compose.material3.LocalRippleConfiguration
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -50,6 +48,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.wuxianggujun.tinaide.core.commands.HostCommandExecutor
@@ -399,7 +399,7 @@ private fun DrawerHeader(
 }
 
 @Composable
-private fun DrawerTabBar(
+internal fun DrawerTabBar(
     selectedTab: DrawerTab,
     onTabSelected: (DrawerTab) -> Unit,
     showPluginTab: Boolean,
@@ -408,66 +408,46 @@ private fun DrawerTabBar(
     val visibleTabs = remember(showPluginTab) {
         DrawerTab.entries.filter { tab -> tab != DrawerTab.PLUGINS || showPluginTab }
     }
-    CompositionLocalProvider(LocalRippleConfiguration provides null) {
-        NavigationBar(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(56.dp),
-            containerColor = MaterialTheme.colorScheme.surface,
-            contentColor = MaterialTheme.colorScheme.onSurface,
-            tonalElevation = 0.dp,
-            windowInsets = WindowInsets(0)
-        ) {
-            visibleTabs.forEach { tab ->
-                val selected = selectedTab == tab
-                val icon = when (tab) {
-                    DrawerTab.FILES -> TinaTabIcons.Files
-                    DrawerTab.SYMBOLS -> TinaTabIcons.Symbols
-                    DrawerTab.GIT -> TinaTabIcons.Git
-                    DrawerTab.PLUGINS -> TinaTabIcons.Plugins
-                    DrawerTab.AI -> TinaTabIcons.Ai
-                }
-                val tabTitle = stringResource(tab.titleRes)
-
-                NavigationBarItem(
-                    selected = selected,
-                    onClick = { onTabSelected(tab) },
-                    // 四 Tab 略收边距，避免挤；不搞单独「极窄布局」
-                    icon = {
-                        Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(selectedIconBackgroundShape)
-                                .background(
-                                    if (selected) {
-                                        MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.75f)
-                                    } else {
-                                        Color.Transparent
-                                    }
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = icon,
-                                contentDescription = tabTitle,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-                    },
-                    label = {
-                        Text(
-                            text = tabTitle,
-                            style = MaterialTheme.typography.labelSmall,
-                            maxLines = 1,
-                        )
-                    },
-                    colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                        selectedTextColor = MaterialTheme.colorScheme.onSurface,
-                        indicatorColor = Color.Transparent,
-                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+    val colors = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth().background(colors.surface).selectableGroup()) {
+        visibleTabs.forEach { tab ->
+            val selected = selectedTab == tab
+            val icon = when (tab) {
+                DrawerTab.FILES -> TinaTabIcons.Files
+                DrawerTab.SYMBOLS -> TinaTabIcons.Symbols
+                DrawerTab.GIT -> TinaTabIcons.Git
+                DrawerTab.PLUGINS -> TinaTabIcons.Plugins
+                DrawerTab.AI -> TinaTabIcons.Ai
+            }
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .selectable(selected = selected, role = Role.Tab, onClick = { onTabSelected(tab) })
+                    .padding(horizontal = 2.dp, vertical = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(40.dp)
+                        .height(32.dp)
+                        .clip(selectedIconBackgroundShape)
+                        .background(if (selected) colors.secondaryContainer.copy(alpha = 0.75f) else Color.Transparent),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = if (selected) colors.onSecondaryContainer else colors.onSurfaceVariant,
+                        modifier = Modifier.size(22.dp)
                     )
+                }
+                Text(
+                    text = stringResource(tab.titleRes),
+                    color = if (selected) colors.onSurface else colors.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }

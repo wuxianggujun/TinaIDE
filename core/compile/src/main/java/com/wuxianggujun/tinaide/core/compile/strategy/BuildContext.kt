@@ -26,4 +26,5 @@ data class BuildContext(
     val projectId: String,
     val target: String? = null,
     val buildReason: String? = null,
+    val localBuildCommand: String? = null,
 )

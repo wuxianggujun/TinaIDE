@@ -48,6 +48,7 @@ import com.wuxianggujun.tinaide.core.ndk.AndroidSysrootManager
 import com.wuxianggujun.tinaide.core.ndk.displayLabel
 import com.wuxianggujun.tinaide.core.ndk.displayName
 import com.wuxianggujun.tinaide.core.ndk.displayVersionLabel
+import com.wuxianggujun.tinaide.core.util.ShellCommandVariables
 import com.wuxianggujun.tinaide.project.CppStandard
 import com.wuxianggujun.tinaide.project.ProjectSdlVersion
 import com.wuxianggujun.tinaide.project.getDisplayName
@@ -68,12 +69,14 @@ import java.io.File
 @Composable
 fun RunConfigDialog(
     config: RunConfiguration,
-    onSave: (RunConfiguration) -> Unit,
+    onSave: (RunConfiguration, String) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     buildSystem: BuildSystem = BuildSystem.SINGLE_FILE,
     availableTargets: List<TargetInfo> = emptyList(),
-    availableSourceFiles: List<String> = emptyList()
+    availableSourceFiles: List<String> = emptyList(),
+    initialBuildCommand: String = "",
+    showCustomBuildCommand: Boolean = true,
 ) {
     var name by remember { mutableStateOf(config.name) }
     var args by remember { mutableStateOf(config.args) }
@@ -83,6 +86,9 @@ fun RunConfigDialog(
     var outputMode by remember { mutableStateOf(config.outputMode) }
     var targetName by remember { mutableStateOf(config.targetName) }
     var targetDropdownExpanded by remember { mutableStateOf(false) }
+    var buildCommand by remember(config.id, initialBuildCommand) { mutableStateOf(initialBuildCommand) }
+    val usesCustomBuild = showCustomBuildCommand && buildCommand.isNotBlank()
+    val invalidBuildCommand = usesCustomBuild && ShellCommandVariables.OUTPUT_FILE !in buildCommand
 
     // 编译器选择相关状态
     var compilerType by remember { mutableStateOf(config.compilerType) }
@@ -233,7 +239,7 @@ fun RunConfigDialog(
             targetName = ""
         }
     }
-    val isNativeBuildSystem = buildSystem == BuildSystem.CMAKE ||
+    val isNativeBuildSystem = usesCustomBuild || buildSystem == BuildSystem.CMAKE ||
         buildSystem == BuildSystem.MAKE ||
         buildSystem == BuildSystem.SINGLE_FILE
     var sysrootApiLevelInput by remember { mutableStateOf(config.sysrootApiLevel?.toString().orEmpty()) }
@@ -265,7 +271,7 @@ fun RunConfigDialog(
             customCppCompiler.isNotBlank() &&
             customAvailable != false
     }
-    val confirmEnabled = compilerConfirmEnabled && isSysrootApiLevelValid
+    val confirmEnabled = (usesCustomBuild || compilerConfirmEnabled) && isSysrootApiLevelValid && !invalidBuildCommand
 
     BackHandler(onBack = onDismiss)
 
@@ -328,7 +334,8 @@ fun RunConfigDialog(
                                     sdlOrientation = sdlOrientation,
                                     enableFloatingLog = enableFloatingLog,
                                     runtimeAssetDirectory = runtimeAssetDirectory.trim(),
-                                )
+                                ),
+                                if (showCustomBuildCommand) buildCommand else "",
                             )
                         }
                     ) {
@@ -356,7 +363,25 @@ fun RunConfigDialog(
                 singleLine = true
             )
 
-            if (isNativeBuildSystem) {
+            if (showCustomBuildCommand) {
+                TinaTextField(
+                    value = buildCommand,
+                    onValueChange = { if ('\u0000' !in it) buildCommand = it },
+                    label = stringResource(Strings.run_config_build_command),
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = false,
+                    maxLines = 6,
+                    isError = invalidBuildCommand,
+                    errorText = if (invalidBuildCommand) stringResource(Strings.compile_custom_command_placeholder_required) else null,
+                )
+                Text(
+                    text = stringResource(Strings.run_config_build_command_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            if (isNativeBuildSystem && !usesCustomBuild) {
                 RunConfigBuildTypeSection(
                     buildSystem = buildSystem,
                     buildType = buildType,

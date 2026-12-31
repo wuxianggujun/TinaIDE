@@ -15,6 +15,10 @@ import com.wuxianggujun.tinaide.core.commands.HostCommandExecutor
 import com.wuxianggujun.tinaide.core.i18n.Strings
 import com.wuxianggujun.tinaide.core.i18n.strOr
 import com.wuxianggujun.tinaide.extensions.toastError
+import com.wuxianggujun.tinaide.file.IProjectContext
+import com.wuxianggujun.tinaide.tutorial.project.TutorialProjectRepository
+import org.koin.compose.koinInject
+import java.io.File
 import com.wuxianggujun.tinaide.plugin.PluginManager
 import com.wuxianggujun.tinaide.ui.DebugViewModel
 import com.wuxianggujun.tinaide.ui.MainActivityActionsDelegate
@@ -50,8 +54,14 @@ internal fun MainActivityTopBarHost(
     callbacks: MainActivityScreenCallbacks,
 ) {
     val context = LocalContext.current
-    var showFlow by rememberSaveable { mutableStateOf(false) }
-    var showAssessment by rememberSaveable { mutableStateOf(false) }
+    val projects: IProjectContext = koinInject()
+    val project by projects.currentProjectFlow.collectAsStateWithLifecycle()
+    val root = project?.rootPath
+    var showAssessment by rememberSaveable(root) { mutableStateOf(false) }
+    var courseStep by remember(root) { mutableStateOf<String?>(null) }
+    LaunchedEffect(root) {
+        if (root != null) courseStep = TutorialProjectRepository(context).stepForProject(File(root))
+    }
     val runConfigSaveScope = rememberCoroutineScope()
     val pluginManager = remember(context) {
         PluginManager.getInstance(context.applicationContext)
@@ -93,11 +103,14 @@ internal fun MainActivityTopBarHost(
         onOpenCommandPalette = onOpenCommandPalette,
     ).copy(
         onCallHierarchyOutgoing = { editorContainerState.requestActiveLspNavigation("callHierarchyOutgoing") },
-        onFunctionFlow = { showFlow = true },
+        onFunctionFlow = { dialogState.showFunctionFlow = true },
         onCourseAssessment = { showAssessment = true },
     )
-    if (showFlow) com.wuxianggujun.tinaide.ui.compose.components.FunctionFlowDialog(editorContainerState) { showFlow = false }
-    if (showAssessment) com.wuxianggujun.tinaide.ui.compose.screens.main.tutorial.CourseAssessmentDialog(compileDelegate.assessmentCompiler) { showAssessment = false }
+    if (showAssessment) courseStep?.let { step ->
+        com.wuxianggujun.tinaide.ui.compose.screens.main.tutorial.CourseAssessmentDialog(
+            compileDelegate.assessmentCompiler, step,
+        ) { showAssessment = false }
+    }
     val commandPaletteCommands = rememberMainActivityCommands(
         availability = MainActivityCommandAvailability(
             hasActiveFile = activeFile != null,
@@ -116,6 +129,7 @@ internal fun MainActivityTopBarHost(
             canMoveTabToSecondaryPane = canMoveTabToSecondaryPane,
             canCopyTabToSecondaryPane = canCopyTabToSecondaryPane,
             currentBuildSystem = buildUiState.currentBuildSystem,
+            isCourseProject = courseStep != null,
         ),
         activeFile = activeFile,
         isActiveTabDirty = editorContainerState.isActiveTabDirty(),

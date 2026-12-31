@@ -27,6 +27,7 @@ core/compile/src/main/java/com/wuxianggujun/tinaide/core/compile/RunStagingClean
 core/compile/src/main/java/com/wuxianggujun/tinaide/core/compile/artifact/JsonArtifactStore.kt | deleteRecursively=1,delete=1 | Build artifact store cleanup.
 core/compile/src/main/java/com/wuxianggujun/tinaide/core/compile/cmake/VcpkgCMakeIntegration.kt | delete=1 | Remove the generated toolchain temporary file after same-directory publication; project sources are not deleted.
 core/compile/src/main/java/com/wuxianggujun/tinaide/core/compile/strategy/CMakeStrategy.kt | deleteRecursively=1,delete=1 | CMake build cache cleanup.
+core/compile/src/main/java/com/wuxianggujun/tinaide/core/compile/strategy/CustomCommandStrategy.kt | delete=2 | Remove the previous or incomplete program or libmain.so under the validated custom-build configuration directory. Preserve directories and project sources.
 core/compile/src/main/java/com/wuxianggujun/tinaide/core/compile/strategy/SingleFileStrategy.kt | deleteRecursively=1,delete=3 | Single-file build diagnostic artifact cleanup.
 core/compile/src/main/java/com/wuxianggujun/tinaide/core/format/ClangFormatConfigManager.kt | delete=1 | Generated clang-format config cleanup.
 core/crash/src/main/java/com/wuxianggujun/tinaide/core/crash/NativeCrashHandler.kt | delete=1 | Native crash marker cleanup.
@@ -93,5 +94,6 @@ feature/settings/src/main/java/com/wuxianggujun/tinaide/ui/compose/screens/setti
 feature/settings/src/main/java/com/wuxianggujun/tinaide/ui/compose/screens/settings/sections/PluginsSettingsSection.kt | delete=5 | Plugin settings temp file cleanup.
 feature/settings/src/main/java/com/wuxianggujun/tinaide/ui/compose/screens/settings/sections/TerminalSettingsHelpers.kt | delete=1 | Terminal settings temp file cleanup.
 feature/settings/src/main/java/com/wuxianggujun/tinaide/ui/compose/screens/settings/sections/UserProjectTemplateManager.kt | renameTo=5,delete=6 | User project template install and rollback.
+feature/terminal/src/main/java/com/wuxianggujun/tinaide/terminal/shell/HostShellStartup.kt | renameTo=1,delete=1 | Publish the generated shell bootstrap in the app's terminal-init cache by same-directory rename and remove only its temporary file.
 feature/tutorial/src/main/java/com/wuxianggujun/tinaide/tutorial/project/TutorialProjectRepository.kt | deleteRecursively=1,delete=1 | Remove only this invocation's temporary cache ZIP and roll back its newly created, canonical direct-child project if marker publication fails; existing chapter projects and user sources are never removed.
 feature/workspace/src/main/java/com/wuxianggujun/tinaide/ui/workspace/PRootLogActivity.kt | delete=1 | PRoot log entry cleanup.

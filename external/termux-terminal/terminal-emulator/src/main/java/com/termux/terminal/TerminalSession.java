@@ -17,6 +17,7 @@ import java.io.ByteArrayOutputStream;
 import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * A terminal session, consisting of a process coupled to a terminal interface.
@@ -32,7 +33,12 @@ import java.util.UUID;
 public final class TerminalSession extends TerminalOutput {
 
     private static final int MSG_NEW_INPUT = 1;
+    private static final int MSG_INPUT_EOF = 2;
     private static final int MSG_PROCESS_EXITED = 4;
+    private static final int MSG_FINISH_EXIT = 5;
+    private static final int PROCESS_OUTPUT_BUFFER_SIZE = 64 * 1024;
+    // A descendant can keep the slave PTY open after the shell has exited.
+    private static final long EXIT_DRAIN_TIMEOUT_MS = 250;
 
     public final String mHandle = UUID.randomUUID().toString();
 
@@ -42,7 +48,8 @@ public final class TerminalSession extends TerminalOutput {
      * A queue written to from a separate thread when the process outputs, and read by main thread to process by
      * terminal emulator.
      */
-    final ByteQueue mProcessToTerminalIOQueue = new ByteQueue(4096);
+    final ByteQueue mProcessToTerminalIOQueue = new ByteQueue(PROCESS_OUTPUT_BUFFER_SIZE);
+    private final AtomicBoolean mNewInputMessagePending = new AtomicBoolean();
     /**
      * A queue written to from the main thread due to user interaction, and read by another thread which forwards by
      * writing to the {@link #mTerminalFileDescriptor}.
@@ -55,7 +62,8 @@ public final class TerminalSession extends TerminalOutput {
     TerminalSessionClient mClient;
 
     /** The pid of the shell process. 0 if not started and -1 if finished running. */
-    int mShellPid;
+    volatile int mShellPid;
+    private volatile boolean mProcessExited;
 
     /** The exit status of the shell process. Only valid if ${@link #mShellPid} is -1. */
     int mShellExitStatus;
@@ -124,7 +132,7 @@ public final class TerminalSession extends TerminalOutput {
         if (mEmulator == null) {
             initializeEmulator(columns, rows, cellWidthPixels, cellHeightPixels);
         } else {
-            JNI.setPtyWindowSize(mTerminalFileDescriptor, rows, columns, cellWidthPixels, cellHeightPixels);
+            if (mShellPid > 0) JNI.setPtyWindowSize(mTerminalFileDescriptor, rows, columns, cellWidthPixels, cellHeightPixels);
             mEmulator.resize(columns, rows, cellWidthPixels, cellHeightPixels);
         }
     }
@@ -140,7 +148,9 @@ public final class TerminalSession extends TerminalOutput {
      * @param columns The number of columns in the terminal window.
      * @param rows    The number of rows in the terminal window.
      */
-    public void initializeEmulator(int columns, int rows, int cellWidthPixels, int cellHeightPixels) {
+    public synchronized void initializeEmulator(int columns, int rows, int cellWidthPixels, int cellHeightPixels) {
+        // An old view can receive its first layout after the tab was closed or restarted.
+        if (mShellPid != 0 || mEmulator != null) return;
         mEmulator = new TerminalEmulator(this, columns, rows, cellWidthPixels, cellHeightPixels, mTranscriptRows, mClient);
 
         int[] processId = new int[1];
@@ -159,10 +169,15 @@ public final class TerminalSession extends TerminalOutput {
                         int read = termIn.read(buffer);
                         if (read == -1) return;
                         if (!mProcessToTerminalIOQueue.write(buffer, 0, read)) return;
-                        mMainThreadHandler.sendEmptyMessage(MSG_NEW_INPUT);
+                        if (mNewInputMessagePending.compareAndSet(false, true) &&
+                            !mMainThreadHandler.sendEmptyMessage(MSG_NEW_INPUT)) {
+                            mNewInputMessagePending.set(false);
+                        }
                     }
                 } catch (Exception e) {
                     // Ignore, just shutting down.
+                } finally {
+                    mMainThreadHandler.sendEmptyMessage(MSG_INPUT_EOF);
                 }
             }
         }.start();
@@ -187,6 +202,8 @@ public final class TerminalSession extends TerminalOutput {
             @Override
             public void run() {
                 int processExitCode = JNI.waitFor(mShellPid);
+                mProcessExited = true;
+                mTerminalToProcessIOQueue.close();
                 mMainThreadHandler.sendMessage(mMainThreadHandler.obtainMessage(MSG_PROCESS_EXITED, processExitCode));
             }
         }.start();
@@ -252,8 +269,13 @@ public final class TerminalSession extends TerminalOutput {
     }
 
     /** Finish this terminal session by sending SIGKILL to the shell. */
-    public void finishIfRunning() {
-        if (isRunning()) {
+    public synchronized void finishIfRunning() {
+        if (mShellPid == 0) {
+            // There is no PTY yet. Sending a signal to pid 0 targets the entire process group.
+            mShellPid = -1;
+            return;
+        }
+        if (mShellPid > 0 && !mProcessExited) {
             try {
                 Os.kill(mShellPid, OsConstants.SIGKILL);
             } catch (ErrnoException e) {
@@ -361,10 +383,15 @@ public final class TerminalSession extends TerminalOutput {
     @SuppressLint("HandlerLeak")
     class MainThreadHandler extends Handler {
 
-        final byte[] mReceiveBuffer = new byte[4 * 1024];
+        final byte[] mReceiveBuffer = new byte[PROCESS_OUTPUT_BUFFER_SIZE];
+        private boolean mInputEof;
+        private Integer mExitCode;
 
         @Override
         public void handleMessage(Message msg) {
+            if (mShellPid < 0) return;
+            // Clear before reading, so an arrival after the drain can schedule another wakeup.
+            if (msg.what == MSG_NEW_INPUT) mNewInputMessagePending.set(false);
             int bytesRead = mProcessToTerminalIOQueue.read(mReceiveBuffer, false);
             if (bytesRead > 0) {
                 byte[] filtered = mKnownLinkerWarningFilter.filter(mReceiveBuffer, bytesRead);
@@ -374,7 +401,15 @@ public final class TerminalSession extends TerminalOutput {
                 }
             }
 
-            if (msg.what == MSG_PROCESS_EXITED) {
+            if (msg.what == MSG_INPUT_EOF) {
+                mInputEof = true;
+            } else if (msg.what == MSG_PROCESS_EXITED) {
+                mExitCode = (Integer) msg.obj;
+                if (!mInputEof) sendEmptyMessageDelayed(MSG_FINISH_EXIT, EXIT_DRAIN_TIMEOUT_MS);
+            }
+
+            if (mExitCode != null && (mInputEof || msg.what == MSG_FINISH_EXIT)) {
+                removeMessages(MSG_FINISH_EXIT);
                 // 进程退出前刷新最后一段缓存，避免误吞正常输出的尾巴。
                 ByteArrayOutputStream tail = new ByteArrayOutputStream(128);
                 mKnownLinkerWarningFilter.flushForProcessExit(tail);
@@ -384,7 +419,7 @@ public final class TerminalSession extends TerminalOutput {
                     notifyScreenUpdate();
                 }
 
-                int exitCode = (Integer) msg.obj;
+                int exitCode = mExitCode;
                 cleanupResources(exitCode);
 
                 if (!suppressExitNotice) {

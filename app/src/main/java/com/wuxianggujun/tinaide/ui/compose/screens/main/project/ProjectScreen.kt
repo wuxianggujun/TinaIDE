@@ -72,6 +72,7 @@ import com.wuxianggujun.tinaide.tutorial.spotlight.SpotlightTargets
 import com.wuxianggujun.tinaide.ui.ProjectManagerViewModel
 import com.wuxianggujun.tinaide.ui.UiMessageException
 import com.wuxianggujun.tinaide.ui.compose.components.ProjectCardSkeleton
+import com.wuxianggujun.tinaide.ui.compose.components.editor.recentlyOpened
 import com.wuxianggujun.tinaide.ui.compose.components.TinaActionChoiceDialog
 import com.wuxianggujun.tinaide.ui.compose.components.TinaBackHandlers
 import com.wuxianggujun.tinaide.ui.compose.components.TinaExpandableFab
@@ -197,10 +198,7 @@ fun ProjectScreen(
         }
     }
     val (recentProjects, otherProjects) = remember(filteredProjects) {
-        val recent = filteredProjects
-            .filter { (it.lastOpenedAt ?: 0L) > 0L }
-            .sortedByDescending { it.lastOpenedAt ?: 0L }
-            .take(3)
+        val recent = filteredProjects.recentlyOpened().take(3)
 
         val recentKeys = recent.asSequence().map { it.dir.absolutePath }.toSet()
         val other = filteredProjects

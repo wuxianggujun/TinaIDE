@@ -70,6 +70,7 @@ internal data class MainActivityCommandAvailability(
     val canMoveTabToSecondaryPane: Boolean,
     val canCopyTabToSecondaryPane: Boolean,
     val currentBuildSystem: BuildSystem,
+    val isCourseProject: Boolean = false,
 )
 
 internal fun resolveCanPackageApk(buildUiState: MainActivityBuildUiState): Boolean = when (buildUiState.apkExportType) {
@@ -298,7 +299,7 @@ private fun buildMainActivityCommands(
         keywords = listOf("flowchart control flow"),
         execute = callbacks.onFunctionFlow,
     )
-    addBuiltInCommand(
+    if (availability.isCourseProject) addBuiltInCommand(
         id = "tutorial.assess",
         titleRes = Strings.course_assessment_title,
         category = MainActivityCommandCategory.CODE,

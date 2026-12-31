@@ -18,6 +18,18 @@ You can also toggle line wrapping and copy selected text. Searching, scrolling u
 - raylib uses ordinary `main` and NativeActivity. An arbitrary `.so` does not become runnable by selecting SDL output.
 - An ordinary NDK library can be tested by a separate executable; it is not an SDL application.
 
+### Custom build command
+
+Fill in **Custom build command** in the run configuration. The Android shell runs it from the project root each time you build or run. Clear the field to restore automatic CMake, Make, or single-file builds.
+
+Use `{{PROJECT_DIR}}` for the project directory and `{{OUTPUT_FILE}}` for the output path. The IDE quotes both paths. The bundled Clang can use `TINA_TARGET` and `TINA_SYSROOT` for the selected Android target and sysroot. For a project with `main.c`, try:
+
+~~~sh
+clang --target="$TINA_TARGET" --sysroot="$TINA_SYSROOT" main.c -o {{OUTPUT_FILE}}
+~~~
+
+The command is stored on this device. Terminal output requires an executable. Graphical output requires a shared library with the entry point expected by the chosen host.
+
 ## vcpkg
 
 Browse offline under **Market → vcpkg**. Adding a manifest dependency does not edit CMake: keep `find_package` and target linkage. **Install to project** prepares dependencies and configures; build and run the application afterward. Helper tools are bundled; missing library sources or Git objects need a network. Paths are application-managed in both project and shared modes; old manual paths are no longer read.
