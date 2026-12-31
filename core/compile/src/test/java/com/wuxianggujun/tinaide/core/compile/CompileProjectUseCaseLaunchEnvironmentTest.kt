@@ -69,6 +69,7 @@ class CompileProjectUseCaseLaunchEnvironmentTest {
         context = mockk(relaxed = true)
         every { context.applicationContext } returns context
         every { context.filesDir } returns realContext.filesDir
+        every { context.noBackupFilesDir } returns realContext.noBackupFilesDir
         every { context.cacheDir } returns realContext.cacheDir
         every { context.assets } returns realContext.assets
         every { context.getSharedPreferences(any(), any()) } answers {
